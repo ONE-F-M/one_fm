@@ -232,6 +232,12 @@ class EmployeeSchedule(Document):
 			if self._is_ojt_schedule_update():
 				return
 
+			# WI-005050: and the Client Event process map, which rewrites the employee's
+			# schedule for the days of the event as the Supervisor acting on that
+			# Event Staff record.
+			if self._is_event_staff_schedule_update():
+				return
+
 			# Check if user has System Manager role
 			if frappe.session.user != "Administrator" and "System Manager" not in frappe.get_roles():
 				frappe.throw(_("Only System Managers can edit Employee Schedule records directly. Please use the appropriate tools (Roster, OJT, Client Event, etc.) to make schedule changes."))
@@ -241,6 +247,39 @@ class EmployeeSchedule(Document):
 			self.on_the_job_training
 			and frappe.has_permission("On the Job Training", "write", self.on_the_job_training)
 		)
+
+	def _is_event_staff_schedule_update(self) -> bool:
+		"""WI-005050: is this save the Client Event process map writing an event schedule?
+
+		The "Create Event Staff Schedules" script task runs as the Supervisor who submits
+		the Event Staff record, so it reaches this guard as an ordinary user and - when
+		the employee is already scheduled that day - updates the existing schedule rather
+		than inserting one.
+
+		The exemption is granted on the Event Staff record rather than on the two fields
+		the caller happens to have set: the record must name this employee, cover this
+		date, and be one the user may write. Somebody ticking Is Event Schedule by hand
+		gains nothing.
+		"""
+		if not (self.get("is_event_schedule") and self.get("event_staff")):
+			return False
+
+		event_staff = frappe.db.get_value(
+			"Event Staff",
+			self.event_staff,
+			["employee", "start_date", "end_date"],
+			as_dict=True,
+		)
+		if not event_staff or event_staff.get("employee") != self.employee:
+			return False
+
+		if not (event_staff.get("start_date") and event_staff.get("end_date") and self.date):
+			return False
+
+		if not getdate(event_staff.start_date) <= getdate(self.date) <= getdate(event_staff.end_date):
+			return False
+
+		return bool(frappe.has_permission("Event Staff", "write", self.event_staff))
 
 	def _is_suspension_workflow_transition(self):
 		"""WI-001694: True when this save advances the suspension workflow_state and
