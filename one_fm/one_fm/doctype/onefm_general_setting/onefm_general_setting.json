@@ -36,7 +36,6 @@
   "att_check_approver_penalty_type",
   "employee_section",
   "employee_master_role",
-  "wiki_page_access",
   "employee_info_access",
   "google_tab",
   "google_service_account_section",
@@ -88,13 +87,6 @@
    "fieldname": "document_access_roles",
    "fieldtype": "Table",
    "label": "Document Access Roles",
-   "options": "ONEFM Document Access Roles Detail"
-  },
-  {
-   "description": "Table of roles allowed to edit  and create new wiki pages",
-   "fieldname": "wiki_page_access",
-   "fieldtype": "Table",
-   "label": "Wiki Page Access",
    "options": "ONEFM Document Access Roles Detail"
   },
   {

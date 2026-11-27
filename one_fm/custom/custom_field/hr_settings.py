@@ -206,7 +206,7 @@ def get_hr_settings_custom_fields():
                 "insert_after": "onboarding_settings_tab",
                 "label": "Onboarding Workspace",
                 "options": "Workspace",
-                "description": "The workspace to set as default for onboarding users. If left blank, the default will be 'Wiki'.",
+                "description": "The workspace to set as default for onboarding users. If left blank, no default workspace is set.",
             },
             {
                 "fieldname": "wiki_introduction_doc_link",
