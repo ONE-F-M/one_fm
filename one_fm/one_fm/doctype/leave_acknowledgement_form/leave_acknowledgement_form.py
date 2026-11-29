@@ -21,3 +21,4 @@ class LeaveAcknowledgementForm(Document):
 				AND NOT name = %s 
 				"""
 		frappe.db.sql(query, (self.employee, self.name))
+
