@@ -182,10 +182,13 @@ class TestTripRequestProcessaScripts(FrappeTestCase):
 	def test_withdraw_leaves_other_requests_cards_alone(self):
 		doc = self.make_trip_request()
 		other = self.make_trip_request()
-		generate_script(doc)
-		generate_script(other)
+		self.assertNotEqual(doc.name, other.name)
+		mine = generate_script(doc)
+		theirs = generate_script(other)
+		self.assertEqual(mine["errors"], 0, msg=str(mine))
+		self.assertEqual(theirs["errors"], 0, msg=str(theirs))
 
 		withdraw_script(doc)
 
 		self.assertFalse(self.cards(doc))
-		self.assertEqual(len(self.cards(other)), 4)
+		self.assertEqual(len(self.cards(other)), 4, msg=f"{mine} {theirs}")
