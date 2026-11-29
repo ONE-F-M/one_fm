@@ -1,10 +1,14 @@
 # Copyright (c) 2026, ONE FM and contributors
 # See license.txt
-"""WI-001873: the Resumption Confirmation Details block, and who HelpDesk is reminded about."""
+"""WI-001873: the Resumption Confirmation Details block.
+
+The "who is HelpDesk reminded about" tests were removed in WI-004996: that selection now
+lives in the Processa script task "Select Returning Shift Workers On Leave" (process
+annual_leave_resumption_lifecycle_bec2b521), not in this app.
+"""
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, today
 
 # The leave types the resumption block is shown for.
 RESUMPTION_LEAVE_TYPES = ("Annual Leave", "Leave Without Pay")
@@ -77,74 +81,3 @@ class TestTheResumptionBlock(FrappeTestCase):
 
 		doc.custom_does_the_employee_need_additional_time_to_resume = "No"
 		self.assertTrue(frappe.safe_eval(expression, None, {"doc": doc}))
-
-
-class TestWhoHelpdeskIsRemindedAbout(FrappeTestCase):
-	"""WI-001873: Annual Leave *or* Leave Without Pay, Approved, and shift working."""
-
-	def _a_submitted_leave(self, leave_type):
-		"""An existing approved leave for a shift-working employee, off the site."""
-		rows = frappe.db.sql(
-			"""
-			select la.name from `tabLeave Application` la
-			join `tabEmployee` e on e.name = la.employee
-			where la.docstatus = 1 and la.workflow_state = 'Approved'
-			  and la.leave_type = %s and e.shift_working = 1
-			limit 1
-			""",
-			leave_type,
-		)
-		return rows[0][0] if rows else None
-
-	def test_both_leave_types_are_chased(self):
-		self.assertEqual(set(RESUMPTION_LEAVE_TYPES), {"Annual Leave", "Leave Without Pay"})
-
-	def test_a_leave_ending_in_the_window_is_reported_for_either_type(self):
-		ends_in = 6
-		# Named here rather than read off RESUMPTION_LEAVE_TYPES: iterating the constant
-		# under test would let a regression that drops a type pass unnoticed, because the
-		# loop would simply stop checking it.
-		for leave_type in ("Annual Leave", "Leave Without Pay"):
-			with self.subTest(leave_type=leave_type):
-				name = self._a_submitted_leave(leave_type)
-				if not name:
-					self.skipTest(f"no approved {leave_type} for a shift-working employee")
-
-				# Moved into the window inside the test transaction, then rolled back.
-				frappe.db.set_value(
-					"Leave Application", name, "to_date", add_days(today(), ends_in),
-					update_modified=False,
-				)
-				employee = frappe.db.get_value("Leave Application", name, "employee")
-
-				reported = get_employees_whose_leave_ends_in(leave_ends_in=ends_in)
-				self.assertIn(employee, [row.employee for row in reported])
-
-	def test_a_leave_outside_the_window_is_not_reported(self):
-		name = self._a_submitted_leave("Annual Leave")
-		if not name:
-			self.skipTest("no approved Annual Leave for a shift-working employee")
-
-		frappe.db.set_value(
-			"Leave Application", name, "to_date", add_days(today(), 6), update_modified=False
-		)
-		employee = frappe.db.get_value("Leave Application", name, "employee")
-
-		# The reminder is sent 7 days out, so a different offset must not pick it up.
-		reported = get_employees_whose_leave_ends_in(leave_ends_in=3)
-		self.assertNotIn(employee, [row.employee for row in reported])
-
-	def test_an_employee_who_is_not_shift_working_is_left_alone(self):
-		"""The whole block exists for people a duty roster depends on."""
-		name = self._a_submitted_leave("Annual Leave")
-		if not name:
-			self.skipTest("no approved Annual Leave for a shift-working employee")
-
-		employee = frappe.db.get_value("Leave Application", name, "employee")
-		frappe.db.set_value(
-			"Leave Application", name, "to_date", add_days(today(), 6), update_modified=False
-		)
-		frappe.db.set_value("Employee", employee, "shift_working", 0, update_modified=False)
-
-		reported = get_employees_whose_leave_ends_in(leave_ends_in=6)
-		self.assertNotIn(employee, [row.employee for row in reported])
