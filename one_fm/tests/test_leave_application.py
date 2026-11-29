@@ -12,7 +12,6 @@ from one_fm.tests.utils import (
 )
 from one_fm.one_fm.doctype.attendance_check.test_attendance_check import create_attendance_check_record
 from one_fm.overrides.leave_application import update_employee_status_after_leave
-from frappe.workflow.doctype.workflow_action.workflow_action import apply_workflow
 
 class TestLeaveApplicationOverride(FrappeTestCase):
     """
@@ -203,9 +202,24 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         self.assertEqual(total_checks, 2)
 
     def apply_approve_workflow(self, doc):
-        """Helper to apply approve workflow steps"""
-        apply_workflow(doc, "Submit for Review")
-        apply_workflow(doc, "Approve")
+        """Submit and approve through the Leave Application Lifecycle map (no assurance level, so it ends Approved)."""
+        self.complete_task(doc, "Submit for Review")
+        self.complete_task(doc, "Approve")
+
+    def complete_task(self, doc, action):
+        """Complete the waiting Processa task on the leave that offers `action`."""
+        from processa.api.instances import complete_task, get_active_bpmn_tasks
+
+        task = next(
+            (
+                t for t in get_active_bpmn_tasks("Leave Application", doc.name)
+                if any(d.get("action") == action for d in t.get("task_actions_detail") or [])
+            ),
+            None,
+        )
+        self.assertTrue(task, f"No waiting task with action {action} on {doc.name}")
+        complete_task(task["instance_name"], task["task_id"], frappe.as_json({"action": action}))
+        doc.reload()
 
     @patch("frappe.sendmail")
     def test_leave_resumption_non_shift_worker_set_to_active(self, mock_sendmail):
@@ -492,7 +506,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         leave_application.save()
 
         # Change state to Pending Reliever
-        apply_workflow(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Submit for Review")
 
         # Check if ToDo was created for the reliever
         todo = frappe.db.get_value("ToDo", {
@@ -525,10 +539,10 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         leave_application.save()
 
         # Move to Pending Reliever
-        apply_workflow(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Submit for Review")
 
         # Now move to next state (e.g. Approve -> Pending Approval)
-        apply_workflow(leave_application, "Approve")
+        self.complete_task(leave_application, "Approve")
 
         # Check if ToDo is closed
         todo_status = frappe.db.get_value("ToDo", {
@@ -541,7 +555,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
     @patch("frappe.sendmail")
     def test_leave_approver_assignment_rule_triggers(self, mock_sendmail):
-        """Test 12: Leave Approver Assignment rule creates ToDo on Pending Approval"""
+        """Test 12: the Pending Approver task gives the leave approver a ToDo"""
         mock_sendmail.return_value = None
 
         employee = self.create_test_employee_with_allocation()
@@ -559,9 +573,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         frappe.db.set_value("Employee", employee.name, "custom_civil_id_assurance_level", "Low")
 
         # Move to Pending Approval
-        apply_workflow(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Submit for Review")
 
-        # Check if ToDo is created for leave_approver based on assignment rule logic
+        # Check if ToDo is created for leave_approver
         todo = frappe.db.get_value("ToDo", {
             "reference_type": "Leave Application",
             "reference_name": leave_application.name,
@@ -573,7 +587,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
     @patch("frappe.sendmail")
     def test_leave_application_pending_hr_assignment_rule(self, mock_sendmail):
-        """Test 13: Leave Application - Pending HR assignment rule triggers"""
+        """Test 13: the Pending HR task gives the HR operator a ToDo"""
         mock_sendmail.return_value = None
 
         employee = self.create_test_employee_with_allocation()
@@ -606,10 +620,10 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
         # Apply workflow transitions to reach Pending HR state
         # Draft -> Pending Approval (Submit for Review)
-        apply_workflow(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Submit for Review")
         # Pending Approval -> Pending HR (Approve with Low assurance level)
-        apply_workflow(leave_application, "Approve")
-        apply_workflow(leave_application, "Approve")
+        self.complete_task(leave_application, "Approve")
+        self.complete_task(leave_application, "Approve")
         
         frappe.db.commit()
         leave_application.reload()
@@ -658,9 +672,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         frappe.db.commit()
 
         # Use workflow transitions to reach Pending HR state
-        apply_workflow(leave_application, "Submit for Review")
-        apply_workflow(leave_application, "Approve")
-        apply_workflow(leave_application, "Approve")
+        self.complete_task(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Approve")
+        self.complete_task(leave_application, "Approve")
         
         frappe.db.commit()
         leave_application.reload()
