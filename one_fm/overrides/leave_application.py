@@ -534,9 +534,7 @@ class LeaveApplicationOverride(LeaveApplication):
                 frappe.log_error(message=frappe.get_traceback(), title="Error Sending Notification")
 
     def on_cancel(self):
-        # Only the ledger reversal stays here. Every other cancellation side effect
-        # (Employee status, reliever, attendance, emails, calendar) runs in the
-        # Leave Cancellation Lifecycle map: Apply Leave Cancellation Updates.
+        # Other cancellation side effects run in the Apply Leave Cancellation Updates script.
         self.create_leave_ledger_entry(submit=False)
 
     def on_update(self):

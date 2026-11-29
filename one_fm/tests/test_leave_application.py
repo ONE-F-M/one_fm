@@ -675,9 +675,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
 
     def test_leave_application_on_cancel_only_reverses_ledger(self):
-        """WI-004817: leave_application_on_cancel moved to the Apply Leave Cancellation Updates
-        script; on_cancel keeps only the ledger reversal (the date-comparison regression of
-        issue #5942 is covered by the script, which compares getdate() values)."""
+        """on_cancel keeps only the ledger reversal; the rest runs in Apply Leave Cancellation Updates."""
         import one_fm.utils as one_fm_utils
         from one_fm.overrides.leave_application import LeaveApplicationOverride
 
@@ -733,8 +731,8 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         # The guard now lives in the Validate Leave Cancellation script, not in before_cancel.
         from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
 
-        leave_application.custom_reason_for_cancel = REASON_OK
-        self.assertFalse(run(VALIDATE, leave_application)["step_valid"])
+        leave_application.db_set("custom_reason_for_cancel", REASON_OK)
+        self.assertFalse(run(VALIDATE, leave_application)["cancel_allowed"])
 
         # The Leave Application remains in its Approved / submitted state.
         state, docstatus = frappe.db.get_value(
@@ -756,8 +754,8 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
         from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
 
-        leave_application.custom_reason_for_cancel = REASON_OK
-        self.assertFalse(run(VALIDATE, leave_application)["step_valid"])
+        leave_application.db_set("custom_reason_for_cancel", REASON_OK)
+        self.assertFalse(run(VALIDATE, leave_application)["cancel_allowed"])
 
     @patch("frappe.sendmail")
     def test_can_cancel_leave_when_all_alm_cancelled(self, mock_sendmail):
@@ -774,9 +772,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         # No non-cancelled movement remains, so the guard must not raise.
         from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
 
-        leave_application.custom_reason_for_cancel = REASON_OK
+        leave_application.db_set("custom_reason_for_cancel", REASON_OK)
         self.assertTrue(
-            run(VALIDATE, leave_application)["step_valid"],
+            run(VALIDATE, leave_application)["cancel_allowed"],
             "Cancellation should be allowed when all linked ALMs are cancelled",
         )
 
@@ -789,9 +787,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
         from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
 
-        leave_application.custom_reason_for_cancel = REASON_OK
+        leave_application.db_set("custom_reason_for_cancel", REASON_OK)
         self.assertTrue(
-            run(VALIDATE, leave_application)["step_valid"],
+            run(VALIDATE, leave_application)["cancel_allowed"],
             "Cancellation should be allowed when no ALM records are linked",
         )
 
