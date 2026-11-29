@@ -12,19 +12,19 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import nowdate
+from frappe.utils import now_datetime, nowdate
 
 from one_fm.grd.processa import backfill_leave_acknowledgement_instances
 from one_fm.patches.v15_0.move_leave_acknowledgement_lifecycle_to_processa import (
 	execute as move_leave_acknowledgement_lifecycle,
 )
-from one_fm.tests.utils import create_test_company, get_test_employee
 
 FORM = "Leave Acknowledgement Form"
 HR_TASK = "Action Leave Acknowledgement Form - HR Operator"
 WORKFLOW = "Leave Acknowledgement Form"
 RULES = ("Leave Acknowledgement Form - Pending Confirmation", "Leave Acknowledgement Form - Pending HR")
 OPEN_STATES = ["Pending Confirmation", "Pending HR"]
+EMPLOYEE = "LEAVE-ACK-PROBE-EMPLOYEE"
 
 SCRIPTS = {
 	"Assign HR Operator": """# The HR Operator of the process task takes the form; with no active task the HR User role does.
@@ -59,13 +59,24 @@ def run(script_name, doc, **task_data):
 
 
 def make_form(employee, **values):
-	doc = frappe.get_doc({"doctype": FORM, "employee": employee, "date": nowdate()}).insert(
-		ignore_permissions=True
+	"""Write a form straight to the table: the test site has no employee fixtures to link to."""
+	now = now_datetime()
+	doc = frappe.get_doc(
+		{
+			"doctype": FORM,
+			"name": frappe.generate_hash(length=10),
+			"employee": employee,
+			"date": nowdate(),
+			"docstatus": 0,
+			"is_active": 0,
+			"creation": now,
+			"modified": now,
+			"owner": "Administrator",
+			"modified_by": "Administrator",
+			**values,
+		}
 	)
-	if values:
-		for field, value in values.items():
-			frappe.db.set_value(FORM, doc.name, field, value, update_modified=False)
-		doc.reload()
+	doc.db_insert()
 	return doc
 
 
@@ -95,9 +106,7 @@ class TestSiteScripts(FrappeTestCase):
 class TestAssignHROperator(FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		create_test_company()
-		self.employee = get_test_employee()
-		self.doc = make_form(self.employee.name)
+		self.doc = make_form(EMPLOYEE)
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -106,19 +115,19 @@ class TestAssignHROperator(FrappeTestCase):
 		return frappe.db.get_value("Process Task", {"task": HR_TASK}, "name")
 
 	def test_an_active_task_gives_its_user(self):
-		from one_fm.utils import create_process_task
-
 		if not self._task():
-			create_process_task(
-				"Annual Leave",
-				FORM,
-				HR_TASK,
-				employee=self.employee.name,
-				process_owner=None,
-				business_analyst=None,
-				task_type="Repetitive",
-				is_routine_task=0,
-			)
+			now = now_datetime()
+			frappe.get_doc(
+				{
+					"doctype": "Process Task",
+					"name": "P-TASK-LEAVE-ACK-PROBE",
+					"task": HR_TASK,
+					"creation": now,
+					"modified": now,
+					"owner": "Administrator",
+					"modified_by": "Administrator",
+				}
+			).db_insert()
 		frappe.db.set_value("Process Task", self._task(), {"is_active": 1, "employee_user": "Administrator"})
 
 		out = run("Assign HR Operator", self.doc)
@@ -137,18 +146,15 @@ class TestAssignHROperator(FrappeTestCase):
 class TestActivateAcknowledgement(FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		create_test_company()
-		self.employee = get_test_employee()
-		frappe.db.delete(FORM, {"employee": self.employee.name})
+		frappe.db.delete(FORM, {"employee": EMPLOYEE})
 
 	def tearDown(self):
 		frappe.db.rollback()
 
 	def test_the_approved_form_becomes_the_only_active_one(self):
-		earlier = make_form(self.employee.name, is_active=1)
-		approved = make_form(self.employee.name)
-		other = make_form(self.employee.name, is_active=1)
-		frappe.db.set_value(FORM, other.name, "employee", "OTHER-EMPLOYEE-PROBE", update_modified=False)
+		earlier = make_form(EMPLOYEE, is_active=1)
+		approved = make_form(EMPLOYEE)
+		other = make_form("OTHER-EMPLOYEE-PROBE", is_active=1)
 
 		run("Activate Acknowledgement", approved)
 
@@ -157,8 +163,8 @@ class TestActivateAcknowledgement(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value(FORM, other.name, "is_active"), 1)
 
 	def test_modified_does_not_change(self):
-		earlier = make_form(self.employee.name, is_active=1)
-		approved = make_form(self.employee.name)
+		earlier = make_form(EMPLOYEE, is_active=1)
+		approved = make_form(EMPLOYEE)
 		for form in (earlier, approved):
 			frappe.db.set_value(FORM, form.name, "modified", "2020-01-01 00:00:00", update_modified=False)
 		before = {f.name: frappe.db.get_value(FORM, f.name, "modified") for f in (earlier, approved)}
@@ -172,9 +178,7 @@ class TestActivateAcknowledgement(FrappeTestCase):
 class TestMoveLeaveAcknowledgementLifecycle(FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
-		create_test_company()
-		self.employee = get_test_employee()
-		frappe.db.delete(FORM, {"employee": self.employee.name})
+		frappe.db.delete(FORM, {"employee": EMPLOYEE})
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -203,9 +207,9 @@ class TestMoveLeaveAcknowledgementLifecycle(FrappeTestCase):
 
 	def test_the_patch_retires_the_rules_and_cancels_open_todos_only(self):
 		self._switch_on_workflow_and_rules()
-		open_one = make_form(self.employee.name, workflow_state="Pending Confirmation")
-		open_two = make_form(self.employee.name, workflow_state="Pending HR")
-		approved = make_form(self.employee.name, workflow_state="Approved", is_active=1)
+		open_one = make_form(EMPLOYEE, workflow_state="Pending Confirmation")
+		open_two = make_form(EMPLOYEE, workflow_state="Pending HR")
+		approved = make_form(EMPLOYEE, workflow_state="Approved", is_active=1)
 		todo = frappe.get_doc(
 			{
 				"doctype": "ToDo",
@@ -238,11 +242,9 @@ class TestBackfillLeaveAcknowledgementInstances(FrappeTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
-		create_test_company()
-		self.employee = get_test_employee()
 		frappe.db.delete(FORM, {"workflow_state": ["in", OPEN_STATES]})
-		self.with_instance = make_form(self.employee.name, workflow_state="Pending HR")
-		self.without_instance = make_form(self.employee.name, workflow_state="Pending Confirmation")
+		self.with_instance = make_form(EMPLOYEE, workflow_state="Pending HR")
+		self.without_instance = make_form(EMPLOYEE, workflow_state="Pending Confirmation")
 		make_instance(self.with_instance.name)
 
 	def tearDown(self):
@@ -275,7 +277,7 @@ class TestBackfillLeaveAcknowledgementInstances(FrappeTestCase):
 		)
 
 	def test_a_failure_is_logged_and_does_not_stop_the_run(self):
-		second = make_form(self.employee.name, workflow_state="Pending HR")
+		second = make_form(EMPLOYEE, workflow_state="Pending HR")
 		calls = []
 
 		def start(model, doctype, name, *args):
