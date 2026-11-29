@@ -534,8 +534,10 @@ class LeaveApplicationOverride(LeaveApplication):
                 frappe.log_error(message=frappe.get_traceback(), title="Error Sending Notification")
 
     def on_cancel(self):
+        # Attendance must be cancelled here: the cancel is refused while submitted Attendance links to the leave.
         # Other cancellation side effects run in the Apply Leave Cancellation Updates script.
         self.create_leave_ledger_entry(submit=False)
+        self.cancel_attendance()
 
     def on_update(self):
         # from one_fm.utils import set_out_of_office

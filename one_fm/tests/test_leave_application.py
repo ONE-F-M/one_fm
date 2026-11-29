@@ -674,8 +674,8 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         self.assertTrue(todo, "ToDo should be created for HR operator on Pending HR state")
 
 
-    def test_leave_application_on_cancel_only_reverses_ledger(self):
-        """on_cancel keeps only the ledger reversal; the rest runs in Apply Leave Cancellation Updates."""
+    def test_leave_application_on_cancel_reverses_ledger_and_attendance(self):
+        """on_cancel keeps the ledger reversal and the Attendance cancel; the rest runs in Apply Leave Cancellation Updates."""
         import one_fm.utils as one_fm_utils
         from one_fm.overrides.leave_application import LeaveApplicationOverride
 
@@ -683,10 +683,12 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
         doc = frappe.new_doc("Leave Application")
         with patch.object(LeaveApplicationOverride, "create_leave_ledger_entry") as mock_ledger, \
+             patch.object(LeaveApplicationOverride, "cancel_attendance") as mock_attendance, \
              patch("frappe.db.set_value") as mock_set_value:
             doc.on_cancel()
 
         mock_ledger.assert_called_once_with(submit=False)
+        mock_attendance.assert_called_once()
         mock_set_value.assert_not_called()
 
     def _make_accommodation_leave_movement(self, employee, leave_application, alm_type="OUT", submit=True):

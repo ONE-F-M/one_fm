@@ -67,9 +67,6 @@ if from_date < today:
 if doc.leave_type and frappe.db.get_value("Leave Type", doc.leave_type, "one_fm_is_hajj_leave") == 1:
 	frappe.db.set_value("Employee", doc.employee, "went_to_hajj", False)
 
-# On Leave / Half Day Attendance in the period is cancelled (HRMS cancel_attendance).
-doc.cancel_attendance()
-
 # Gmail out-of-office and the calendar event are removed.
 frappe.enqueue("one_fm.utils.disable_out_of_office", employee_email=emp.user_id, queue="short", timeout=1200, is_async=True)
 frappe.enqueue("one_fm.utils.cancel_calendar_event", employee_email=emp.user_id, leave_application_name=doc.name, queue="short", timeout=1200, is_async=True)
@@ -222,7 +219,7 @@ class TestApplyLeaveCancellationUpdates(FrappeTestCase):
 		result, employee, set_value, enqueue, sendemail = self.apply(doc)
 
 		self.assertTrue(result["cancellation_approved"])
-		doc.cancel_attendance.assert_called_once()
+		doc.cancel_attendance.assert_not_called()
 		employee.save.assert_not_called()
 		set_value.assert_not_called()
 		sendemail.assert_called_once()
