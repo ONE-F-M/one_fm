@@ -366,13 +366,6 @@ def notify_employee(doc, method):
         message = "Hello, Your "+doc.leave_type+" Application "+date+" has been "+doc.workflow_state
         api.push_notification_rest_api_for_leave_application(doc.employee,"Leave Application", message, doc.name)
 
-@frappe.whitelist()
-def leave_application_on_cancel(doc, method):
-    # Use getdate() to ensure comparison between date objects
-    if getdate(doc.from_date) < getdate():
-        frappe.db.set_value("Employee", doc.employee, "status", "Active")
-    update_employee_hajj_status(doc, method)
-
 def get_leave_payment_breakdown(leave_type):
     leave_type_doc = frappe.get_doc("Leave Type", leave_type)
     return leave_type_doc.one_fm_leave_payment_breakdown if leave_type_doc.one_fm_leave_payment_breakdown else False
