@@ -4704,7 +4704,12 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                 const planName = this.currentPlan.name;
                 const planTitle = this.currentPlan.title;
 
-                const doUpdate = () => {
+                const indicators = { Active: 'green', Draft: 'orange', Expired: 'grey' };
+                const taskActions = { Active: 'Activate', Draft: 'Return To Draft', Expired: 'Expire' };
+
+                // Plans created before the Route Plan Lifecycle process went live have no
+                // waiting task, so they keep using the whitelisted method.
+                const updateDirect = () => {
                     frappe.call({
                         method: 'one_fm.one_fm.page.transportation_schedule.transportation_schedule.update_route_plan_status',
                         args: { plan_name: planName, new_status: newStatus },
@@ -4713,12 +4718,48 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                                 self.currentPlan.status = newStatus;
                                 // Refresh plan list to reflect status changes (incl. deactivated plans)
                                 self.refreshPlanList();
-                                const indicators = { Active: 'green', Draft: 'orange', Expired: 'grey' };
                                 frappe.show_alert({
                                     message: `"${planTitle}" is now ${newStatus}`,
                                     indicator: indicators[newStatus] || 'blue'
                                 }, 4);
                             }
+                        }
+                    });
+                };
+
+                const doUpdate = () => {
+                    frappe.call({
+                        method: 'processa.api.instances.get_active_bpmn_tasks',
+                        args: { doctype: 'Route Plan', docname: planName },
+                        callback: (r) => {
+                            const task = (r.message || []).find(t => t.task_name === 'Route Plan Status');
+                            if (!task) {
+                                updateDirect();
+                                return;
+                            }
+                            frappe.call({
+                                method: 'processa.api.instances.complete_task',
+                                args: {
+                                    instance_name: task.instance_name,
+                                    task_id: task.task_id,
+                                    data: JSON.stringify({ action: taskActions[newStatus] })
+                                },
+                                freeze: true,
+                                freeze_message: __('Applying action…'),
+                                callback: () => {
+                                    // The process decides the outcome (its gate can refuse a move),
+                                    // so read the status back instead of assuming it.
+                                    self.refreshPlanList(() => {
+                                        const plan = (self.planList || []).find(p => p.name === planName);
+                                        const status = (plan && plan.status) || newStatus;
+                                        self.currentPlan.status = status;
+                                        frappe.show_alert({
+                                            message: __('"{0}" is now {1}', [planTitle, __(status)]),
+                                            indicator: indicators[status] || 'blue'
+                                        }, 4);
+                                    });
+                                }
+                            });
                         }
                     });
                 };
