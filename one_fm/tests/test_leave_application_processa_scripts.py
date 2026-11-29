@@ -36,7 +36,7 @@ result["assigned_user"] = requester
 result["assigned_role"] = ""
 """,
 	"Apply Leave Cancellation Updates": """# Runs right after Set Cancelled. HRMS on_cancel reverses the leave ledger entries.
-# Every step is safe to rerun on Retry.
+# Every step before the email is safe to rerun on Retry.
 from one_fm.processor import sendemail
 
 doc.reload()
@@ -70,7 +70,11 @@ if doc.leave_type and frappe.db.get_value("Leave Type", doc.leave_type, "one_fm_
 # On Leave / Half Day Attendance in the period is cancelled (HRMS cancel_attendance).
 doc.cancel_attendance()
 
-# Cancellation email to the leave approver.
+# Gmail out-of-office and the calendar event are removed.
+frappe.enqueue("one_fm.utils.disable_out_of_office", employee_email=emp.user_id, queue="short", timeout=1200, is_async=True)
+frappe.enqueue("one_fm.utils.cancel_calendar_event", employee_email=emp.user_id, leave_application_name=doc.name, queue="short", timeout=1200, is_async=True)
+
+# Cancellation email to the leave approver, last so a Retry after any earlier failure sends it once.
 employee_ar = frappe.db.get_value("Employee", doc.employee, "employee_name_in_arabic") or ""
 approver = frappe.db.get_value("Employee", {"user_id": doc.leave_approver}, ["employee_name_in_arabic", "prefered_email"], as_dict=1) or frappe._dict()
 header_eng = f"Leave Cancellation Notification – {doc.employee_name}"
@@ -89,10 +93,6 @@ sendemail(sender=frappe.db.get_value("Email Account", {"default_outgoing": 1}, "
 	recipients=list(set(filter(None, [approver.get("prefered_email")]))),
 	message=frappe.render_template("one_fm/templates/emails/leave_cancellation_email.html", args),
 	subject=f"{header_arabic} | {header_eng}", delayed=False, is_scheduler_email=False, is_external_mail=True)
-
-# Gmail out-of-office and the calendar event are removed.
-frappe.enqueue("one_fm.utils.disable_out_of_office", employee_email=emp.user_id, queue="short", timeout=1200, is_async=True)
-frappe.enqueue("one_fm.utils.cancel_calendar_event", employee_email=emp.user_id, leave_application_name=doc.name, queue="short", timeout=1200, is_async=True)
 
 result["cancellation_approved"] = True
 """,
