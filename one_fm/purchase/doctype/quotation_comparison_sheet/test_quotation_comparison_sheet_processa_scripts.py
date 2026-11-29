@@ -2,9 +2,9 @@
 # See license.txt
 """The Server Scripts the Quotation Comparison Sheet process runs as script tasks.
 
-The bodies are mirrored here so they can be tested. They were written from the behaviour in
-WI-004543, not copied from the process export, so compare them with the site copies when the
-map is imported.
+The scripts live on the site and move between sites with the process export, so their
+bodies are mirrored here. test_site_scripts_match_this_file catches a site copy that has
+drifted from the reviewed one.
 """
 
 from unittest.mock import MagicMock, patch
@@ -14,37 +14,31 @@ from frappe.tests.utils import FrappeTestCase
 
 
 SCRIPTS = {
-	"Assign Quotation Comparison Sheet Step": """# Opens the next step to every holder of the role that acts on it.
+	"Assign Quotation Comparison Sheet Step": """# A Purchase User submits the sheet; only a Purchase Manager can cancel it.
 result["assigned_user"] = ""
-result["assigned_role"] = {
-	"Draft": "Purchase User",
-	"Submitted": "Purchase Manager",
-}.get(doc.workflow_state, "")
+result["assigned_role"] = {"Draft": "Purchase User", "Submitted": "Purchase Manager"}.get(doc.workflow_state, "")
 """,
-	"Add Awarded Items to Request for Purchase": """# Port of update_request_for_purchase. Saves as the initiating user, without ignore_permissions.
-# Rows already on the Request for Purchase are skipped so a Retry does not append twice.
+	"Add Awarded Items to Request for Purchase": """# Adds each awarded row to the Request for Purchase's Items to Order, as the sheet's submit did.
+# The Request for Purchase is saved once at the end. When every awarded quotation item is already
+# on Items to Order (a Retry after that save went through), nothing is added again.
 if doc.items and doc.request_for_purchase:
 	rfp = frappe.get_doc("Request for Purchase", doc.request_for_purchase)
-	existing = {(row.quotation, row.quotation_item) for row in rfp.items_to_order if row.quotation_item}
-	added = 0
-	for item in doc.items:
-		if item.quotation_item and (item.quotation, item.quotation_item) in existing:
-			continue
-		items_to_order = rfp.append("items_to_order")
-		items_to_order.item_name = item.item_name
-		items_to_order.description = item.description
-		items_to_order.uom = item.uom
-		items_to_order.qty_requested = item.qty
-		items_to_order.qty = item.qty
-		items_to_order.item_code = item.item_code
-		items_to_order.t_warehouse = item.t_warehouse
-		items_to_order.quotation = item.quotation
-		items_to_order.quotation_item = item.quotation_item
-		items_to_order.rate = frappe.db.get_value("Supplier Quotation Item", item.quotation_item, "rate")
-		items_to_order.delivery_date = frappe.db.get_value("Supplier Quotation", item.quotation, "valid_till")
-		existing.add((item.quotation, item.quotation_item))
-		added += 1
-	if added:
+	on_rfp = {d.quotation_item for d in rfp.items_to_order if d.quotation_item}
+	awarded = {item.quotation_item for item in doc.items if item.quotation_item}
+	if not awarded or not awarded.issubset(on_rfp):
+		for item in doc.items:
+			row = rfp.append("items_to_order")
+			row.item_name = item.item_name
+			row.description = item.description
+			row.uom = item.uom
+			row.qty_requested = item.qty
+			row.qty = item.qty
+			row.item_code = item.item_code
+			row.t_warehouse = item.t_warehouse
+			row.quotation = item.quotation
+			row.quotation_item = item.quotation_item
+			row.rate = frappe.db.get_value("Supplier Quotation Item", item.quotation_item, "rate")
+			row.delivery_date = frappe.db.get_value("Supplier Quotation", item.quotation, "valid_till")
 		rfp.save()
 """,
 }
@@ -72,6 +66,15 @@ def sheet(**kw):
 	doc.name = "QCO-PROCESSA-TEST-1"
 	doc.update(kw)
 	return doc
+
+
+class TestSiteScripts(FrappeTestCase):
+	def test_site_scripts_match_this_file(self):
+		for name, body in SCRIPTS.items():
+			saved = frappe.db.get_value("Server Script", name, "script")
+			if saved is None:
+				continue
+			self.assertEqual(saved.strip(), body.strip(), name)
 
 
 class TestAssignQuotationComparisonSheetStep(FrappeTestCase):

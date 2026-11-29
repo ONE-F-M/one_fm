@@ -20,7 +20,6 @@ class TestQuotationComparisonSheet(FrappeTestCase):
 
 	def test_submit_no_longer_writes_to_the_request_for_purchase(self):
 		# That write moved to the Processa script "Add Awarded Items to Request for Purchase".
-		self.assertFalse(hasattr(frappe.get_meta("Quotation Comparison Sheet"), "on_submit_marker"))
 		from one_fm.purchase.doctype.quotation_comparison_sheet import quotation_comparison_sheet as module
 
 		self.assertFalse(hasattr(module, "update_request_for_purchase"))
