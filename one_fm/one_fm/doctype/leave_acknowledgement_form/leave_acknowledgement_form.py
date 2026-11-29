@@ -15,21 +15,9 @@ from frappe.utils import now_datetime
 
 
 class LeaveAcknowledgementForm(Document):
-	
-
-	def on_submit(self):
-		self.set_previous_records_inactive()
-
-	
-	def set_previous_records_inactive(self):
-		query = """ 
-				UPDATE `tabLeave Acknowledgement Form`
-				SET is_active = 0
-				WHERE employee = %s
-				AND is_active = 1
-				AND NOT name = %s 
-				"""
-		frappe.db.sql(query, (self.employee, self.name))
+	# The lifecycle runs on the Processa map "Leave Acknowledgement Lifecycle";
+	# the "Activate Acknowledgement" script task sets is_active.
+	pass
 
 
 
