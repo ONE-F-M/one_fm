@@ -104,6 +104,19 @@ class TestValidateLeaveCancellation(FrappeTestCase):
 		self.assertTrue(self.valid(leave(), movement=False))
 
 
+def fake_get_doc(fake):
+	"""A frappe.get_doc that hands back `fake` for the two doctypes the script loads and the real
+	thing for everything else (System Settings and friends must never be cached as a mock)."""
+	real = frappe.get_doc
+
+	def get_doc(*args, **kwargs):
+		if args and args[0] in ("Employee", "Leave Application"):
+			return fake
+		return real(*args, **kwargs)
+
+	return get_doc
+
+
 class TestApplyLeaveCancellationUpdates(FrappeTestCase):
 	def apply(self, doc, runs=1):
 		state = {"done": False}
@@ -118,7 +131,7 @@ class TestApplyLeaveCancellationUpdates(FrappeTestCase):
 		attendance_doc = MagicMock()
 		with patch("frappe.db.exists", side_effect=exists), patch("frappe.db.get_value", return_value=None), \
 				patch("frappe.db.set_value"), patch("frappe.get_value", return_value=None), \
-				patch("frappe.get_doc", return_value=attendance_doc), patch("frappe.render_template", return_value=""), \
+				patch("frappe.get_doc", side_effect=fake_get_doc(attendance_doc)), patch("frappe.render_template", return_value=""), \
 				patch("frappe.enqueue") as enqueue, patch("one_fm.processor.sendemail") as sendemail:
 			for _ in range(runs):
 				run(APPLY, doc)
@@ -141,7 +154,7 @@ class TestApplyLeaveCancellationUpdates(FrappeTestCase):
 	def test_a_failure_leaves_the_run_unmarked_so_retry_repeats_it(self):
 		doc = self.cancelled_leave()
 		with patch("frappe.db.exists", return_value=False), patch("frappe.db.get_value", return_value=None), \
-				patch("frappe.db.set_value"), patch("frappe.get_doc", return_value=MagicMock()), \
+				patch("frappe.db.set_value"), patch("frappe.get_doc", side_effect=fake_get_doc(MagicMock())), \
 				patch("frappe.get_value", return_value=None), patch("frappe.render_template", return_value=""), \
 				patch("frappe.enqueue"), patch("one_fm.processor.sendemail", side_effect=frappe.ValidationError("x")):
 			doc.add_comment = MagicMock()
