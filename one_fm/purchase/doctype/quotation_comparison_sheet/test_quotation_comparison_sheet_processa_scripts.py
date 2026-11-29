@@ -94,8 +94,14 @@ class TestAddAwardedItemsToRequestForPurchase(FrappeTestCase):
 		self.sheet.append("items", {"item_name": "Ink", "qty": 5, "quotation": "SQ-1", "quotation_item": "SQI-2"})
 
 	def run_script(self):
-		def get_value(doctype, name, field):
-			return {"Supplier Quotation Item": 7, "Supplier Quotation": "2026-12-31"}[doctype]
+		real_get_value = frappe.db.get_value
+		values = {"Supplier Quotation Item": 7, "Supplier Quotation": "2026-12-31"}
+
+		def get_value(doctype, *args, **kwargs):
+			# Frappe itself reads DocType while building child rows; only the script's reads are faked.
+			if doctype in values:
+				return values[doctype]
+			return real_get_value(doctype, *args, **kwargs)
 
 		with patch("frappe.get_doc", return_value=self.rfp) as get_doc, patch("frappe.db.get_value", side_effect=get_value):
 			run("Add Awarded Items to Request for Purchase", self.sheet)
