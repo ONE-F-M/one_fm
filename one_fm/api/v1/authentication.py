@@ -466,7 +466,8 @@ def send_token_via_email(user, token, otp_secret, otp_issuer, subject=None, mess
 		'subject': subject,
 		'message': message,
 		'header': [_('Verfication Code'), 'blue'],
-		'delayed': False,
+		# Lead the queue flush: a login code must not wait behind a notification burst.
+		'send_priority': 2,
 		'is_external_mail': True
 	}
 
@@ -623,28 +624,6 @@ def get_otp(employee_user_id: str=None, otp_source: str=None):
 
 	return response("Success", 201, result)
 
-
-def set_password(employee_user_id, new_password):
-	"""
-	used to set the new password
-
-	params
-	new_password
-	employee_user_id
-
-	returns
-	success message
-	
-	"""
-	try:
-		_update_password(employee_user_id, new_password)
-		frappe.db.set_value("Employee", {'employee_id':employee_user_id}, "registered", 1)
-		message =  {
-				'message': _('Password Updated!')
-			}
-		return response("Success", 200, message)
-	except Exception as e:
-		return response("Error", 500, {}, str(e))
 
 @frappe.whitelist(allow_guest=True)
 def user_login(employee_id, password):

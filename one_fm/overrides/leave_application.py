@@ -447,7 +447,7 @@ class LeaveApplicationOverride(LeaveApplication):
                 message = frappe.render_template(email_template.response_html, args)
                 subject = f'طلب الإجازة تم تقديمه للموافقة – {employee[0].employee_name_in_arabic} | Leave Application Submitted for Approval  – {self.employee_name}'
                 sender = frappe.get_value("Email Account", filters = {"default_outgoing": 1}, fieldname = "email_id") or None
-                sendemail(sender=sender, recipients= [self.leave_approver],message=message, subject=subject, delayed=False, is_scheduler_email=False,is_external_mail=True)
+                sendemail(sender=sender, recipients= [self.leave_approver],message=message, subject=subject, is_scheduler_email=False,is_external_mail=True)
             except Exception as e:
                 frappe.log_error(message=frappe.get_traceback(), title="Leave Notification")
 
@@ -867,7 +867,7 @@ def send_proposed_date_email(doc_name):
     employee = frappe.db.get_value("Employee", doc.employee, ["personal_email", "company_email","prefered_email"], as_dict=1)
     recipient = list({value for value in employee.values() if value is not None})
     sendemail(sender=sender, recipients= recipient,
-            message=message, subject=subject, delayed=False, is_scheduler_email=False,is_external_mail=True)
+            message=message, subject=subject, is_scheduler_email=False,is_external_mail=True)
 
 @frappe.whitelist()
 def send_leave_details_email_to_employee(self):
@@ -905,7 +905,7 @@ def send_leave_details_email_to_employee(self):
         employee_info.get("prefered_email"),
     ])))
     sendemail(sender=sender, recipients= recipients,
-            message=message, subject=subject, delayed=False, is_scheduler_email=False,is_external_mail=True)
+            message=message, subject=subject, is_scheduler_email=False,is_external_mail=True)
 
 @frappe.whitelist()
 def send_leave_cancellation_email_to_leave_approver(self):
@@ -944,7 +944,7 @@ def send_leave_cancellation_email_to_leave_approver(self):
 
     approver_email = approver_info.get("prefered_email") if approver_info else None
     sendemail(sender=sender, recipients = list(set(filter(None, [approver_email,]))),
-            message=message, subject=subject, delayed=False, is_scheduler_email=False,is_external_mail=True)
+            message=message, subject=subject, is_scheduler_email=False,is_external_mail=True)
 
 
 class ReassignDutiesToReliever(NotifyAttendanceManagerOnStatusChange):
@@ -1181,8 +1181,15 @@ def remind_annual_leave_employees_to_helpdesk_user():
     """
         Send a reminder email to helpdesk user with the list of employees whose leave ends soon.
     """
-    helpdesk_email = frappe.db.get_single_value("HR Settings", "helpdesk_email")
-    if not helpdesk_email:
+    # Every address configured in HR Settings, in the order the table lists them.
+    # Nobody configured still means no email rather than a broadcast to nobody.
+    recipients = list(frappe.get_all(
+        "Helpdesk Notification Email",
+        filters={"parenttype": "HR Settings", "parentfield": "helpdesk_notification_emails"},
+        pluck="email_id",
+        order_by="idx asc",
+    ))
+    if not recipients:
         return
 
     employees_on_leave = get_employees_whose_leave_ends_in(leave_ends_in=6)
@@ -1192,7 +1199,7 @@ def remind_annual_leave_employees_to_helpdesk_user():
 
     message = frappe.render_template("one_fm/templates/emails/reminder_employees_on_annual_leave.html", {"employees": employees_on_leave})
     sendemail(
-        recipients=[helpdesk_email],
+        recipients=recipients,
         subject="Reminder: Employees' Leave Ending in 7 Days",
         message=message,
         is_external_mail=True
