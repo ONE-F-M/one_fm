@@ -3934,43 +3934,6 @@ def disable_out_of_office(employee_email):
     except Exception as e:
         frappe.log_error(title="Failed to disable out-of-office", message=str(e))
 
-@frappe.whitelist()
-def queue_set_out_of_office_for_leaves():
-    frappe.enqueue(set_out_of_office_for_leaves, queue='long', timeout=800)
-
-
-def set_out_of_office_for_leaves():
-    today = datetime.now().date()
-
-    # Query Leave records
-    leaves = frappe.get_all('Leave Application', filters={
-        'from_date': ['<=', today],
-        'to_date': ['>=', today],
-        'status': ['=', 'Approved'],
-        'leave_type': ['IN', fetch_leave_types_update_employee_status()]
-    }, fields=['employee.user_id', 'from_date', 'to_date', 'custom_reliever_', 'employee.employee_name', 'name'])
-
-    for leave in leaves:
-        employee_email = leave['user_id']
-        from_date = leave['from_date']
-        to_date = leave['to_date']
-        employee_name = leave['employee_name']
-        reliever_id = leave['custom_reliever_']
-        leave_application_name = leave['name']
-
-        custom_reliever_name = ''
-        custom_reliever = ''
-        if reliever_id:
-            reliever = frappe.get_doc('Employee', reliever_id)
-            custom_reliever_name = reliever.employee_name
-            custom_reliever = reliever.user_id
-
-        if employee_email:
-
-            set_out_of_office(employee_email, from_date, to_date, custom_reliever_name, custom_reliever, employee_name)
-            add_calendar_event(employee_email, from_date, to_date, employee_name, leave_application_name)
-
-
 
 def update_assurance_level_task():
     today = datetime.now().date()
