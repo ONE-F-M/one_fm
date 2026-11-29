@@ -1,9 +1,7 @@
 import frappe
 
-# WI-004821: the Initiate End Leave process now runs in Processa, so the Python
-# routines behind the old daily Process Task are gone. Switch the Process Task off
-# and remove its Scheduled Job Type so the scheduler stops looking for the deleted
-# one_fm.overrides.leave_application.update_employee_status_after_leave method.
+# The 01:00 leave resumption status job runs as the Processa timer process
+# initiate_end_leave_resumption_77fa3eed. Retire the old Process Task and its job type.
 PROCESS_TASK = "P-TASK-2026-00011"
 SCHEDULED_JOB_TYPE = "leave_application.update_employee_status_after_leave"
 
