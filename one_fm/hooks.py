@@ -325,7 +325,6 @@ doc_events = {
 		]
 	},
 	"Leave Application": {
-		"on_submit": ["one_fm.utils.leave_appillication_on_submit"],
 		"validate": [
 			"one_fm.utils.validate_sick_leave_date",
 			"one_fm.utils.validate_hajj_leave",
@@ -755,9 +754,6 @@ scheduler_events = {
 		"30 12 * * *": [
             "one_fm.overrides.job_applicant.notify_hr_manager_about_local_transfer"
 		],
-        "00 2 * * *":[ #“At 02:00"
-			"one_fm.one_fm.doctype.leave_acknowledgement_form.leave_acknowledgement_form.generate_leave_acknowledgement"
-		],
 		"00 01 24 * *": [
 			'one_fm.api.tasks.generate_site_allowance',
 			'one_fm.api.tasks.generate_ot_additional_salary',
@@ -800,7 +796,6 @@ scheduler_events = {
 			'one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_daily'
 		],
 		"00 08 * * *": [ # runs at 8:00 am
-			'one_fm.api.doc_methods.payroll_entry.notify_for_open_leave_application',
 			'one_fm.tasks.one_fm.daily.notify_for_employee_docs_expiry'
 		],
 		"0 * * * *":[ # Creates the missing checkin record per shift, runs every hour

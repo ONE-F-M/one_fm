@@ -12,7 +12,6 @@ from one_fm.tests.utils import (
 )
 from one_fm.one_fm.doctype.attendance_check.test_attendance_check import create_attendance_check_record
 from one_fm.overrides.leave_application import update_employee_status_after_leave
-from frappe.workflow.doctype.workflow_action.workflow_action import apply_workflow
 
 class TestLeaveApplicationOverride(FrappeTestCase):
     """
@@ -203,9 +202,24 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         self.assertEqual(total_checks, 2)
 
     def apply_approve_workflow(self, doc):
-        """Helper to apply approve workflow steps"""
-        apply_workflow(doc, "Submit for Review")
-        apply_workflow(doc, "Approve")
+        """Submit and approve through the Leave Application Lifecycle map (no assurance level, so it ends Approved)."""
+        self.complete_task(doc, "Submit for Review")
+        self.complete_task(doc, "Approve")
+
+    def complete_task(self, doc, action):
+        """Complete the waiting Processa task on the leave that offers `action`."""
+        from processa.api.instances import complete_task, get_active_bpmn_tasks
+
+        task = next(
+            (
+                t for t in get_active_bpmn_tasks("Leave Application", doc.name)
+                if any(d.get("action") == action for d in t.get("task_actions_detail") or [])
+            ),
+            None,
+        )
+        self.assertTrue(task, f"No waiting task with action {action} on {doc.name}")
+        complete_task(task["instance_name"], task["task_id"], frappe.as_json({"action": action}))
+        doc.reload()
 
     @patch("frappe.sendmail")
     def test_leave_resumption_non_shift_worker_set_to_active(self, mock_sendmail):
@@ -492,7 +506,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         leave_application.save()
 
         # Change state to Pending Reliever
-        apply_workflow(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Submit for Review")
 
         # Check if ToDo was created for the reliever
         todo = frappe.db.get_value("ToDo", {
@@ -525,10 +539,10 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         leave_application.save()
 
         # Move to Pending Reliever
-        apply_workflow(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Submit for Review")
 
         # Now move to next state (e.g. Approve -> Pending Approval)
-        apply_workflow(leave_application, "Approve")
+        self.complete_task(leave_application, "Approve")
 
         # Check if ToDo is closed
         todo_status = frappe.db.get_value("ToDo", {
@@ -537,11 +551,11 @@ class TestLeaveApplicationOverride(FrappeTestCase):
             "allocated_to": reliever.user_id
         }, "status")
 
-        self.assertEqual(todo_status, "Cancelled", "ToDo for reliever should be closed")
+        self.assertEqual(todo_status, "Closed", "ToDo for reliever should be closed")
 
     @patch("frappe.sendmail")
     def test_leave_approver_assignment_rule_triggers(self, mock_sendmail):
-        """Test 12: Leave Approver Assignment rule creates ToDo on Pending Approval"""
+        """Test 12: the Pending Approver task gives the leave approver a ToDo"""
         mock_sendmail.return_value = None
 
         employee = self.create_test_employee_with_allocation()
@@ -559,9 +573,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         frappe.db.set_value("Employee", employee.name, "custom_civil_id_assurance_level", "Low")
 
         # Move to Pending Approval
-        apply_workflow(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Submit for Review")
 
-        # Check if ToDo is created for leave_approver based on assignment rule logic
+        # Check if ToDo is created for leave_approver
         todo = frappe.db.get_value("ToDo", {
             "reference_type": "Leave Application",
             "reference_name": leave_application.name,
@@ -573,7 +587,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
     @patch("frappe.sendmail")
     def test_leave_application_pending_hr_assignment_rule(self, mock_sendmail):
-        """Test 13: Leave Application - Pending HR assignment rule triggers"""
+        """Test 13: the Pending HR task gives the HR operator a ToDo"""
         mock_sendmail.return_value = None
 
         employee = self.create_test_employee_with_allocation()
@@ -606,10 +620,10 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
         # Apply workflow transitions to reach Pending HR state
         # Draft -> Pending Approval (Submit for Review)
-        apply_workflow(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Submit for Review")
         # Pending Approval -> Pending HR (Approve with Low assurance level)
-        apply_workflow(leave_application, "Approve")
-        apply_workflow(leave_application, "Approve")
+        self.complete_task(leave_application, "Approve")
+        self.complete_task(leave_application, "Approve")
         
         frappe.db.commit()
         leave_application.reload()
@@ -658,9 +672,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         frappe.db.commit()
 
         # Use workflow transitions to reach Pending HR state
-        apply_workflow(leave_application, "Submit for Review")
-        apply_workflow(leave_application, "Approve")
-        apply_workflow(leave_application, "Approve")
+        self.complete_task(leave_application, "Submit for Review")
+        self.complete_task(leave_application, "Approve")
+        self.complete_task(leave_application, "Approve")
         
         frappe.db.commit()
         leave_application.reload()
@@ -674,30 +688,22 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         self.assertTrue(todo, "ToDo should be created for HR operator on Pending HR state")
 
 
-    def test_leave_application_on_cancel_comparison(self):
-        """Test for issue #5942: TypeError: '<' not supported between instances of 'datetime.date' and 'str'"""
-        from one_fm.utils import leave_application_on_cancel
-        from frappe.utils import getdate, add_days
+    def test_leave_application_on_cancel_reverses_ledger_and_attendance(self):
+        """on_cancel keeps the ledger reversal and the Attendance cancel; the rest runs in Apply Leave Cancellation Updates."""
+        import one_fm.utils as one_fm_utils
+        from one_fm.overrides.leave_application import LeaveApplicationOverride
 
-        # Create a mock doc where from_date is a datetime.date object
-        doc = frappe._dict({
-            "from_date": getdate(add_days(nowdate(), -1)),
-            "employee": self.employee.name,
-            "doctype": "Leave Application"
-        })
+        self.assertFalse(hasattr(one_fm_utils, "leave_application_on_cancel"))
 
-        # Mock frappe.db.set_value and update_employee_hajj_status to isolate date comparison
-        with patch("frappe.db.set_value") as mock_set_value, \
-             patch("one_fm.utils.update_employee_hajj_status") as mock_hajj_status:
-            
-            try:
-                leave_application_on_cancel(doc, "on_cancel")
-            except TypeError:
-                self.fail("leave_application_on_cancel raised TypeError during date comparison")
-            
-            # Verify that set_value was called since from_date < today
-            mock_set_value.assert_called_with("Employee", self.employee.name, "status", "Active")
-            mock_hajj_status.assert_called_once()
+        doc = frappe.new_doc("Leave Application")
+        with patch.object(LeaveApplicationOverride, "create_leave_ledger_entry") as mock_ledger, \
+             patch.object(LeaveApplicationOverride, "cancel_attendance") as mock_attendance, \
+             patch("frappe.db.set_value") as mock_set_value:
+            doc.on_cancel()
+
+        mock_ledger.assert_called_once_with(submit=False)
+        mock_attendance.assert_called_once()
+        mock_set_value.assert_not_called()
 
     def _make_accommodation_leave_movement(self, employee, leave_application, alm_type="OUT", submit=True):
         """Create an Accommodation Leave Movement linked to a Leave Application."""
@@ -738,8 +744,11 @@ class TestLeaveApplicationOverride(FrappeTestCase):
             employee, leave_application.name, alm_type="OUT", submit=True
         )
 
-        with self.assertRaises(frappe.ValidationError):
-            leave_application.cancel()
+        # The guard now lives in the Validate Leave Cancellation script, not in before_cancel.
+        from one_fm.tests.test_leave_cancellation_processa_scripts import run, VALIDATE, REASON_OK
+
+        leave_application.db_set("custom_reason_for_cancel", REASON_OK)
+        self.assertFalse(run(VALIDATE, leave_application)["cancel_allowed"])
 
         # The Leave Application remains in its Approved / submitted state.
         state, docstatus = frappe.db.get_value(
@@ -759,8 +768,10 @@ class TestLeaveApplicationOverride(FrappeTestCase):
             employee, leave_application.name, alm_type="IN", submit=False
         )
 
-        with self.assertRaises(frappe.ValidationError):
-            leave_application.validate_no_active_accommodation_movement()
+        from one_fm.tests.test_leave_cancellation_processa_scripts import run, VALIDATE, REASON_OK
+
+        leave_application.db_set("custom_reason_for_cancel", REASON_OK)
+        self.assertFalse(run(VALIDATE, leave_application)["cancel_allowed"])
 
     @patch("frappe.sendmail")
     def test_can_cancel_leave_when_all_alm_cancelled(self, mock_sendmail):
@@ -775,10 +786,13 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         alm.cancel()
 
         # No non-cancelled movement remains, so the guard must not raise.
-        try:
-            leave_application.validate_no_active_accommodation_movement()
-        except frappe.ValidationError:
-            self.fail("Cancellation should be allowed when all linked ALMs are cancelled")
+        from one_fm.tests.test_leave_cancellation_processa_scripts import run, VALIDATE, REASON_OK
+
+        leave_application.db_set("custom_reason_for_cancel", REASON_OK)
+        self.assertTrue(
+            run(VALIDATE, leave_application)["cancel_allowed"],
+            "Cancellation should be allowed when all linked ALMs are cancelled",
+        )
 
     @patch("frappe.sendmail")
     def test_can_cancel_leave_with_no_alm(self, mock_sendmail):
@@ -787,10 +801,13 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         employee = self.create_test_employee_with_allocation()
         leave_application = self._make_approved_leave(employee)
 
-        try:
-            leave_application.validate_no_active_accommodation_movement()
-        except frappe.ValidationError:
-            self.fail("Cancellation should be allowed when no ALM records are linked")
+        from one_fm.tests.test_leave_cancellation_processa_scripts import run, VALIDATE, REASON_OK
+
+        leave_application.db_set("custom_reason_for_cancel", REASON_OK)
+        self.assertTrue(
+            run(VALIDATE, leave_application)["cancel_allowed"],
+            "Cancellation should be allowed when no ALM records are linked",
+        )
 
     def test_action_set_to_try_again_when_employee_not_reached(self):
         """When the employee could not be reached and Action is empty, it defaults to 'Try Again'."""

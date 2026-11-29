@@ -8,8 +8,8 @@ answers "whose post is this", not "who is travelling". The two part company cons
 How leave really works here, confirmed in the code and against the live data rather than
 assumed from the acceptance criteria:
 
-* ``LeaveApplicationOverride.clear_employee_schedules`` DELETES the employee's Employee
-  Schedule rows for the range, and ``close_shifts`` deletes their Shift Assignments.
+* The "Apply Approved Leave Updates" Server Script DELETES the employee's Employee
+  Schedule rows for the range and their Shift Assignments.
 * ``update_attendance`` then marks Attendance ``On Leave`` - 69,427 such rows exist.
 * The employee stays ``Active`` with ``shift`` intact. Six employees were on approved
   leave and still carried a shift on the day this was written, so they were still being

@@ -321,6 +321,13 @@ def new_leave_application(employee: str, from_date: str,to_date: str,leave_type:
     leave.status=status
     leave.leave_approver = leave_approver
     leave.save(ignore_permissions=True)
+    # Complete the Draft task the Leave Application Lifecycle process opened on insert.
+    from one_fm.api.v1.leave_application import complete_leave_task, get_waiting_leave_task
+    task = get_waiting_leave_task(leave.name, "Submit for Review")
+    if not task:
+        frappe.throw(_("Leave Application {0} was saved as a draft but could not be submitted for review.").format(leave.name))
+    complete_leave_task(task, "Submit for Review")
+    leave.reload()
     return leave.as_dict()
 
 
@@ -359,12 +366,20 @@ def proof_document_required_for_leave_type(leave_type):
 @frappe.whitelist()
 def leave_approver_action(leave_id: str,status: str) -> dict:
     try:
+        from one_fm.api.v1.leave_application import complete_leave_task, get_waiting_leave_task
+
         doc = frappe.get_doc("Leave Application",{"name":leave_id})
-        doc.status = status
-        doc.submit()
-        frappe.db.commit()
+        if status not in ("Approved", "Rejected"):
+            return response("Invalid Action", 400, None, _("Please choose either Approve or Reject."))
+        action = "Approve" if status == "Approved" else "Reject"
+        task = get_waiting_leave_task(leave_id, action, workflow_state="Pending Approver")
+        if not task:
+            return response("Not Waiting For Approval", 409, None,
+                            _("This leave application is not waiting for your approval. "
+                              "It may already have been actioned. Please refresh and try again."))
+        complete_leave_task(task, action)
+        doc.reload()
         return response("Success", 201, doc)
-        #return response('Leave Application was'+status,doc, 201)
     except Exception as e:
         frappe.log_error(message=frappe.get_traceback(), title='Leave Approver Action Error')
         frappe.respond_as_web_page(_("Error"), e , http_status_code=417)

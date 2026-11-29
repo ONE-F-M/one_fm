@@ -175,6 +175,9 @@ def validate_leave_proof_document_requirement(doc, method):
         Function to validate Is Proof Document Required Flag in Leave Application
         Triger form Validate hook of Leave Application
     '''
+    # Set by overrides.leave_application.close_leaves so HR can close leaves in bulk.
+    if frappe.flags.get("approve_leave_without_attachment"):
+        return
     check_status = frappe.db.get_value("Employee", doc.employee, "is_in_kuwait")
     if check_status:
         if doc.leave_type and doc.status in ['Open', 'Approved'] and not doc.is_new():
