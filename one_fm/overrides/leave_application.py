@@ -30,20 +30,53 @@ def validate_active_staff(doc,event):
             frappe.throw("The Employee Specified in the leave application is not Active.\nAlso, the leave application date exceeds the employee relieving date")
 
 
+# Forward actions of the Leave Application Lifecycle Processa map, in the order
+# they are tried on a waiting task.
+FORWARD_ACTIONS = ("Submit for Review", "Approve", "Confirm", "Accept Proposed Dates")
+# Upper bound on the tasks completed for one leave, so a loop in the map cannot spin forever.
+MAX_PROCESSA_STEPS = 10
+
+
+def complete_forward_task(leave):
+    """Complete the waiting Processa task of a leave with its forward action.
+
+    Returns the action used, or None when no task is waiting with a forward action.
+    """
+    from processa.api.instances import complete_task, get_active_bpmn_tasks
+
+    for task in get_active_bpmn_tasks("Leave Application", leave):
+        available = [detail.get("action") for detail in task.get("task_actions_detail") or []]
+        action = next((a for a in FORWARD_ACTIONS if a in available), None)
+        if action:
+            complete_task(task["instance_name"], task["task_id"], frappe.as_json({"action": action}))
+            return action
+    return None
+
+
 def close_leaves(leave_ids, user=None):
-    approved_leaves = leave_ids
+    approved_leaves = []
     not_approved_leaves = []
-    for leave in leave_ids:
-        try:
-            leave_doc = frappe.get_doc("Leave Application", leave)
-            leave_doc.status = "Approved"
-            leave_doc.flags.ignore_validate = True
-            leave_doc.submit()
-        except:
-            frappe.log_error(title="Error while closing {0}".format(leave))
-            approved_leaves.remove(leave)
-            not_approved_leaves.append(leave)
-            continue
+    # Lets the submit done inside the Approve task skip the proof document check.
+    frappe.flags.approve_leave_without_attachment = True
+    try:
+        for leave in list(leave_ids):
+            try:
+                for _step in range(MAX_PROCESSA_STEPS):
+                    if frappe.db.get_value("Leave Application", leave, "workflow_state") == "Approved":
+                        break
+                    if not complete_forward_task(leave):
+                        break
+                if frappe.db.get_value("Leave Application", leave, "workflow_state") == "Approved":
+                    approved_leaves.append(leave)
+                    frappe.db.commit()
+                else:
+                    not_approved_leaves.append(leave)
+            except Exception:
+                frappe.db.rollback()
+                frappe.log_error(title="Error while closing {0}".format(leave))
+                not_approved_leaves.append(leave)
+    finally:
+        frappe.flags.approve_leave_without_attachment = False
     frappe.db.commit()
     if user:
         message = "Please note that,"
