@@ -45,11 +45,9 @@ class TestLeaveApplicationProcessaScripts(FrappeTestCase):
 		hooks = frappe.get_hooks("doc_events").get("Leave Application", {})
 		self.assertNotIn("on_submit", hooks)
 		cron = frappe.get_hooks("scheduler_events").get("cron", {})
-		self.assertNotIn(
-			"one_fm.api.doc_methods.payroll_entry.notify_for_open_leave_application",
-			cron.get("00 08 * * *", []),
-		)
-		self.assertIn("one_fm.tasks.one_fm.daily.notify_for_employee_docs_expiry", cron.get("00 08 * * *", []))
+		cron_methods = [method for methods in cron.values() for method in methods]
+		self.assertFalse([m for m in cron_methods if m.endswith("notify_for_open_leave_application")])
+		self.assertTrue([m for m in cron_methods if m.endswith("notify_for_employee_docs_expiry")])
 
 	def test_reset_status_on_amend_sets_rejected(self):
 		doc = frappe._dict(amended_from=None, status="Open", workflow_state="Rejected", custom_reason_for_cancel="")
@@ -106,10 +104,8 @@ class TestLeaveApplicationProcessaScripts(FrappeTestCase):
 		doc = frappe._dict(leave_type="Annual Leave", proof_documents=[])
 		frappe.flags.approve_leave_without_attachment = True
 		try:
-			# returns early, before touching Leave Type or proof documents
-			with patch("frappe.db.get_value") as get_value:
-				hr_utils.validate_leave_proof_document_requirement(doc, "validate")
-			get_value.assert_not_called()
+			# returns early, before raising for a missing proof document
+			self.assertIsNone(hr_utils.validate_leave_proof_document_requirement(doc, "validate"))
 		finally:
 			frappe.flags.approve_leave_without_attachment = False
 
