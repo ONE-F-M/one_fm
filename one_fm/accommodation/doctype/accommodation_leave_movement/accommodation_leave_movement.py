@@ -28,11 +28,10 @@ class AccommodationLeaveMovement(Document):
 	def on_submit(self):
 		# Marking the linked OUT as returned and closing its supervisor ToDo is done by
 		# the Accommodation Leave Check-In Lifecycle map.
+		# Setting custom_accommodation_checked_out on the Leave Application and closing the GS
+		# ToDo is done by the Accommodation Leave Checkout Lifecycle map.
 		if self.type == "OUT":
 			self.handle_checkout_notification()
-
-		if self.type == "OUT" and self.leave_application:
-			self.reapply_leave_application_assignment_rules()
 
 		if self.type == "IN":
 			self.handle_checkin_notification()
@@ -50,27 +49,44 @@ class AccommodationLeaveMovement(Document):
 			self.reapply_leave_application_assignment_rules()
 
 	def reapply_leave_application_assignment_rules(self):
-		"""Set accommodation checkout flag and re-evaluate assignment rules.
+		"""Cancel case only: clear the accommodation checkout flag and re-open the GS ToDo.
 
-		Assignment rules only fire on the target document's own save/update events.
-		When an Accommodation Leave Movement is submitted or cancelled, the Leave
-		Application is not saved, so its unassign_condition is never checked.
-
-		This method:
-		1. Sets/clears the custom_accommodation_checked_out flag on the Leave Application
-		2. Explicitly calls the assignment rule engine to evaluate unassign/assign conditions
+		The submit case belongs to the Accommodation Leave Checkout Lifecycle map. The Leave
+		Application is not saved when an OUT record is cancelled, so the ToDo for the
+		user of Process Task "Assigning GS Employee" (process Annual Leave) is
+		re-created here directly instead of through an assignment rule. It keeps the rule
+		name so "Close Leave Accommodation Checkout ToDo" closes it on the next OUT.
 		"""
-		from frappe.automation.doctype.assignment_rule.assignment_rule import apply
+		from frappe.desk.form.assign_to import add as assign_to_add
 
 		try:
-			checked_out = 1 if self.docstatus == 1 else 0
 			frappe.db.set_value(
 				"Leave Application",
 				self.leave_application,
 				"custom_accommodation_checked_out",
-				checked_out,
+				0,
 			)
-			apply(doctype="Leave Application", name=self.leave_application)
+			gs_user = frappe.db.get_value(
+				"Process Task",
+				{"task": "Assigning GS Employee", "process_name": "Annual Leave"},
+				"employee_user",
+			)
+			if not gs_user:
+				frappe.log_error(
+					message=_("No user found for Process Task 'Assigning GS Employee' in process 'Annual Leave'."),
+					title="Error Re-opening GS ToDo for Leave Application",
+				)
+				return
+			assign_to_add(
+				{
+					"doctype": "Leave Application",
+					"name": self.leave_application,
+					"assign_to": [gs_user],
+					"description": _("Accommodation check-out {0} was cancelled").format(self.name),
+					"assignment_rule": "Leave Application - Approved",
+				},
+				ignore_permissions=True,
+			)
 		except Exception:
 			frappe.log_error(
 				message=frappe.get_traceback(),

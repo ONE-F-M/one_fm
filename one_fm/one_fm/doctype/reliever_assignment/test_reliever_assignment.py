@@ -26,9 +26,7 @@ class TestRelieverAssignment(unittest.TestCase):
             }).insert(ignore_permissions=True)
         
         frappe.db.commit()
-    @patch("one_fm.overrides.leave_application.LeaveApplicationOverride.close_leave_acknowledgement_if_below_threshold", return_value=None)
-    def setUp(self,mock_close_ack):
-        mock_close_ack.return_value = None
+    def setUp(self):
         self.leave_start_date = frappe.utils.getdate()
         self.leave_end_date = frappe.utils.getdate()
         self.resumption_date = frappe.utils.add_days(self.leave_start_date, 1)

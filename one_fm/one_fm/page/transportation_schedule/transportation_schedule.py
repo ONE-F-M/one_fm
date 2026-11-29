@@ -5,6 +5,7 @@ from frappe.utils import cint, get_datetime
 from one_fm.one_fm.doctype.transportation_manifest.manifest_sync import sync_manifest_details
 from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import absent_employees, apply_to_shift_map
 from one_fm.one_fm.doctype.vehicle_handover_log.vehicle_handover_log import get_handover_windows
+from one_fm.grd.processa import active_instance
 from one_fm.operations.doctype.route_plan.route_plan import (
     _card_direction,
     _iso_time_of_day,
@@ -2642,6 +2643,10 @@ def update_route_plan_status(plan_name: str, new_status: str):
     """
     if not _route_plan_exists():
         frappe.throw(_("Route Plan DocType not found. Please run 'bench migrate' on this site first."))
+
+    # Plans with a running Route Plan Lifecycle instance change status through its task only.
+    if active_instance("Route Plan", plan_name):
+        frappe.throw(_("Use the Route Plan Status task to change this plan."))
 
     if new_status not in ("Draft", "Active", "Expired"):
         frappe.throw(_("Invalid status: {0}. Must be Draft, Active, or Expired.").format(new_status))

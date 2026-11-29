@@ -4,7 +4,6 @@ from one_fm.custom.workflow.workflow import (
 
 def create_workflows():
 	create_workflow(get_workflow_json_file("erf.json"))
-	create_workflow(get_workflow_json_file("leave_acknowledgement_form.json"))
 	create_workflow(get_workflow_json_file("journal_entry.json"))
 	create_workflow(get_workflow_json_file("attendance_check.json"))
 	create_workflow(get_workflow_json_file("rfp.json"))
@@ -47,12 +46,10 @@ def create_workflows():
 	create_workflow(get_workflow_json_file("onboard_employee.json"))
 	create_workflow(get_workflow_json_file("shift_request.json"))
 	create_workflow(get_workflow_json_file("attendance_request.json"))
-	create_workflow(get_workflow_json_file("leave_application.json"))
 	create_workflow(get_workflow_json_file("timesheet.json"))
 	create_workflow(get_workflow_json_file("employee_checkin_issue.json"))
 	create_workflow(get_workflow_json_file("contracts.json"))
 	create_workflow(get_workflow_json_file("incident_form.json"))
-	create_workflow(get_workflow_json_file("leave_extension_request.json"))
 	create_workflow(get_workflow_json_file("loan_application.json"))
 	create_workflow(get_workflow_json_file("client_interview_shortlist.json"))
 	create_workflow(get_workflow_json_file("employee_uniform.json"))
@@ -66,7 +63,6 @@ def create_workflows():
 
 def delete_workflows():
 	delete_workflow(get_workflow_json_file("erf.json"))
-	delete_workflow(get_workflow_json_file("leave_acknowledgement_form.json"))
 	delete_workflow(get_workflow_json_file("journal_entry.json"))
 	delete_workflow(get_workflow_json_file("attendance_check.json"))
 	delete_workflow(get_workflow_json_file("rfp.json"))
@@ -108,12 +104,10 @@ def delete_workflows():
 	delete_workflow(get_workflow_json_file("onboard_employee.json"))
 	delete_workflow(get_workflow_json_file("shift_request.json"))
 	delete_workflow(get_workflow_json_file("attendance_request.json"))
-	delete_workflow(get_workflow_json_file("leave_application.json"))
 	delete_workflow(get_workflow_json_file("timesheet.json"))
 	delete_workflow(get_workflow_json_file("employee_checkin_issue.json"))
 	delete_workflow(get_workflow_json_file("contracts.json"))
 	delete_workflow(get_workflow_json_file("incident_form.json"))
-	delete_workflow(get_workflow_json_file("leave_extension_request.json"))
 	delete_workflow(get_workflow_json_file("loan_application.json"))
 	delete_workflow(get_workflow_json_file("formal_hearing.json"))
 	delete_workflow(get_workflow_json_file("employee_resignation_withdrawal.json"))
