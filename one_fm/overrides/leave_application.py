@@ -264,66 +264,9 @@ class LeaveApplicationOverride(LeaveApplication):
             doc.submit()
 
 
-    @frappe.whitelist()
-    def notify_leave_approver(self):
-        """
-        This function is to notify the leave approver and request his action.
-        The Message sent through mail consist of 2 action: Approve and Reject.(It is sent only when the not sick leave.)
-
-        Param: doc -> Leave Application Doc (which needs approval)
-
-        It's a action that takes place on update of Leave Application.
-        """
-        #If Leave Approver Exist
-        if self.workflow_state == "Pending Approver":
-            try:
-                employee =  frappe.db.get_values("Employee", self.employee, ["employee_name_in_arabic", "employee_id"], as_dict=1)
-                line_manager = frappe.db.get_value("Employee", {"user_id": self.leave_approver}, "employee_name_in_arabic")
-                args = frappe._dict({
-                    "employee_name_in_arabic": employee[0].employee_name_in_arabic,
-                    "employee_name": self.employee_name,
-                    "line_manager": self.leave_approver_name,
-                    "line_manager_in_arabic": line_manager,
-                    "employee_id": employee[0].employee_id,
-                    "leave_type": self.leave_type,
-                    "from_date": self.from_date,
-                    "to_date": self.to_date,
-                    "total_leave_days": self.total_leave_days,
-                    "workflow_state": self.workflow_state,
-                    "posting_date": self.posting_date,
-                    "base_url": frappe.utils.get_url(),
-                    "doc_type":self.doctype,
-                    "doc_name": self.name
-                })
-                template = frappe.db.get_single_value('HR Settings', 'leave_approval_notification_template')
-                if not template:
-                    frappe.msgprint(_("Please set default template for Leave Approval Notification in HR Settings."))
-                    return
-                email_template = frappe.get_doc("Email Template", template)
-
-                if email_template.get("add_workflow_action_buttons_to_email"):
-                    doc = frappe.get_doc(self.doctype, self.name)
-                    user = self.leave_approver or ""
-                    args["show_workflow_buttons"] = 1
-                    args["workflow_buttons_html"] = get_workflow_action_buttons_html(doc, user)
-                else:
-                    args["show_workflow_buttons"] = 0
-                    args["workflow_buttons_html"] = ""
-
-                message = frappe.render_template(email_template.response_html, args)
-                subject = f'طلب الإجازة تم تقديمه للموافقة – {employee[0].employee_name_in_arabic} | Leave Application Submitted for Approval  – {self.employee_name}'
-                sender = frappe.get_value("Email Account", filters = {"default_outgoing": 1}, fieldname = "email_id") or None
-                sendemail(sender=sender, recipients= [self.leave_approver],message=message, subject=subject, delayed=False, is_scheduler_email=False,is_external_mail=True)
-            except Exception as e:
-                frappe.log_error(message=frappe.get_traceback(), title="Leave Notification")
-
     def after_insert(self):
-        self.update_attachment_name()
-        # self.enqueue_notification_method(self.notify_leave_approver)
-        self.enqueue_notification_method(self.notify_employee)
-
-    def enqueue_notification_method(self,method):
-        frappe.enqueue(method,is_async=True, job_name= str("Leave Notification"),  queue="short")
+        # Intentionally empty: kept so the HRMS after_insert is not inherited.
+        pass
 
     def update_attachment_name(self):
         if self.proof_documents:
@@ -422,91 +365,10 @@ class LeaveApplicationOverride(LeaveApplication):
         frappe.enqueue(cancel_calendar_event, employee_email=emp.user_id, leave_application_name=self.name, queue='short', timeout=1200, is_async=True)
 
     def on_update(self):
-        # from one_fm.utils import set_out_of_office
-        if self.workflow_state == "New Dates Proposed":
-            send_proposed_date_email(self.name)
-        if self.status=='Rejected':
-            attendance_range = []
-            for i in pd.date_range(self.from_date, self.to_date):
-                attendance_range.append(getdate(i))
-            for i in attendance_range:
-                if getdate()>i:
-                    if frappe.db.exists("Attendance", {
-                        'employee':self.employee,
-                        'attendance_date': str(i),
-                        'docstatus':1
-                        }):
-                        frappe.db.sql(f"""
-                            UPDATE `tabAttendance` SET status='Absent', comment="Leave Appication {self.name} Rejected"
-                            WHERE attendance_date='{str(i)}' and employee='{self.employee}'
-                        """)
-                    else:
-                        frappe.get_doc({
-                            'doctype':'Attendance',
-                            'employee':self.employee,
-                            'attendance_date':str(i),
-                            'roster_type':'Basic',
-                            'status':'Absent'
-                        }).submit()
-
-                    frappe.db.commit()
-        if self.status == "Approved":
-            today = getdate()
-
-            if self.custom_reliever_:
-                employee = frappe.get_doc("Employee", self.employee)
-                custom_reliever = frappe.get_doc("Employee", self.custom_reliever_)
-                employee_email = employee.company_email
-                from_date = getdate(self.from_date)
-                to_date = getdate(self.to_date)
-                custom_reliever_name = self.custom_reliever_name
-                custom_reliever = custom_reliever.user_id
-                employee_name = self.employee_name
-
-                # if today == from_date:
-                #     set_out_of_office(employee_email, from_date, to_date, custom_reliever_name, custom_reliever, employee_name)
-
-            if getdate(self.from_date) <= getdate() <= getdate(self.to_date):
-                # frappe.db.set_value(), will not call the validate.
-                if self.leave_type in fetch_leave_types_update_employee_status():
-                    frappe.db.set_value("Employee", self.employee, "status", "Vacation")
-            self.approve_attendance_check()
-        self.clear_employee_schedules()
-
-        # When workflow state changes from 'Draft' to 'Pending Approver'
-        if self.has_value_changed('workflow_state') and self.workflow_state == 'Pending Approver':
-            send_leave_details_email_to_employee(self)
-            self.notify_leave_approver()
-
-    def approve_attendance_check(self):
-        """
-            Approve attendance checks if there are any draft attendance checks for the period of leave
-        """
-        try:
-            if frappe.db.exists("Attendance Check",{'docstatus':0,'employee':self.employee, 'date': ['between', (getdate(self.from_date), getdate(self.to_date))]}):
-                att_checks = frappe.get_all("Attendance Check",{'docstatus':0,'employee':self.employee, 'date': ['between', (getdate(self.from_date), getdate(self.to_date))]},['name'])
-                if att_checks:
-                    for each in att_checks:
-                        doc = frappe.get_doc("Attendance Check",each.name)
-                        frappe.db.set_value("Attendance Check", doc.name, 'attendance_status', 'On Leave')
-                        apply_workflow(doc, "Approve")
-            frappe.db.commit()
-        except Exception as e:
-            frappe.log_error(title = "Error Updating Attendance Check", message=frappe.get_traceback())
-            frappe.throw("An Error Occured while updating Attendance Checks. Please review the error logs")
-
-    def clear_employee_schedules(self):
-        last_doc = self.get_doc_before_save()
-        if last_doc and last_doc.get('workflow_state') != self.workflow_state:
-            if self.workflow_state == "Approved":
-                frappe.db.sql(
-                    '''
-                    DELETE FROM `tabEmployee Schedule` WHERE
-                    employee = %s AND
-                    date BETWEEN %s AND %s;
-                    ''', (self.employee, self.from_date, self.to_date)
-                )
-
+        # Intentionally empty: kept so the HRMS on_update is not inherited.
+        # State-change side effects run as Server Script tasks in the
+        # Leave Application Lifecycle Processa map.
+        pass
 
     def validate_leave_application_operator(self):
         leave_application_operator = frappe.db.get_single_value("HR and Payroll Additional Settings", "default_leave_application_operator")
@@ -523,6 +385,8 @@ class LeaveApplicationOverride(LeaveApplication):
             self.custom_reason_for_cancel = ""
         elif self.workflow_state == "Approved":
             self.status = "Approved"
+        elif self.workflow_state == "Rejected":
+            self.status = "Rejected"
 
 
     def before_cancel(self):
