@@ -230,7 +230,6 @@ one_fm.patches.v15_0.clean_orphaned_attendance_check_todos
 one_fm.patches.v15_0.update_existing_attendance_checks
 one_fm.patches.v15_0.add_process_task_agency_expiry_actions
 one_fm.patches.v15_0.add_process_task_demand_letter_expiry
-one_fm.patches.v15_0.process_task_for_update_of_shift_worker_employee_status
 one_fm.patches.v15_0.update_leave_application_custom_field #1-2
 one_fm.patches.v15_0.process_task_for_send_open_hd_ticket_count
 one_fm.patches.v15_0.add_employee_uniform_field_to_quality_feedback
@@ -730,3 +729,4 @@ one_fm.patches.v15_0.add_trip_request_workflow_state
 one_fm.patches.v15_0.route_plan_status_to_processa
 one_fm.patches.v15_0.disable_leave_application_workflow_and_assignment_rules #2026-11-29
 one_fm.patches.v15_0.add_leave_cancellation_workflow_actions
+one_fm.patches.v15_0.retire_initiate_end_leave_python_jobs
