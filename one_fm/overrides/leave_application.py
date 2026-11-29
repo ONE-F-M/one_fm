@@ -17,7 +17,6 @@ hrms.hr.doctype.leave_application.leave_application.get_number_of_leave_days = c
 
 from one_fm.processor import sendemail
 from one_fm.api.api import push_notification_rest_api_for_leave_application
-from one_fm.overrides.employee import NotifyAttendanceManagerOnStatusChange
 from one_fm.utils import get_approver_user, leave_application_on_cancel, fetch_leave_types_update_employee_status, get_workflow_action_buttons_html, cancel_calendar_event, disable_out_of_office
 from hrms.hr.utils import get_holidays_for_employee
 from one_fm.one_fm.doctype.reliever_assignment.reliever_assignment import ReassignRelieverAssignment, reassign_responsibilities
@@ -69,21 +68,6 @@ def fix_sick_leave(names):
     else:
         frappe.throw("Please select atleast 1 row")
 
-def is_app_user(emp):
-    #Returns true if an employee is an app user or has a valid email address
-    try:
-        is_app_user = False
-        user_details = frappe.get_all("Employee",{'name':emp},['user_id','employee_id'])
-        if user_details:
-            user_id = user_details[0].get("user_id")
-            emp_id = user_details[0].get("employee_id")
-            if user_id.split("@")[0].lower() == emp_id.lower():
-                is_app_user = True
-        return is_app_user
-    except:
-        pass
-
-
 class LeaveApplicationOverride(LeaveApplication):
     def onload(self):
         super(LeaveApplicationOverride, self).onload()
@@ -103,55 +87,12 @@ class LeaveApplicationOverride(LeaveApplication):
             attendance_not_created = True
         self.set_onload("attendance_not_created", attendance_not_created)
 
-    def close_todo(self):
-        """Close the Todo document linked with a leave application.
-        Excludes ToDos created by the 'Leave Application - Approved'
-        assignment rule so the GS employee accommodation task stays open.
-        """
-        try:
-            leave_todo = frappe.get_all(
-                "ToDo",
-                filters={
-                    "reference_name": self.name,
-                    "reference_type": "Leave Application",
-                    "assignment_rule": ["not in", ["Leave Application - Approved"]],
-                },
-                fields=["name"],
-            )
-            if leave_todo:
-                for each in leave_todo:
-                    frappe.db.set_value("ToDo", each.get("name"), "status", "Closed")
-                frappe.db.commit()
-        except Exception:
-            frappe.log_error(message=frappe.get_traceback(), title="Error Closing ToDos")
-
     def on_submit(self):
-        self.close_todo()
-        self.close_shifts()
+        # Everything else that used to run here (close ToDos, close shifts,
+        # attendance, acknowledgement, notification) now runs as Server Script
+        # tasks in the Leave Application Lifecycle Processa map.
         self.validate_back_dated_application()
-        self.update_attendance()
-        self.close_leave_acknowledgement_if_below_threshold()
-
-		# notify leave applier about approval
-        if frappe.db.get_single_value("HR Settings", "send_leave_notification"):
-            self.notify_employee()
-
         self.create_leave_ledger_entry()
-        self.reload()
-
-    def close_leave_acknowledgement_if_below_threshold(self):
-        if self.leave_type == "Annual Leave":
-            leave_balance = self.leave_balance or 0
-            threshold = frappe.db.get_single_value("HR Settings", "annual_leave_threshold") or 60
-            if leave_balance - self.total_leave_days <= threshold:
-                query = """ 
-                    UPDATE `tabLeave Acknowledgement Form`
-                    SET is_active = 0
-                    WHERE employee = %s
-                    AND is_active = 1
-                    """
-                frappe.db.sql(query, (self.employee,))
-
 
     def validate_applicable_after(self):
         if self.leave_type:
