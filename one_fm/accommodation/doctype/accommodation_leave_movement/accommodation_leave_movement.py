@@ -29,7 +29,7 @@ class AccommodationLeaveMovement(Document):
 		# Marking the linked OUT as returned and closing its supervisor ToDo is done by
 		# the Accommodation Leave Check-In Lifecycle map.
 		# Setting custom_accommodation_checked_out on the Leave Application and closing the GS
-		# ToDo is done by the Leave Application Lifecycle map, not here.
+		# ToDo is done by the Accommodation Leave Checkout Lifecycle map.
 		if self.type == "OUT":
 			self.handle_checkout_notification()
 
@@ -51,10 +51,11 @@ class AccommodationLeaveMovement(Document):
 	def reapply_leave_application_assignment_rules(self):
 		"""Cancel case only: clear the accommodation checkout flag and re-open the GS ToDo.
 
-		The submit case belongs to the Leave Application Lifecycle map. The Leave
+		The submit case belongs to the Accommodation Leave Checkout Lifecycle map. The Leave
 		Application is not saved when an OUT record is cancelled, so the ToDo for the
 		user of Process Task "Assigning GS Employee" (process Annual Leave) is
-		re-created here directly instead of through an assignment rule.
+		re-created here directly instead of through an assignment rule. It keeps the rule
+		name so "Close Leave Accommodation Checkout ToDo" closes it on the next OUT.
 		"""
 		from frappe.desk.form.assign_to import add as assign_to_add
 
@@ -82,7 +83,9 @@ class AccommodationLeaveMovement(Document):
 					"name": self.leave_application,
 					"assign_to": [gs_user],
 					"description": _("Accommodation check-out {0} was cancelled").format(self.name),
-				}
+					"assignment_rule": "Leave Application - Approved",
+				},
+				ignore_permissions=True,
 			)
 		except Exception:
 			frappe.log_error(
