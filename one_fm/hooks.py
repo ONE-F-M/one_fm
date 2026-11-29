@@ -874,6 +874,7 @@ fixtures = [
 # ------------------------------
 #
 override_whitelisted_methods = {
+	"wiki.wiki.doctype.wiki_page.wiki_page.update": "one_fm.permissions.update_wiki_page",
     "frappe.model.workflow.get_transitions":"one_fm.overrides.workflow.get_transitions",
 	"frappe.model.workflow.apply_workflow":"one_fm.overrides.workflow.apply_workflow",
 	"frappe.core.doctype.user.user.update_password": "one_fm.api.doc_methods.user.update_password",
@@ -986,7 +987,8 @@ on_session_creation = [
     # "one_fm.api.api.initialize_firebase"
 ]
 update_website_context = [
-	"one_fm.api.doc_methods.user.filter_subcontractor_sidebar"
+	"one_fm.api.doc_methods.user.filter_subcontractor_sidebar",
+	"one_fm.permissions.gate_wiki_editor",
 ]
 app_startup = [
     "one_fm.api.api.initialize_firebase"
