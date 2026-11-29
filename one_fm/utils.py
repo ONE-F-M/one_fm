@@ -349,29 +349,15 @@ def create_gp_letter_request():
             gp_letter_doc.gp_letter_request_reference = doc.name
             gp_letter_doc.save(ignore_permissions = True)
 
-@frappe.whitelist(allow_guest=True)
-def leave_appillication_on_submit(doc, method):
-    if doc.status == "Approved":
-        update_employee_hajj_status(doc, method)
-
-
-@frappe.whitelist()
-def notify_employee(doc, method):
-    if doc.workflow_state in ["Approved","Rejected", "Cancelled"]:
-        if doc.total_leave_days == 1:
-            date = cstr(doc.from_date)
-        else:
-            date = "from "+cstr(doc.from_date)+" to "+cstr(doc.to_date)
-
-        message = "Hello, Your "+doc.leave_type+" Application "+date+" has been "+doc.workflow_state
-        api.push_notification_rest_api_for_leave_application(doc.employee,"Leave Application", message, doc.name)
-
 @frappe.whitelist()
 def leave_application_on_cancel(doc, method):
     # Use getdate() to ensure comparison between date objects
     if getdate(doc.from_date) < getdate():
         frappe.db.set_value("Employee", doc.employee, "status", "Active")
-    update_employee_hajj_status(doc, method)
+    # Setting went_to_hajj on submit moved to the Leave Application Lifecycle map;
+    # clearing it on cancel stays here.
+    if doc.leave_type and frappe.db.get_value('Leave Type', doc.leave_type, 'one_fm_is_hajj_leave') == 1:
+        frappe.db.set_value("Employee", doc.employee, 'went_to_hajj', False)
 
 def get_leave_payment_breakdown(leave_type):
     leave_type_doc = frappe.get_doc("Leave Type", leave_type)
@@ -454,14 +440,6 @@ def bereavement_leave_validation(doc, method):
 
 
 
-
-@frappe.whitelist(allow_guest=True)
-def update_employee_hajj_status(doc, method):
-    if doc.leave_type and frappe.db.get_value('Leave Type', doc.leave_type, 'one_fm_is_hajj_leave') == 1:
-        if method == "on_submit":
-            frappe.db.set_value("Employee", doc.employee, 'went_to_hajj', True)
-        if method == "on_cancel":
-            frappe.db.set_value("Employee", doc.employee, 'went_to_hajj', False)
 
 @frappe.whitelist(allow_guest=True)
 def validate_hajj_leave(doc, method):
