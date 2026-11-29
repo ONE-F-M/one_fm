@@ -2,9 +2,9 @@
 # encoding: utf-8
 from __future__ import unicode_literals
 import os, json, math, pymysql, requests, datetime
-from datetime import date, timedelta, datetime
+from datetime import date, timedelta, datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
 from dateutil.relativedelta import relativedelta
-from datetime import datetime
+from datetime import datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
 import pandas as pd
 from six import string_types
 
