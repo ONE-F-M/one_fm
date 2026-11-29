@@ -271,12 +271,7 @@ one_fm.patches.v15_0.add_assignment_rule_approve_timesheet_approver
 one_fm.patches.v15_0.add_assignment_rule_leave_acknowledgement_form_pending_confirmation
 one_fm.patches.v15_0.add_assignment_rule_for_leave_acknowledgement_form_process_task_based
 one_fm.patches.v15_0.add_custom_field_reliever_user_id_in_leave_application
-one_fm.patches.v15_0.add_workflow_leave_application
-one_fm.patches.v15_0.add_assignment_rule_leave_application_pending_reliever
 one_fm.patches.v15_0.migrate_pathfinder_log_hd_ticket_to_comment #2026-04-05
-one_fm.patches.v15_0.add_assignment_rule_leave_application_pending_approver
-one_fm.patches.v15_0.add_assignment_rule_leave_application_new_dates_proposed
-one_fm.patches.v15_0.add_assignment_rule_leave_application_pending_confirmation
 one_fm.patches.v15_0.add_leave_application_outcome_custom_field
 one_fm.patches.v15_0.update_subcontract_staff_attendance_web_form
 one_fm.patches.v15_0.fix_contract_currency
@@ -426,8 +421,6 @@ one_fm.patches.v15_0.add_recurring_bonus_process_task
 one_fm.patches.v15_0.fix_parentfield_bonus_items
 one_fm.patches.v15_0.add_billing_fields_to_sales_invoice
 one_fm.patches.v15_0.add_employee_status_update_notification_to_hr_settings
-one_fm.patches.v15_0.update_leave_application_pending_hr_assignment_rule #1
-one_fm.patches.v15_0.add_leave_application_approved_gs_employee_assignment_rule #2
 one_fm.patches.v15_0.add_accommodation_checked_out_field_and_update_approved_rule #1
 one_fm.patches.v15_0.add_client_event_field_to_attendance
 one_fm.patches.v15_0.add_asset_serial_and_warranty_fields
@@ -444,7 +437,6 @@ one_fm.patches.v15_0.add_attendance_check_action_user_to_hr_settings
 
 
 one_fm.patches.v15_0.add_absence_investigation_hr_officer_to_hr_settings
-one_fm.patches.v15_0.update_leave_application_workflow_dss #2026-07-17-2
 # --- Operations-011 (24th-30th) release patches ---
 one_fm.patches.v15_0.update_bank_account_workflow #2026-11-04 onboarding officer set inactive
 
@@ -734,3 +726,4 @@ one_fm.patches.v15_0.move_subcontract_staff_attendance_lifecycle_to_processa
 one_fm.patches.v15_0.move_subcontractor_staffing_lifecycles_to_processa
 one_fm.patches.v15_0.delete_wiki_page_access_roles #2026-11-29 move Wiki Page Access roles to Custom DocPerm before deleting the rows
 one_fm.patches.v15_0.delete_wiki_leftovers
+one_fm.patches.v15_0.disable_leave_application_workflow_and_assignment_rules #2026-11-29 WI-005038
