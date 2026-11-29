@@ -349,7 +349,6 @@ def create_gp_letter_request():
             gp_letter_doc.gp_letter_request_reference = doc.name
             gp_letter_doc.save(ignore_permissions = True)
 
-@frappe.whitelist()
 def leave_application_on_cancel(doc, method):
     # Use getdate() to ensure comparison between date objects
     if getdate(doc.from_date) < getdate():
@@ -757,11 +756,11 @@ def is_employee_allowed_to_avail_increment_existing_allocation(allocation, leave
         return: Boolean
     '''
     allow_allocation = True
-    date = add_to_date(getdate(nowdate()),days=-1)
+    check_date = add_to_date(getdate(nowdate()),days=-1)
     # Check if employee absent today then not allow annual leave allocation for today
     is_absent = frappe.db.sql("""select name, status from `tabAttendance` where employee = %s and
         attendance_date = %s and docstatus = 1 and status = 'Absent' """,
-        (allocation.employee, date), as_dict=True)
+        (allocation.employee, check_date), as_dict=True)
     if is_absent and len(is_absent) > 0:
         allow_allocation = False
 
@@ -774,7 +773,7 @@ def is_employee_allowed_to_avail_increment_existing_allocation(allocation, leave
         where
             employee = %s and (%s between from_date and to_date) and docstatus = 1
     """
-    leave_application = frappe.db.sql(query, (allocation.employee, date), as_dict=True)
+    leave_application = frappe.db.sql(query, (allocation.employee, check_date), as_dict=True)
 
     '''
         If Leave Application exist for today,

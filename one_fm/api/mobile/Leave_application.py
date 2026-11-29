@@ -73,7 +73,7 @@ def leave_type_list(employee):
         return frappe.utils.response.report_error(e)
 
 @frappe.whitelist()
-def leave_notify(docname,status):
+def leave_notify(docname: str, status: str):
     try:
         from one_fm.api.v1.leave_application import complete_leave_task, get_waiting_leave_task
 
