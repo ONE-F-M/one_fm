@@ -75,11 +75,18 @@ def leave_type_list(employee):
 @frappe.whitelist()
 def leave_notify(docname,status):
     try:
+        from one_fm.api.v1.leave_application import complete_leave_task, get_waiting_leave_task
+
         doc = frappe.get_doc("Leave Application",{"name":docname})
-        doc.status=status
-        doc.save()
-        doc.submit()
-        frappe.db.commit()
+        if status not in ("Approved", "Rejected"):
+            frappe.throw(_("Please choose either Approved or Rejected."))
+        action = "Approve" if status == "Approved" else "Reject"
+        task = get_waiting_leave_task(docname, action, workflow_state="Pending Approver")
+        if not task:
+            frappe.respond_as_web_page(_("Not Waiting For Approval"),
+                _("Leave Application {0} is not waiting for your approval.").format(docname), http_status_code=409)
+            return
+        complete_leave_task(task, action)
         frappe.respond_as_web_page(_("Success"), _("Leave Application "+docname+" was "+status), http_status_code=201)
         #return response('Leave Application was'+status,doc, 201)
     except Exception as e:
