@@ -17,7 +17,7 @@ hrms.hr.doctype.leave_application.leave_application.get_number_of_leave_days = c
 
 from one_fm.processor import sendemail
 from one_fm.api.api import push_notification_rest_api_for_leave_application
-from one_fm.utils import get_approver_user, leave_application_on_cancel, fetch_leave_types_update_employee_status, get_workflow_action_buttons_html, cancel_calendar_event, disable_out_of_office
+from one_fm.utils import get_approver_user, fetch_leave_types_update_employee_status, get_workflow_action_buttons_html, cancel_calendar_event, disable_out_of_office
 from hrms.hr.utils import get_holidays_for_employee
 from one_fm.one_fm.doctype.reliever_assignment.reliever_assignment import ReassignRelieverAssignment, reassign_responsibilities
 from frappe.workflow.doctype.workflow_action.workflow_action import apply_workflow
@@ -376,26 +376,10 @@ class LeaveApplicationOverride(LeaveApplication):
                 frappe.log_error(message=frappe.get_traceback(), title="Error Sending Notification")
 
     def on_cancel(self):
-        emp = frappe.get_doc("Employee", self.employee)
-        if self.status == "Cancelled"  and self.leave_type == 'Annual Leave' and getdate(self.from_date) <= getdate() <= getdate(self.to_date):
-            emp.status = "Active"
-            emp.save()
-            frappe.db.commit()
-        if self.custom_reliever_ and frappe.db.exists("Reliever Assignment", {"name": self.name}):frappe.enqueue(reassign_responsibilities, leave_application=self.name)
-        if frappe.db.exists("Employee Schedule", {"leave_application": self.name, "is_annual_leave_reliever": 1}):
-            frappe.enqueue(
-                "one_fm.one_fm.doctype.roster_employee_actions.roster_employee_actions.create_annual_leave_reliever_actions",
-                leave_application=self.name,
-                enqueue_after_commit=True,
-            )
+        # Attendance must be cancelled here: the cancel is refused while submitted Attendance links to the leave.
+        # Other cancellation side effects run in the Apply Leave Cancellation Updates script.
         self.create_leave_ledger_entry(submit=False)
-        # notify leave applier about cancellation
-        leave_application_on_cancel(self,"on_cancel")
         self.cancel_attendance()
-        self.validate_cancel()
-        send_leave_cancellation_email_to_leave_approver(self)
-        frappe.enqueue(disable_out_of_office, employee_email=emp.user_id, queue='short', timeout=1200, is_async=True)
-        frappe.enqueue(cancel_calendar_event, employee_email=emp.user_id, leave_application_name=self.name, queue='short', timeout=1200, is_async=True)
 
     def on_update(self):
         # Intentionally empty: kept so the HRMS on_update is not inherited.
@@ -421,40 +405,6 @@ class LeaveApplicationOverride(LeaveApplication):
         elif self.workflow_state == "Rejected":
             self.status = "Rejected"
 
-
-    def before_cancel(self):
-        # Guard data integrity before any cancellation side effects run:
-        # a linked Accommodation Leave Movement must be cancelled first.
-        self.validate_no_active_accommodation_movement()
-        super(LeaveApplicationOverride, self).before_cancel()
-
-    def validate_no_active_accommodation_movement(self):
-        """Block cancellation while any non-cancelled Accommodation Leave
-        Movement (IN or OUT) is still linked to this Leave Application.
-
-        A movement in Draft (docstatus 0) or Submitted (docstatus 1) keeps the
-        leave locked; only fully cancelled movements (docstatus 2) release it.
-        Throwing here rolls back the cancellation, so the Leave Application
-        stays in its current (Approved) state.
-        """
-        active_movement = frappe.db.exists(
-            "Accommodation Leave Movement",
-            {"leave_application": self.name, "docstatus": ["!=", 2]},
-        )
-        if active_movement:
-            frappe.throw(
-                _(
-                    "Cannot cancel Leave Application. There are submitted "
-                    "Accommodation Leave Movement records linked to this leave. "
-                    "Please cancel the movement records first."
-                )
-            )
-
-    def validate_cancel(self):
-        if (self.workflow_state == "Approved" and self.custom_is_paid and not "System Manager" in frappe.get_roles()):
-            frappe.throw(
-                _("This leave application has been paid and cannot be canceled. Please contact the Administrator.")
-            )
 
     @frappe.whitelist()
     def get_leave_extension_request(self):
@@ -601,46 +551,6 @@ def get_leave_balance_on(
 def get_leave_approver(employee):
     approver = get_approver_user(employee)
     return approver
-
-@frappe.whitelist()
-def send_leave_cancellation_email_to_leave_approver(self):
-    employee_info = frappe.db.get_value("Employee", self.employee, ["employee_name_in_arabic"], as_dict=1)
-    approver_info = frappe.db.get_value("Employee", {"user_id": self.leave_approver}, ["employee_name_in_arabic", "prefered_email"], as_dict=1)
-
-    employee_arabic_name = employee_info.get('employee_name_in_arabic') if employee_info else ""
-    approver_arabic_name = approver_info.get('employee_name_in_arabic') if approver_info else ""
-
-    header_eng = f"Leave Cancellation Notification – {self.employee_name}"
-    header_arabic = f"إشعار إلغاء الإجازة - {employee_arabic_name}"
-
-    args = frappe._dict({
-                    "doc_name": self.name,
-                    "doc_type": self.doctype,
-                    "header_eng": header_eng,
-                    "header_arabic": header_arabic,
-                    "approver_name_eng" : self.leave_approver_name,
-                    "approver_name_arabic" : approver_arabic_name,
-                    "employee_name_eng" : self.employee_name,
-                    "employee_name_arabic" : employee_arabic_name,
-                    "employee_id" : self.employee,
-                    "leave_type_eng" : self.leave_type,
-                    "from_date" : self.from_date,
-                    "to_date" : self.to_date,
-                    "total_leave_days" : self.total_leave_days,
-                    "date_of_application" : self.posting_date,
-                    "date_of_cancellation" : get_date_str(getdate(self.modified)),
-                    "reason_of_cancellation" : self.custom_reason_for_cancel,
-                    "doc_link": get_url_to_form("Leave Application", self.name)
-                })
-
-    sender = frappe.get_value("Email Account", filters = {"default_outgoing": 1}, fieldname = "email_id") or None
-    message = frappe.render_template('one_fm/templates/emails/leave_cancellation_email.html', args)
-    subject = f"{header_arabic} | {header_eng}"
-
-    approver_email = approver_info.get("prefered_email") if approver_info else None
-    sendemail(sender=sender, recipients = list(set(filter(None, [approver_email,]))),
-            message=message, subject=subject, delayed=False, is_scheduler_email=False,is_external_mail=True)
-
 
 @frappe.whitelist()
 def validate_leave_overlap(employee, from_date, to_date, name=None):

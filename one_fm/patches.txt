@@ -728,3 +728,4 @@ one_fm.patches.v15_0.move_leave_acknowledgement_lifecycle_to_processa
 one_fm.patches.v15_0.add_trip_request_workflow_state
 one_fm.patches.v15_0.route_plan_status_to_processa
 one_fm.patches.v15_0.disable_leave_application_workflow_and_assignment_rules #2026-11-29
+one_fm.patches.v15_0.add_leave_cancellation_workflow_actions

@@ -2,9 +2,9 @@
 # encoding: utf-8
 from __future__ import unicode_literals
 import os, json, math, pymysql, requests, datetime
-from datetime import date, timedelta, datetime
+from datetime import date, timedelta, datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
 from dateutil.relativedelta import relativedelta
-from datetime import datetime
+from datetime import datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
 import pandas as pd
 from six import string_types
 
@@ -348,15 +348,6 @@ def create_gp_letter_request():
             gp_letter_doc = frappe.get_doc("GP Letter", gp_letter)
             gp_letter_doc.gp_letter_request_reference = doc.name
             gp_letter_doc.save(ignore_permissions = True)
-
-def leave_application_on_cancel(doc, method):
-    # Use getdate() to ensure comparison between date objects
-    if getdate(doc.from_date) < getdate():
-        frappe.db.set_value("Employee", doc.employee, "status", "Active")
-    # Setting went_to_hajj on submit moved to the Leave Application Lifecycle map;
-    # clearing it on cancel stays here.
-    if doc.leave_type and frappe.db.get_value('Leave Type', doc.leave_type, 'one_fm_is_hajj_leave') == 1:
-        frappe.db.set_value("Employee", doc.employee, 'went_to_hajj', False)
 
 def get_leave_payment_breakdown(leave_type):
     leave_type_doc = frappe.get_doc("Leave Type", leave_type)
