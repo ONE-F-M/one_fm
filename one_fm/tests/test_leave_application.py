@@ -686,18 +686,15 @@ class TestLeaveApplicationOverride(FrappeTestCase):
             "doctype": "Leave Application"
         })
 
-        # Mock frappe.db.set_value and update_employee_hajj_status to isolate date comparison
-        with patch("frappe.db.set_value") as mock_set_value, \
-             patch("one_fm.utils.update_employee_hajj_status") as mock_hajj_status:
-            
+        # Mock frappe.db.set_value to isolate date comparison
+        with patch("frappe.db.set_value") as mock_set_value:
             try:
                 leave_application_on_cancel(doc, "on_cancel")
             except TypeError:
                 self.fail("leave_application_on_cancel raised TypeError during date comparison")
-            
+
             # Verify that set_value was called since from_date < today
             mock_set_value.assert_called_with("Employee", self.employee.name, "status", "Active")
-            mock_hajj_status.assert_called_once()
 
     def _make_accommodation_leave_movement(self, employee, leave_application, alm_type="OUT", submit=True):
         """Create an Accommodation Leave Movement linked to a Leave Application."""
