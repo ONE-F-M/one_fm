@@ -754,9 +754,6 @@ scheduler_events = {
 		"30 12 * * *": [
             "one_fm.overrides.job_applicant.notify_hr_manager_about_local_transfer"
 		],
-        "00 2 * * *":[ #“At 02:00"
-			"one_fm.one_fm.doctype.leave_acknowledgement_form.leave_acknowledgement_form.generate_leave_acknowledgement"
-		],
 		"00 01 24 * *": [
 			'one_fm.api.tasks.generate_site_allowance',
 			'one_fm.api.tasks.generate_ot_additional_salary',
