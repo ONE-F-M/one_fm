@@ -131,6 +131,9 @@ def backfill_leave_acknowledgement_instances(initial_data=None):
 			{"context_doctype": doctype, "context_docname": name, "status": ["!=", "Cancelled"]},
 		):
 			continue
+		# A failed start is undone back to this savepoint only, so earlier starts in the batch are kept
+		# and the Errored instance row does not make a rerun skip the form.
+		frappe.db.savepoint("leave_ack_backfill")
 		try:
 			if initial_data:
 				start_process(LEAVE_ACKNOWLEDGEMENT_PROCESS, doctype, name, initial_data)
@@ -138,14 +141,14 @@ def backfill_leave_acknowledgement_instances(initial_data=None):
 				start_process(LEAVE_ACKNOWLEDGEMENT_PROCESS, doctype, name)
 			started += 1
 		except Exception:
-			frappe.db.rollback()
+			frappe.db.rollback(save_point="leave_ack_backfill")
 			frappe.log_error(
 				title=f"Leave Acknowledgement backfill failed for {name}", message=frappe.get_traceback()
 			)
 		if count % 50 == 0:
-			frappe.db.commit()
+			frappe.db.commit()  # one-off bench execute over ~720 forms, batches of 50  # nosemgrep
 
-	frappe.db.commit()
+	frappe.db.commit()  # one-off bench execute, keeps the last batch  # nosemgrep
 	return started
 
 
