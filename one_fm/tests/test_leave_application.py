@@ -674,30 +674,22 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         self.assertTrue(todo, "ToDo should be created for HR operator on Pending HR state")
 
 
-    def test_leave_application_on_cancel_comparison(self):
-        """Test for issue #5942: TypeError: '<' not supported between instances of 'datetime.date' and 'str'"""
-        from one_fm.utils import leave_application_on_cancel
-        from frappe.utils import getdate, add_days
+    def test_leave_application_on_cancel_only_reverses_ledger(self):
+        """WI-004817: leave_application_on_cancel moved to the Apply Leave Cancellation Updates
+        script; on_cancel keeps only the ledger reversal (the date-comparison regression of
+        issue #5942 is covered by the script, which compares getdate() values)."""
+        import one_fm.utils as one_fm_utils
+        from one_fm.overrides.leave_application import LeaveApplicationOverride
 
-        # Create a mock doc where from_date is a datetime.date object
-        doc = frappe._dict({
-            "from_date": getdate(add_days(nowdate(), -1)),
-            "employee": self.employee.name,
-            "doctype": "Leave Application"
-        })
+        self.assertFalse(hasattr(one_fm_utils, "leave_application_on_cancel"))
 
-        # Mock frappe.db.set_value and update_employee_hajj_status to isolate date comparison
-        with patch("frappe.db.set_value") as mock_set_value, \
-             patch("one_fm.utils.update_employee_hajj_status") as mock_hajj_status:
-            
-            try:
-                leave_application_on_cancel(doc, "on_cancel")
-            except TypeError:
-                self.fail("leave_application_on_cancel raised TypeError during date comparison")
-            
-            # Verify that set_value was called since from_date < today
-            mock_set_value.assert_called_with("Employee", self.employee.name, "status", "Active")
-            mock_hajj_status.assert_called_once()
+        doc = frappe.new_doc("Leave Application")
+        with patch.object(LeaveApplicationOverride, "create_leave_ledger_entry") as mock_ledger, \
+             patch("frappe.db.set_value") as mock_set_value:
+            doc.on_cancel()
+
+        mock_ledger.assert_called_once_with(submit=False)
+        mock_set_value.assert_not_called()
 
     def _make_accommodation_leave_movement(self, employee, leave_application, alm_type="OUT", submit=True):
         """Create an Accommodation Leave Movement linked to a Leave Application."""
@@ -738,8 +730,11 @@ class TestLeaveApplicationOverride(FrappeTestCase):
             employee, leave_application.name, alm_type="OUT", submit=True
         )
 
-        with self.assertRaises(frappe.ValidationError):
-            leave_application.cancel()
+        # The guard now lives in the Validate Leave Cancellation script, not in before_cancel.
+        from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
+
+        leave_application.custom_reason_for_cancel = REASON_OK
+        self.assertFalse(run(VALIDATE, leave_application)["step_valid"])
 
         # The Leave Application remains in its Approved / submitted state.
         state, docstatus = frappe.db.get_value(
@@ -759,8 +754,10 @@ class TestLeaveApplicationOverride(FrappeTestCase):
             employee, leave_application.name, alm_type="IN", submit=False
         )
 
-        with self.assertRaises(frappe.ValidationError):
-            leave_application.validate_no_active_accommodation_movement()
+        from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
+
+        leave_application.custom_reason_for_cancel = REASON_OK
+        self.assertFalse(run(VALIDATE, leave_application)["step_valid"])
 
     @patch("frappe.sendmail")
     def test_can_cancel_leave_when_all_alm_cancelled(self, mock_sendmail):
@@ -775,10 +772,13 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         alm.cancel()
 
         # No non-cancelled movement remains, so the guard must not raise.
-        try:
-            leave_application.validate_no_active_accommodation_movement()
-        except frappe.ValidationError:
-            self.fail("Cancellation should be allowed when all linked ALMs are cancelled")
+        from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
+
+        leave_application.custom_reason_for_cancel = REASON_OK
+        self.assertTrue(
+            run(VALIDATE, leave_application)["step_valid"],
+            "Cancellation should be allowed when all linked ALMs are cancelled",
+        )
 
     @patch("frappe.sendmail")
     def test_can_cancel_leave_with_no_alm(self, mock_sendmail):
@@ -787,10 +787,13 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         employee = self.create_test_employee_with_allocation()
         leave_application = self._make_approved_leave(employee)
 
-        try:
-            leave_application.validate_no_active_accommodation_movement()
-        except frappe.ValidationError:
-            self.fail("Cancellation should be allowed when no ALM records are linked")
+        from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
+
+        leave_application.custom_reason_for_cancel = REASON_OK
+        self.assertTrue(
+            run(VALIDATE, leave_application)["step_valid"],
+            "Cancellation should be allowed when no ALM records are linked",
+        )
 
     def test_action_set_to_try_again_when_employee_not_reached(self):
         """When the employee could not be reached and Action is empty, it defaults to 'Try Again'."""
