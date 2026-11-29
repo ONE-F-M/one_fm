@@ -101,6 +101,54 @@ def retire_workflow(doctype, workflow, assignment_rules):
 	frappe.clear_cache(doctype=doctype)
 
 
+LEAVE_ACKNOWLEDGEMENT_PROCESS = "Leave Acknowledgement Lifecycle - v1"
+
+
+def backfill_leave_acknowledgement_instances(initial_data=None):
+	"""Start the Leave Acknowledgement Lifecycle for every open form that has no live instance.
+
+	Run by a developer: bench execute one_fm.grd.processa.backfill_leave_acknowledgement_instances
+	Safe to rerun: a form with an instance that is not Cancelled is skipped. `initial_data` is
+	optional and passed to start_process, for example '{"civil_id_assurance_level": "Backfill"}'
+	to send every form down the Not High branch. By default nothing is passed.
+	"""
+	from processa.processa_engine.instances.starting import start_process
+
+	doctype = "Leave Acknowledgement Form"
+	if initial_data is not None and not isinstance(initial_data, str):
+		initial_data = frappe.as_json(initial_data)
+
+	forms = frappe.get_all(
+		doctype,
+		filters={"docstatus": 0, "workflow_state": ["in", ["Pending Confirmation", "Pending HR"]]},
+		pluck="name",
+	)
+
+	started = 0
+	for count, name in enumerate(forms, start=1):
+		if frappe.db.exists(
+			"BPMN Process Instance",
+			{"context_doctype": doctype, "context_docname": name, "status": ["!=", "Cancelled"]},
+		):
+			continue
+		try:
+			if initial_data:
+				start_process(LEAVE_ACKNOWLEDGEMENT_PROCESS, doctype, name, initial_data)
+			else:
+				start_process(LEAVE_ACKNOWLEDGEMENT_PROCESS, doctype, name)
+			started += 1
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(
+				title=f"Leave Acknowledgement backfill failed for {name}", message=frappe.get_traceback()
+			)
+		if count % 50 == 0:
+			frappe.db.commit()
+
+	frappe.db.commit()
+	return started
+
+
 def run_server_script_in_background(script_name):
 	"""Background job: run a Processa map's Server Script the way a script task does, with in_background set.
 
