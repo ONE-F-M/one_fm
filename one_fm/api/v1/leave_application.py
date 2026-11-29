@@ -554,7 +554,6 @@ def leave_approver_action(leave_id: str,status: str) -> dict:
             title=f"Mobile API: leave_application.leave_approver_action | {leave_id}",
             message=frappe.get_traceback(),
         )
-        frappe.db.commit()
         return response(_("Something Went Wrong"), 500, None,
                         strip_html(cstr(e)) or type(e).__name__)
 
