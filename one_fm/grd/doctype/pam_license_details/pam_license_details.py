@@ -35,6 +35,8 @@ def recount_rules():
 	"""
 	from processa.processa_engine.engine import _check_script_permissions
 
+	from one_fm.one_fm.processa_rules import approved_items
+
 	script = frappe.db.get_value("Server Script", RECOUNT_SCRIPT, "script")
 	if script is None:
 		frappe.log_error(
@@ -43,7 +45,7 @@ def recount_rules():
 		)
 		return None
 
-	_check_script_permissions(script, RECOUNT_SCRIPT)
+	_check_script_permissions(script, RECOUNT_SCRIPT, approved_items(RECOUNT_SCRIPT))
 	namespace = {"__builtins__": __builtins__, "frappe": frappe, "doc": frappe._dict(), "task_data": {},
 		"result": {}, "context_doctype": "", "context_docname": ""}
 	exec(script, namespace)
