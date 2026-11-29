@@ -1,6 +1,6 @@
 # Copyright (c) 2026, ONE FM and Contributors
 # See license.txt
-"""The Server Scripts the Leave Extension Lifecycle process runs as script tasks (WI-004995).
+"""The Server Scripts the Leave Extension Lifecycle process runs as script tasks.
 
 The scripts live on the site and move between sites with the process export, so their
 bodies are mirrored here. test_site_scripts_match_this_file catches a site copy that has
@@ -15,44 +15,41 @@ from frappe.tests.utils import FrappeTestCase
 
 
 SCRIPTS = {
-	"Create Extension Leave Applications": """# Right after Set Approved: inserts one paid and one unpaid (Leave Without Pay) Leave Application
-# for the extra days. The paid and unpaid dates are not stored on the request, so they are
-# recomputed. The map's Leave Application process submits what is inserted here. An application
-# that already exists for this request is skipped, so Retry never duplicates one.
+	"Create Extension Leave Applications": """# Runs right after Set Approved (submit). Creates the paid and the unpaid Leave Application for the
+# extra days. Each is inserted with status Approved; the Leave Application map's "From Leave
+# Extension?" branch submits it and applies the approved-leave updates. Safe to rerun on Retry.
+doc.reload()
+# The paid/unpaid start and end dates are not stored fields: recompute them as validate does.
 doc.calculate_leave_days()
+reliever, reliever_name = frappe.db.get_value("Leave Application", doc.leave_application, ["custom_reliever_", "custom_reliever_name"])
+paid_days = (doc.additional_leave_days or 0) - (doc.leave_without_pay or 0)
+parts = []
+if paid_days > 0:
+	parts.append((doc.paid_leave_start_date, doc.paid_leave_end_date, True))
+if (doc.leave_without_pay or 0) > 0:
+	parts.append((doc.unpaid_leave_start_date, doc.unpaid_leave_end_date, False))
 
-unpaid_days = doc.leave_without_pay
-paid_days = doc.additional_leave_days - unpaid_days
-reliever, reliever_name = frappe.db.get_value(
-	"Leave Application", doc.leave_application, ["custom_reliever_", "custom_reliever_name"]
-)
-
-for is_paid, days, from_date, to_date in (
-	(1, paid_days, doc.paid_leave_start_date, doc.paid_leave_end_date),
-	(0, unpaid_days, doc.unpaid_leave_start_date, doc.unpaid_leave_end_date),
-):
-	if days <= 0:
-		continue
-	if frappe.db.exists(
-		"Leave Application",
-		{"custom_leave_extension_request": doc.name, "custom_is_paid": is_paid, "docstatus": ["<", 2]},
-	):
-		continue
-
-	application = frappe.new_doc("Leave Application")
-	application.employee = doc.employee
-	application.leave_type = doc.leave_type if is_paid else "Leave Without Pay"
-	application.custom_is_paid = is_paid
-	application.from_date = from_date
-	application.to_date = to_date
-	application.resumption_date = frappe.utils.add_days(to_date, 1)
-	application.leave_approver = doc.approver
-	application.leave_approver_name = doc.approver_name
-	application.custom_reliever_ = reliever
-	application.custom_reliever_name = reliever_name
-	application.custom_leave_extension_request = doc.name
-	application.status = "Approved"
-	application.insert()
+try:
+	for from_date, to_date, is_paid in parts:
+		if frappe.db.exists("Leave Application", {"custom_leave_extension_request": doc.name, "from_date": from_date, "docstatus": ["!=", 2]}):
+			continue
+		leave = frappe.new_doc("Leave Application")
+		leave.employee = doc.employee
+		leave.leave_type = doc.leave_type if is_paid else "Leave Without Pay"
+		leave.custom_is_paid = is_paid
+		leave.from_date = from_date
+		leave.to_date = to_date
+		leave.resumption_date = frappe.utils.add_to_date(to_date, days=1)
+		leave.leave_approver = doc.approver
+		leave.leave_approver_name = doc.approver_name
+		leave.custom_reliever_ = reliever
+		leave.custom_reliever_name = reliever_name
+		leave.custom_leave_extension_request = doc.name
+		leave.status = "Approved"
+		leave.insert()
+except Exception:
+	frappe.log_error(message=frappe.get_traceback(), title="Error while creating leave application from leave extension request")
+	raise
 """,
 }
 
@@ -120,6 +117,7 @@ def extension_request(paid=(d(1), d(2)), unpaid=(d(3), d(5))):
 		unpaid_leave_end_date=None,
 	)
 	doc.calculations = 0
+	doc.reload = lambda: None
 
 	def calculate_leave_days():
 		doc.calculations += 1
@@ -139,7 +137,7 @@ class TestCreateExtensionLeaveApplications(FrappeTestCase):
 		def exists(doctype, filters=None, *args, **kwargs):
 			return any(
 				a.custom_leave_extension_request == filters["custom_leave_extension_request"]
-				and a.custom_is_paid == filters["custom_is_paid"]
+				and a.from_date == filters["from_date"]
 				for a in store
 			)
 
