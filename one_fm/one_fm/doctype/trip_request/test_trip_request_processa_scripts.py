@@ -19,7 +19,6 @@ from one_fm.one_fm.doctype.transportation_shipment.shipment_generator import (
 	remove_unassigned_shipments_for_trip_request,
 )
 from one_fm.one_fm.doctype.trip_request.trip_request import TripRequest
-from one_fm.tests.utils import make_employee
 
 CAMP_A = "_Test TRQ Script Camp A"
 CAMP_B = "_Test TRQ Script Camp B"
@@ -54,8 +53,14 @@ class TestTripRequestProcessaScripts(FrappeTestCase):
 		_raw_insert("Accommodation", CAMP_A)
 		_raw_insert("Accommodation", CAMP_B)
 		_raw_insert("Location", DESTINATION, location_name=DESTINATION)
+		# Bare Employee rows: they are only link targets here, and make_employee needs a
+		# Department, a default Company and a user that the sandbox database may not have.
 		self.employees = [
-			make_employee(f"test_trq_script_emp{i}@example.com").name for i in range(1, 4)
+			_raw_insert(
+				"Employee", f"_T-TRQ-SCRIPT-EMP-{i}",
+				first_name=f"TRQ Script {i}", employee_name=f"TRQ Script {i}", status="Active",
+			)
+			for i in range(1, 4)
 		]
 
 	def make_trip_request(self, method="Company Fleet", retention=0):
