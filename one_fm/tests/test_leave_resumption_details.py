@@ -6,10 +6,8 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, today
 
-from one_fm.overrides.leave_application import (
-	RESUMPTION_LEAVE_TYPES,
-	get_employees_whose_leave_ends_in,
-)
+# The leave types the resumption block is shown for.
+RESUMPTION_LEAVE_TYPES = ("Annual Leave", "Leave Without Pay")
 
 # The order the BA site has, top to bottom.
 RESUMPTION_FIELD_ORDER = (
