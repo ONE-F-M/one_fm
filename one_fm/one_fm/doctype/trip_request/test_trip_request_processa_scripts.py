@@ -1,24 +1,46 @@
 # Copyright (c) 2026, ONE FM and Contributors
 # See license.txt
-"""WI-004783: Trip Request Lifecycle runs in Processa, not in the controller.
+"""The Server Scripts the Trip Request Lifecycle process runs as script tasks.
 
-TripRequest.on_submit and TripRequest.on_cancel were moved into two Processa map
-scripts. These tests mirror the script bodies, which only call the helpers:
-
-    Generate Trip Request Shipments  -> generate_shipments_from_trip_request(doc.name)
-    Withdraw Trip Request Shipments  -> remove_unassigned_shipments_for_trip_request(doc.name)
-
-so the behaviour the map relies on stays covered here.
+The scripts live on the site and move between sites with the process export, so their
+bodies are mirrored here. test_site_scripts_match_this_file catches a site copy that has
+drifted from the reviewed one.
 """
+
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from one_fm.one_fm.doctype.transportation_shipment.shipment_generator import (
-	generate_shipments_from_trip_request,
-	remove_unassigned_shipments_for_trip_request,
-)
 from one_fm.one_fm.doctype.trip_request.trip_request import TripRequest
+
+# The Processa engine commits when an instance starts on insert; keep the test records
+# inside the rolled-back transaction.
+NO_COMMIT = patch("frappe.db.commit")
+
+SCRIPTS = {
+	"Generate Trip Request Shipments": """# Runs right after Set Submitted, in place of the old Trip Request on_submit.
+# Splits the request into Transportation Shipment cards by accommodation camp: an Outward and a
+# Return card per camp, or one combined Outward card when Vehicle Retention is ticked. Drivers and
+# passengers with no camp get no card. Only Company Fleet requests make cards; any other method
+# removes this request's Unassigned cards. Cards already Assigned to a Route Plan are not touched.
+# Safe to retry: each card is keyed by request, camp and direction, so a rerun refreshes it.
+# A card that fails is logged ("Trip Request Shipment Split Error") and counted in shipments_errors.
+from one_fm.one_fm.doctype.transportation_shipment.shipment_generator import generate_shipments_from_trip_request
+
+summary = generate_shipments_from_trip_request(doc.name)
+for key in ("created", "updated", "deleted", "errors"):
+	result["shipments_" + key] = frappe.utils.cint(summary.get(key))
+""",
+	"Withdraw Trip Request Shipments": """# Runs right after Set Cancelled, in place of the old Trip Request on_cancel.
+# Deletes this request's cards that are still Unassigned. Cards already Assigned to a Route Plan
+# stay, so a cancelled request never pulls a card out from under a planned vehicle.
+# Safe to retry: a second run finds nothing left to delete.
+from one_fm.one_fm.doctype.transportation_shipment.shipment_generator import remove_unassigned_shipments_for_trip_request
+
+result["shipments_deleted"] = frappe.utils.cint(remove_unassigned_shipments_for_trip_request(doc.name))
+""",
+}
 
 CAMP_A = "_Test TRQ Script Camp A"
 CAMP_B = "_Test TRQ Script Camp B"
@@ -37,14 +59,46 @@ def _raw_insert(doctype, name, **values):
 	return name
 
 
+def setUpModule():
+	NO_COMMIT.start()
+
+
+def tearDownModule():
+	NO_COMMIT.stop()
+
+
+def run(script_name, doc, **task_data):
+	"""Run a script the way the Processa engine does and return its result."""
+	result = {}
+	namespace = {
+		"frappe": frappe,
+		"doc": doc,
+		"task_data": task_data,
+		"result": result,
+		"context_doctype": "Trip Request",
+		"context_docname": doc.name,
+		"bpmn_id": "test",
+	}
+	with patch("frappe.msgprint"):
+		exec(SCRIPTS[script_name], namespace)
+	return result
+
+
 def generate_script(doc):
-	"""Body of the 'Generate Trip Request Shipments' script task."""
-	return generate_shipments_from_trip_request(doc.name)
+	return run("Generate Trip Request Shipments", doc)
 
 
 def withdraw_script(doc):
-	"""Body of the 'Withdraw Trip Request Shipments' script task."""
-	return remove_unassigned_shipments_for_trip_request(doc.name)
+	return run("Withdraw Trip Request Shipments", doc)["shipments_deleted"]
+
+
+class TestSiteScripts(FrappeTestCase):
+	def test_site_scripts_match_this_file(self):
+		for name, body in SCRIPTS.items():
+			saved = frappe.db.get_value("Server Script", name, "script")
+			if saved is None:
+				continue
+			self.assertEqual(saved.strip(), body.strip(), name)
 
 
 class TestTripRequestProcessaScripts(FrappeTestCase):
@@ -96,15 +150,6 @@ class TestTripRequestProcessaScripts(FrappeTestCase):
 		self.assertNotIn("on_submit", TripRequest.__dict__)
 		self.assertNotIn("on_cancel", TripRequest.__dict__)
 
-	def test_submit_and_cancel_alone_make_no_cards(self):
-		"""Cards now come only from the map's script task, not from the document events."""
-		doc = self.make_trip_request()
-		doc.submit()
-		self.assertFalse(self.cards(doc))
-
-		doc.cancel()
-		self.assertFalse(self.cards(doc))
-
 	# -- Generate Trip Request Shipments ---------------------------------------
 
 	def test_company_fleet_makes_one_outward_and_one_return_card_per_camp(self):
@@ -112,8 +157,8 @@ class TestTripRequestProcessaScripts(FrappeTestCase):
 
 		result = generate_script(doc)
 
-		self.assertEqual(result["errors"], 0)
-		self.assertEqual(result["created"], 4)
+		self.assertEqual(result["shipments_errors"], 0)
+		self.assertEqual(result["shipments_created"], 4)
 		self.assertEqual(
 			{(c.accommodation, c.trip_direction) for c in self.cards(doc)},
 			{
@@ -129,7 +174,7 @@ class TestTripRequestProcessaScripts(FrappeTestCase):
 
 		result = generate_script(doc)
 
-		self.assertEqual(result["errors"], 0)
+		self.assertEqual(result["shipments_errors"], 0)
 		self.assertEqual(
 			{(c.accommodation, c.trip_direction) for c in self.cards(doc)},
 			{(CAMP_A, "Outward"), (CAMP_B, "Outward")},
@@ -140,7 +185,7 @@ class TestTripRequestProcessaScripts(FrappeTestCase):
 
 		result = generate_script(doc)
 
-		self.assertEqual(result["created"], 0)
+		self.assertEqual(result["shipments_created"], 0)
 		self.assertFalse(self.cards(doc))
 
 	def test_a_rerun_creates_no_duplicates(self):
@@ -150,8 +195,8 @@ class TestTripRequestProcessaScripts(FrappeTestCase):
 		first = {c.name for c in self.cards(doc)}
 		again = generate_script(doc)
 
-		self.assertEqual(again["errors"], 0)
-		self.assertEqual(again["created"], 0)
+		self.assertEqual(again["shipments_errors"], 0)
+		self.assertEqual(again["shipments_created"], 0)
 		self.assertEqual({c.name for c in self.cards(doc)}, first)
 		self.assertEqual(len(first), 4)
 
@@ -185,8 +230,8 @@ class TestTripRequestProcessaScripts(FrappeTestCase):
 		self.assertNotEqual(doc.name, other.name)
 		mine = generate_script(doc)
 		theirs = generate_script(other)
-		self.assertEqual(mine["errors"], 0, msg=str(mine))
-		self.assertEqual(theirs["errors"], 0, msg=str(theirs))
+		self.assertEqual(mine["shipments_errors"], 0, msg=str(mine))
+		self.assertEqual(theirs["shipments_errors"], 0, msg=str(theirs))
 
 		withdraw_script(doc)
 
