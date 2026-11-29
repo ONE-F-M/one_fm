@@ -729,7 +729,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         )
 
         # The guard now lives in the Validate Leave Cancellation script, not in before_cancel.
-        from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
+        from one_fm.tests.test_leave_cancellation_processa_scripts import run, VALIDATE, REASON_OK
 
         leave_application.db_set("custom_reason_for_cancel", REASON_OK)
         self.assertFalse(run(VALIDATE, leave_application)["cancel_allowed"])
@@ -752,7 +752,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
             employee, leave_application.name, alm_type="IN", submit=False
         )
 
-        from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
+        from one_fm.tests.test_leave_cancellation_processa_scripts import run, VALIDATE, REASON_OK
 
         leave_application.db_set("custom_reason_for_cancel", REASON_OK)
         self.assertFalse(run(VALIDATE, leave_application)["cancel_allowed"])
@@ -770,7 +770,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         alm.cancel()
 
         # No non-cancelled movement remains, so the guard must not raise.
-        from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
+        from one_fm.tests.test_leave_cancellation_processa_scripts import run, VALIDATE, REASON_OK
 
         leave_application.db_set("custom_reason_for_cancel", REASON_OK)
         self.assertTrue(
@@ -785,7 +785,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         employee = self.create_test_employee_with_allocation()
         leave_application = self._make_approved_leave(employee)
 
-        from one_fm.tests.test_leave_application_processa_scripts import run, VALIDATE, REASON_OK
+        from one_fm.tests.test_leave_cancellation_processa_scripts import run, VALIDATE, REASON_OK
 
         leave_application.db_set("custom_reason_for_cancel", REASON_OK)
         self.assertTrue(
