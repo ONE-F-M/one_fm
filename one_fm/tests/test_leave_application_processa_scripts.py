@@ -1,4 +1,4 @@
-"""Tests for the WI-005038 move of the Leave Application lifecycle into Processa.
+"""Tests for the move of the Leave Application lifecycle into Processa.
 
 They need no Leave Application data: the Processa calls are mocked, so run them
 with --skip-before-tests and never against a shared database.

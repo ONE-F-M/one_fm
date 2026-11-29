@@ -476,7 +476,7 @@ def new_leave_application(employee: str, from_date: str,to_date: str,leave_type:
     return leave.as_dict()
 
 
-def get_waiting_leave_task(leave_id: str, action: str, workflow_state: str = None):
+def get_waiting_leave_task(leave_id: str, action: str, workflow_state: str | None = None):
     """The Processa task of a leave the session user can action with `action`, or None."""
     from processa.api.instances import get_active_bpmn_tasks
 
@@ -491,7 +491,7 @@ def get_waiting_leave_task(leave_id: str, action: str, workflow_state: str = Non
     )
 
 
-def complete_leave_task(task, action: str):
+def complete_leave_task(task: dict, action: str):
     from processa.api.instances import complete_task
 
     return complete_task(task["instance_name"], task["task_id"], frappe.as_json({"action": action}))

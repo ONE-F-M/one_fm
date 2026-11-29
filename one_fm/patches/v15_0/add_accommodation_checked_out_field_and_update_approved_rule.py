@@ -26,8 +26,6 @@ def execute():
 	})
 
 	# Step 2: Update the assignment rule's unassign_condition
-	# The rule JSON was removed by WI-005038 (the Processa map replaces the rule),
-	# so this update is a no-op when the rule is not on the site.
 	rule_name = "Leave Application - Approved"
 	if frappe.db.exists("Assignment Rule", rule_name):
 		frappe.db.set_value(
