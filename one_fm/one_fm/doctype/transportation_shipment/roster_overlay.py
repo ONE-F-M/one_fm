@@ -8,8 +8,8 @@ still need two corrections: somebody is on leave, somebody else is covering for 
 How leave shows up in this system, confirmed against the live data rather than assumed:
 
 * Approving a Leave Application DELETES the employee's Employee Schedule rows for the
-  range (``LeaveApplicationOverride.clear_employee_schedules``) and their Shift
-  Assignments (``close_shifts``), then marks Attendance ``On Leave``.
+  range and their Shift Assignments (the "Apply Approved Leave Updates" Server Script),
+  then marks Attendance ``On Leave``.
 * So there is no "Annual Leave" row on the roster to look for - the row is gone. The
   date-ranged source of truth is the **Leave Application** itself.
 * The employee stays ``Active`` with their ``shift`` field intact, which is why they kept
