@@ -9,44 +9,6 @@ frappe.ui.form.on("Leave Application", {
             frm.refresh_field("total_leave_days");
             frappe.msgprint("Leave updated");
         }
-        if (frm.selected_workflow_action == 'Cancel') {
-            try {
-                await new Promise((resolve, reject) => {
-                    frappe.dom.unfreeze();
-                    frappe.prompt(
-                        [
-                            {
-                                label: 'Reason for Cancelling',
-                                fieldname: 'reason',
-                                fieldtype: 'Small Text',
-                                reqd: 1
-                            }
-                        ],
-                        function(values) {
-                            if (!values.reason || values.reason.length <= 10 || values.reason.trim() === "" || values.reason.trim().length < 3) {
-                                frappe.msgprint({
-                                    title: __('Too Short'),
-                                    message: __('Please ensure to provide a description of the reason'),
-                                    indicator: 'red'
-                                });
-                            } else {
-                                frappe.dom.freeze();
-                                frm.set_value('custom_reason_for_cancel', values.reason);
-                                frm.refresh_field("custom_reason_for_cancel");
-                                frm.save()
-                                    .then(resolve)
-                                    .catch(reject);
-                            }
-                        },
-                        'Enter Reason',
-                        'Proceed to Leave Cancellation'
-                    );
-                });
-            } catch (error) {
-                frappe.dom.unfreeze();
-                frappe.throw(error?.message || 'Something went wrong in cancelling leave. Try again later');
-            }
-        }
         if (frm.selected_workflow_action === "Propose New Dates") {
             try {
                 await new Promise((resolve, reject) => {
