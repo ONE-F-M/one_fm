@@ -211,7 +211,14 @@ def new_leave_application(employee,from_date,to_date,leave_type,status,reason,le
     leave.status=status
     leave.leave_approver = leave_approver
     leave.save(ignore_permissions=True)
-    
+
+    # Complete the Draft task the Leave Application Lifecycle process opened on insert.
+    from one_fm.api.v1.leave_application import complete_leave_task, get_waiting_leave_task
+    task = get_waiting_leave_task(leave.name, "Submit for Review")
+    if not task:
+        frappe.throw(_("Leave Application {0} was saved as a draft but could not be submitted for review.").format(leave.name))
+    complete_leave_task(task, "Submit for Review")
+    leave.reload()
     return leave.as_dict()
 
 # Function to create response to the API. It generates json with message, data object and the status code.
