@@ -130,3 +130,35 @@ class TestValidateAttendanceApprovalSubmission(FrappeTestCase):
 	def test_controller_no_longer_blocks_pending_approval(self):
 		from one_fm.one_fm.doctype.attendance_approval.attendance_approval import AttendanceApproval
 		self.assertFalse(hasattr(AttendanceApproval, "validate_attendance_details_present"))
+
+
+class TestSiteRulesHonourApprovals(FrappeTestCase):
+	def make_script(self, name):
+		frappe.get_doc(
+			{
+				"doctype": "Server Script",
+				"name": name,
+				"script_type": "API",
+				"api_method": frappe.scrub(name),
+				"script": 'def touch():\n\tfrappe.db.set_value("ToDo", "x", "status", "Open")\n',
+			}
+		).insert(ignore_if_duplicate=True)
+		return name
+
+	def test_unapproved_item_blocks_the_rule(self):
+		script = self.make_script("Test Site Rules Unapproved")
+		with self.assertRaises(frappe.ValidationError):
+			processa_rules.site_rules(script)
+
+	def test_approved_item_lets_the_rule_load(self):
+		script = self.make_script("Test Site Rules Approved")
+		request = frappe.get_doc(
+			{
+				"doctype": "Script Approval Request",
+				"process_name": frappe.db.get_value("BPMN Process Model", {}, "process_name"),
+				"script_task": "test_task",
+				"server_script": script,
+			}
+		).insert()
+		request.db_set("status", "Approved")
+		self.assertIn("touch", processa_rules.site_rules(script))

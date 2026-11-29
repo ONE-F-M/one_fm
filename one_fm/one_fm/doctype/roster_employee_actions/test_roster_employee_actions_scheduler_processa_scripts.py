@@ -150,9 +150,10 @@ class TestScriptQueuesItself(FrappeTestCase):
 
 		script = frappe._dict(disabled=0, script="frappe.flags.seen_in_background = task_data.get('in_background')")
 		with patch("frappe.get_doc", return_value=script), \
-			patch("processa.processa_engine.engine.script_engine.check_server_script") as check:
+			patch("processa.processa_engine.engine._check_script_permissions") as check, \
+			patch("one_fm.one_fm.processa_rules.approved_items", return_value=frozenset({"x"})):
 			run_server_script_in_background("Create Employee Actions")
-		check.assert_called_once_with(script)
+		check.assert_called_once_with(script.script, "Create Employee Actions", frozenset({"x"}))
 		self.assertTrue(frappe.flags.pop("seen_in_background"))
 
 

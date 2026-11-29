@@ -694,10 +694,12 @@ def handle_creation_of_grd_docs(row,source):
     """
     from processa.processa_engine.engine import _check_script_permissions
 
+    from one_fm.one_fm.processa_rules import approved_items
+
     script = frappe.db.get_value("Server Script", CREATE_DOCUMENTS_SCRIPT, "script")
     if script is None:
         frappe.throw(_("Server Script {0} is missing. Import the Preparation Lifecycle configuration.").format(CREATE_DOCUMENTS_SCRIPT))
-    _check_script_permissions(script, CREATE_DOCUMENTS_SCRIPT)
+    _check_script_permissions(script, CREATE_DOCUMENTS_SCRIPT, approved_items(CREATE_DOCUMENTS_SCRIPT))
 
     preparation = frappe.get_doc("Preparation", source)
     task_data = {"row_names": [row.name]}

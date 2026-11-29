@@ -1,29 +1,4 @@
 frappe.ui.form.on("Leave Application", {
-    before_workflow_action:async function(frm) {
-        if (frm.selected_workflow_action === "Accept Proposed Dates") {
-            frm.set_value("from_date", frm.doc.custom_propose_from_date);
-            frm.set_value("to_date", frm.doc.custom_propose_to_date);
-            frm.set_value("total_leave_days", frm.doc.custom_total_propose_leave_days);
-            frm.refresh_field("from_date");
-            frm.refresh_field("to_date");
-            frm.refresh_field("total_leave_days");
-            frappe.msgprint("Leave updated");
-        }
-        if (frm.selected_workflow_action === "Propose New Dates") {
-            try {
-                await new Promise((resolve, reject) => {
-                    frappe.dom.unfreeze();
-                    handle_propose_new_date_action(frm)
-                        .then(resolve)
-                        .catch(reject);
-                });
-            } catch (error) {
-                frappe.dom.unfreeze();
-                frappe.throw(error?.message || 'Something went wrong while proposing new dates. Try again later');
-            }
-        }
-        
-    },  
     refresh: function(frm) {
         // frm.set_intro("Please save the form after adding a new row to the Proof Documents table before attaching the document")
         if (!frm.is_new()){
@@ -46,14 +21,7 @@ frappe.ui.form.on("Leave Application", {
 
                 }
             })
-            // check approvers
-            if(frm.doc.workflow_state=='Open' && frappe.session.user!=frm.doc.leave_approver){
-                $('.actions-btn-group').hide();
-            }
-            if (frm.doc.workflow_state=='Open' && frappe.user.has_role('HR Manager')){
-                $('.actions-btn-group').show();
-                // $('.btn .btn-primary .btn-sm').show();
-            }
+            add_propose_new_dates_button(frm);
         }
         if (frm.doc.status == 'Approved' && frm.doc.__onload && frm.doc.__onload.attendance_not_created){
           frm.add_custom_button(__('Update Attendance'),
@@ -224,15 +192,28 @@ function add_employee_resignation_button(frm) {
     }
 }
 
+// Processa runs the approver's "Propose New Dates" task action. This button
+// only captures the proposed dates and saves them onto the form beforehand;
+// the approver then picks the task action. Shown to the leave approver and to
+// HR User while the application is Pending Approver.
+function add_propose_new_dates_button(frm) {
+    if (frm.doc.workflow_state !== 'Pending Approver') return;
+    const is_approver = frappe.session.user === frm.doc.leave_approver;
+    if (!is_approver && !frappe.user.has_role('HR User')) return;
+    frm.add_custom_button(__('Propose New Dates'), () => {
+        handle_propose_new_date_action(frm).catch(() => {});
+    });
+}
+
 async function handle_propose_new_date_action(frm) {
     return new Promise((resolve, reject) => {
         const dialog = new frappe.ui.Dialog({
-            title: 'Confirm New Dates',
+            title: __('Confirm New Dates'),
             fields: [
                 {
                     fieldtype: 'Date',
                     fieldname: 'custom_propose_from_date',
-                    label: 'Proposed From Date',
+                    label: __('Proposed From Date'),
                     default: frm.doc.custom_propose_from_date,
                     reqd: 1,
                     change: () => calculate_days(frm, dialog)
@@ -240,7 +221,7 @@ async function handle_propose_new_date_action(frm) {
                 {
                     fieldtype: 'Date',
                     fieldname: 'custom_propose_to_date',
-                    label: 'Proposed To Date',
+                    label: __('Proposed To Date'),
                     default: frm.doc.custom_propose_to_date,
                     reqd: 1,
                     change: () => calculate_days(frm, dialog)
@@ -248,12 +229,12 @@ async function handle_propose_new_date_action(frm) {
                 {
                     fieldtype: 'Data',
                     fieldname: 'custom_total_propose_leave_days',
-                    label: 'Total Number of Proposed Days',
+                    label: __('Total Number of Proposed Days'),
                     read_only: 1,
                     default: '0'
                 }
             ],
-            primary_action_label: 'Confirm',
+            primary_action_label: __('Confirm'),
             primary_action(values) {
                 const from_date = values.custom_propose_from_date;
                 const to_date = values.custom_propose_to_date;
@@ -269,15 +250,15 @@ async function handle_propose_new_date_action(frm) {
                             frappe.dom.freeze();
                             frm.save()
                                 .then(() => {
-                                    frappe.msgprint("New dates proposed successfully");
+                                    frappe.msgprint(__('New dates saved. Now choose the Propose New Dates action to send them to the employee.'));
                                     resolve(frm.reload_doc());
                                 })
                                 .catch((err) => {
-                                    frappe.throw(err.message || 'Error saving proposed dates');
+                                    frappe.throw(err.message || __('Error saving proposed dates'));
                                     reject(err);
                                 });
                         } else {
-                            reject(new Error('Invalid date selection'));
+                            reject(new Error(__('Invalid date selection')));
                         }
                     })
                     .catch(reject);
@@ -356,22 +337,22 @@ var validate_proposeddate = (frm, from_date, to_date, dialog) => {
     return new Promise((resolve, reject) => {
         let custom_total_propose_leave_days = dialog.get_value('custom_total_propose_leave_days');
         if (frappe.datetime.get_diff(to_date, from_date) < 0) {
-            frappe.throw("Proposed From Date cannot be later than the To Date");
+            frappe.throw(__('Proposed From Date cannot be later than the To Date'));
             return reject(false);
         }
         if (frappe.datetime.get_diff(from_date, frappe.datetime.now_date()) < 0) {
-            frappe.throw("Proposed From Date cannot be in the past.");
+            frappe.throw(__('Proposed From Date cannot be in the past.'));
             return reject(false);
         }
         if(frm.doc.custom_propose_from_date && frm.doc.custom_propose_from_date == from_date && frm.doc.custom_propose_to_date && frm.doc.custom_propose_to_date == to_date){
-            frappe.throw("Same Date cannot be Proposed.");
+            frappe.throw(__('Same Date cannot be Proposed.'));
             return reject(false);
         }
         frappe.db.get_value("Leave Type", frm.doc.leave_type, "one_fm_is_paid_annual_leave")
             .then(res => {
                 if (res.message.one_fm_is_paid_annual_leave && frm.doc.total_leave_days >= 15) {
                     if (custom_total_propose_leave_days < 15) {
-                        frappe.throw("You are not allowed to reduce the total leave days below 15 days. Please propose another period.");
+                        frappe.throw(__('You are not allowed to reduce the total leave days below 15 days. Please propose another period.'));
                         return reject(false);
                     }
                 }
