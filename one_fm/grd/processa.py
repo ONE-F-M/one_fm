@@ -106,12 +106,14 @@ def run_server_script_in_background(script_name):
 
 	A map script queues itself with frappe.enqueue to get past the 5-minute limit of the timer sweep.
 	"""
-	from processa.processa_engine.engine.script_engine import check_server_script
+	from processa.processa_engine.engine import _check_script_permissions
+
+	from one_fm.one_fm.processa_rules import approved_items
 
 	script = frappe.get_doc("Server Script", script_name)
 	if script.disabled:
 		return
-	check_server_script(script)
+	_check_script_permissions(script.script, script_name, approved_items(script_name))
 	exec(  # noqa: S102
 		script.script,
 		{
