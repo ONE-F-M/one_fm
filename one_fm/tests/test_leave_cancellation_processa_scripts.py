@@ -214,7 +214,7 @@ class TestApplyLeaveCancellationUpdates(FrappeTestCase):
 			leave_approver="approver@example.com", custom_reliever_=None, **kw,
 		)
 
-	def test_future_leave_cancels_attendance_mails_approver_and_clears_calendar(self):
+	def test_future_leave_mails_approver_and_clears_calendar_without_touching_attendance(self):
 		doc = self.cancelled_leave(add_days(today(), 5), add_days(today(), 8))
 		result, employee, set_value, enqueue, sendemail = self.apply(doc)
 
