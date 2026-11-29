@@ -765,3 +765,13 @@ one_fm.patches.v15_0.approve_pending_attendance_check_nov2026 #2026-11-16 HD-192
 one_fm.patches.v15_0.backfill_attendance_check_nov15_2026 #2026-11-17 HD-1933504 WI-004742 the Attendance Checks for 15 November 2026 the daily job dropped when a deploy recreated its Scheduled Job Type across the 13:15 slot, 16 November guarded the same way
 one_fm.patches.v15_0.processa_sync_employee_record_update_request___v1_9c10e5 #2026-11-19 Processa sync: Employee Record Update Request
 one_fm.patches.v15_0.sync_employee_record_update_request_with_ba
+one_fm.patches.v15_0.route_plan_assignment_standalone #2026-11-19 WI-004736
+one_fm.patches.v15_0.delete_accommodation_inspection #2026-11-18
+one_fm.patches.v15_0.move_roster_employee_actions_lifecycle_to_processa
+one_fm.patches.v15_0.move_contract_service_billing_to_processa
+one_fm.patches.v15_0.add_purchase_receipt_workflow_state
+one_fm.patches.v15_0.move_purchase_order_lifecycle_to_processa
+one_fm.patches.v15_0.add_supplier_quotation_workflow_state
+one_fm.patches.v15_0.move_request_for_material_lifecycle_to_processa
+one_fm.patches.v15_0.move_subcontract_staff_attendance_lifecycle_to_processa
+one_fm.patches.v15_0.move_subcontractor_staffing_lifecycles_to_processa

@@ -41,6 +41,7 @@ def classify(employee_ctx) -> dict:
 	* ``availabilities`` - Employee Schedule ``employee_availability`` values for the date
 	* ``is_driver`` - drives the bus, never a passenger
 	* ``missing_reason`` - why they are eligible but unplaced, when known
+	* ``transport_not_required`` - the rostered shift's site has Transport Required = No
 
 	Order matters: Stale, Assigned, Pool, Exempt, Missing.
 	"""
@@ -85,6 +86,9 @@ def classify(employee_ctx) -> dict:
 
 	if ctx.get("is_driver"):
 		return _result(STATUS_EXEMPT, _("Self-Commuting / Exempt"), _("Driver"))
+
+	if ctx.get("transport_not_required"):
+		return _result(STATUS_EXEMPT, _("Self-Commuting / Exempt"), _("Site does not need transport"))
 
 	return _result(
 		STATUS_MISSING,
@@ -207,9 +211,9 @@ def _placements(plan) -> dict:
 
 	assignments = frappe.get_all(
 		"Route Plan Assignment",
-		filters={"parent": plan, "parenttype": "Route Plan", "is_camp_leg": 0},
+		filters={"route_plan": plan, "is_camp_leg": 0},
 		fields=["transportation_shipment", "card_id", "vehicle", "trip_name", "direction"],
-		order_by="idx asc",
+		order_by="idx asc, creation asc",
 	)
 	vehicle_names = list({a.vehicle for a in assignments if a.vehicle})
 	vehicles = {}
@@ -322,6 +326,7 @@ def _build_rows(on_date, plan=None) -> list:
 	)
 	from one_fm.one_fm.doctype.transportation_shipment.shipment_generator import SKIP_REASONS_CACHE_KEY
 	from one_fm.one_fm.doctype.transportation_shipment.transportation_shipment import driver_employees
+	from one_fm.one_fm.page.transportation_schedule.transportation_schedule import sites_without_transport
 
 	card_status, cards_of, card_direction = _live_cards()
 	employees = _employees(list(cards_of))
@@ -358,9 +363,10 @@ def _build_rows(on_date, plan=None) -> list:
 			for s in frappe.get_all(
 				"Operations Shift",
 				filters={"name": ["in", list(shift_names)]},
-				fields=["name", "start_time", "end_time", "project"],
+				fields=["name", "start_time", "end_time", "project", "site"],
 			)
 		}
+	no_transport = sites_without_transport()
 
 	on_leave = absent_employees(on_date, set(ids))
 	relievers = relieving_assignments(on_date)
@@ -396,6 +402,7 @@ def _build_rows(on_date, plan=None) -> list:
 			"on_leave": emp_id in on_leave,
 			"availabilities": [r.employee_availability for r in emp_rows],
 			"is_driver": emp_id in drivers,
+			"transport_not_required": bool(times and times.site in no_transport),
 			"missing_reason": _missing_reason(
 				reliever, reliever_name, emp.shift, roster_shift, skip_reasons.get(emp_id)
 			),
@@ -523,22 +530,22 @@ def _rider(emp, accommodation, stop_location, scope, on_date) -> dict:
 def _vehicle_load(shipment: str) -> dict:
 	"""The busiest vehicle the card is placed on: ``{vehicle, limit, load}``, load as it is now."""
 	from one_fm.operations.doctype.route_plan.route_plan import (
+		PlanRules,
 		_passenger_limits,
 		_peak_concurrent_headcount,
 		_trip_occupancy,
+		get_plan_rows,
 	)
 
 	worst = {}
-	plans = {}
 	for row in frappe.get_all(
 		"Route Plan Assignment",
-		filters={"transportation_shipment": shipment, "parenttype": "Route Plan", "is_camp_leg": 0},
-		fields=["parent", "vehicle"],
+		filters={"transportation_shipment": shipment, "route_plan": ["is", "set"], "is_camp_leg": 0},
+		fields=["route_plan", "vehicle"],
 	):
 		if not row.vehicle:
 			continue
-		plan = plans.setdefault(row.parent, frappe.get_doc("Route Plan", row.parent))
-		trips = plan._logical_trips([r for r in plan.assignments if r.vehicle == row.vehicle])
+		trips = PlanRules(get_plan_rows(row.route_plan, vehicles=[row.vehicle]))._logical_trips()
 		load = max([_peak_concurrent_headcount(trips)] + [_trip_occupancy(t) for t in trips])
 		if load >= worst.get("load", -1):
 			worst = {
@@ -680,16 +687,16 @@ def _refuse_other_plan(names, plan) -> None:
 	"""A card placed on another plan is released from that plan's canvas, not here."""
 	placed = frappe.get_all(
 		"Route Plan Assignment",
-		filters={"parenttype": "Route Plan", "parent": ["!=", plan or ""]},
+		filters=[["route_plan", "is", "set"], ["route_plan", "!=", plan or ""]],
 		or_filters={
 			"transportation_shipment": ["in", names],
 			"card_id": ["in", [f"TSHIP-{n}" for n in names]],
 		},
-		fields=["parent"],
+		fields=["route_plan"],
 		limit_page_length=1,
 	)
 	if placed:
-		frappe.throw(_("Open plan {0} to cancel this card.").format(placed[0].parent))
+		frappe.throw(_("Open plan {0} to cancel this card.").format(placed[0].route_plan))
 
 
 def _remove_riders(doc, employees, reason) -> list:
