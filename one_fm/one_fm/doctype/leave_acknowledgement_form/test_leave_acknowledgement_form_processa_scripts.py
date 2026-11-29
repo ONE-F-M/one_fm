@@ -27,17 +27,33 @@ OPEN_STATES = ["Pending Confirmation", "Pending HR"]
 EMPLOYEE = "LEAVE-ACK-PROBE-EMPLOYEE"
 
 SCRIPTS = {
-	"Assign HR Operator": """# The HR Operator of the process task takes the form; with no active task the HR User role does.
-user = frappe.db.get_value("Process Task", {"task": "Action Leave Acknowledgement Form - HR Operator", "is_active": 1}, "employee_user")
-if user:
-    result["assigned_user"] = user
-else:
-    result["assigned_role"] = "HR User"
+	"Assign HR Operator": """# The HR Operator confirms forms whose employee's Civil ID assurance level is not High.
+# The operator is the user on the active "Action Leave Acknowledgement Form - HR Operator"
+# Process Task, which the retired "Leave Acknowledgement Form - Pending HR" Assignment Rule used.
+# With no active Process Task the task goes to the HR User role.
+user = frappe.db.get_value(
+	"Process Task",
+	{
+		"erp_document": "Leave Acknowledgement Form",
+		"task": "Action Leave Acknowledgement Form - HR Operator",
+		"is_active": 1,
+	},
+	"employee_user",
+)
+result["assigned_user"] = user or ""
+result["assigned_role"] = "" if user else "HR User"
 """,
-	"Activate Acknowledgement": """# This form becomes the employee's active acknowledgement; the employee's other active forms stop being active.
-for name in frappe.get_all("Leave Acknowledgement Form", filters={"employee": doc.employee, "is_active": 1, "name": ["!=", doc.name]}, pluck="name"):
-    frappe.db.set_value("Leave Acknowledgement Form", name, "is_active", 0, update_modified=False)
+	"Activate Acknowledgement": """# Runs after Set Approved (submit). The approved form becomes the employee's active
+# acknowledgement and every other active form of the employee goes inactive.
+# This replaces the Workflow's Approved state (is_active = 1) and the controller's on_submit.
 frappe.db.set_value("Leave Acknowledgement Form", doc.name, "is_active", 1, update_modified=False)
+frappe.db.set_value(
+	"Leave Acknowledgement Form",
+	{"employee": doc.employee, "is_active": 1, "name": ["!=", doc.name]},
+	"is_active",
+	0,
+	update_modified=False,
+)
 """,
 }
 
@@ -112,7 +128,7 @@ class TestAssignHROperator(FrappeTestCase):
 		frappe.db.rollback()
 
 	def _task(self):
-		return frappe.db.get_value("Process Task", {"task": HR_TASK}, "name")
+		return frappe.db.get_value("Process Task", {"task": HR_TASK, "erp_document": FORM}, "name")
 
 	def test_an_active_task_gives_its_user(self):
 		if not self._task():
@@ -122,17 +138,19 @@ class TestAssignHROperator(FrappeTestCase):
 					"doctype": "Process Task",
 					"name": "P-TASK-LEAVE-ACK-PROBE",
 					"task": HR_TASK,
+					"erp_document": FORM,
 					"creation": now,
 					"modified": now,
 					"owner": "Administrator",
 					"modified_by": "Administrator",
 				}
 			).db_insert()
+		frappe.db.set_value("Process Task", {"task": HR_TASK}, "is_active", 0)
 		frappe.db.set_value("Process Task", self._task(), {"is_active": 1, "employee_user": "Administrator"})
 
 		out = run("Assign HR Operator", self.doc)
 
-		self.assertEqual(out, {"assigned_user": "Administrator"})
+		self.assertEqual(out, {"assigned_user": "Administrator", "assigned_role": ""})
 
 	def test_no_active_task_gives_the_hr_user_role(self):
 		for name in frappe.get_all("Process Task", filters={"task": HR_TASK}, pluck="name"):
@@ -140,7 +158,7 @@ class TestAssignHROperator(FrappeTestCase):
 
 		out = run("Assign HR Operator", self.doc)
 
-		self.assertEqual(out, {"assigned_role": "HR User"})
+		self.assertEqual(out, {"assigned_user": "", "assigned_role": "HR User"})
 
 
 class TestActivateAcknowledgement(FrappeTestCase):
@@ -294,6 +312,5 @@ class TestBackfillLeaveAcknowledgementInstances(FrappeTestCase):
 		):
 			backfill_leave_acknowledgement_instances()
 
-		self.assertEqual(len(calls), 2)
+		self.assertCountEqual(calls, [self.without_instance.name, second.name])
 		self.assertEqual(log_error.call_count, 1)
-		self.assertIn(second.name, calls + [self.without_instance.name])

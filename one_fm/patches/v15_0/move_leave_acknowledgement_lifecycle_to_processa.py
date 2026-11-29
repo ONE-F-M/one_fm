@@ -10,11 +10,10 @@ def execute():
 		("Leave Acknowledgement Form - Pending Confirmation", "Leave Acknowledgement Form - Pending HR"),
 	)
 
-	# The map assigns its own tasks. The ToDos the old assignment rules opened are closed off;
-	# the forms themselves, open or Approved, are not touched.
-	for name in frappe.get_all(
+	# The map assigns its own tasks. Open ToDos from the old rules are cancelled; the forms are not touched.
+	frappe.db.set_value(
 		"ToDo",
-		filters={"reference_type": "Leave Acknowledgement Form", "status": "Open"},
-		pluck="name",
-	):
-		frappe.db.set_value("ToDo", name, "status", "Cancelled")
+		{"reference_type": "Leave Acknowledgement Form", "status": "Open"},
+		"status",
+		"Cancelled",
+	)
