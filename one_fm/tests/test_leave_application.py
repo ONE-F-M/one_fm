@@ -551,7 +551,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
             "allocated_to": reliever.user_id
         }, "status")
 
-        self.assertEqual(todo_status, "Cancelled", "ToDo for reliever should be closed")
+        self.assertEqual(todo_status, "Closed", "ToDo for reliever should be closed")
 
     @patch("frappe.sendmail")
     def test_leave_approver_assignment_rule_triggers(self, mock_sendmail):
