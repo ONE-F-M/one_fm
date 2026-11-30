@@ -36,13 +36,17 @@ def _system_fields(row) -> tuple:
 
 
 def _has_manual_state(row) -> bool:
-	"""True when a dispatcher has marked the row: attendance, QOA or a reliever."""
+	"""True when the row carries gate or compiler data: attendance, boarding, QOA, a
+	reliever, a Rambo assignment or an ad hoc stop."""
 	return bool(
 		row.get("attendance_status")
+		or row.get("boarding_time")
 		or row.get("qoa_status")
 		or row.get("qoa_reason")
 		or row.get("requires_reliever")
 		or row.get("reliever_employee")
+		or row.get("rambo_assignment")
+		or row.get("is_adhoc_stop")
 	)
 
 
@@ -57,9 +61,9 @@ def sync_manifest_details(manifest_doc, assignment_rows, emp_map, departure_of=N
 	while manual dispatcher fields (attendance, QOA, reliever) are preserved.
 	A row that no longer belongs is removed: it was not recorded by this sync, its shipment
 	is one this sync covers (so the card was read and the person is simply not on it any
-	more - a seat swap, or the original back after relief), and nobody has put a manual
-	mark on it (attendance, QOA, reliever). Anything else not in the plan, including a row
-	of a shipment this sync did not look at, is left as-is to preserve manual data.
+	more - a seat swap, or the original back after relief), and nothing has marked it
+	(attendance, boarding, QOA, reliever, Rambo, ad hoc stop). Anything else not in the
+	plan, including a row of a shipment this sync did not look at, is left as-is.
 
 	Args:
 		manifest_doc: A Transportation Manifest document (new or existing).
