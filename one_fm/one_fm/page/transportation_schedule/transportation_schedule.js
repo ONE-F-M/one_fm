@@ -1118,10 +1118,31 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                 const who = __('Relieving {0}', [e.relieving_employee_name || __('Not available')]);
                 const parts = [who];
                 if (e.absence_reason) parts.push(__(e.absence_reason));
-                if (e.leave_from && e.leave_to) {
-                    parts.push(`${__('Leave')}: ${e.leave_from} → ${e.leave_to}`);
-                }
+                const dates = this.empReliefDates(e);
+                if (dates) parts.push(dates);
                 return parts.join(' | ');
+            },
+
+            /**
+             * The dates a relief covers: "from → to", or one date when both are the
+             * same day (the usual case — relief is almost always a single day).
+             * Empty when the server sent no dates.
+             */
+            empReliefDates(e) {
+                if (!e || !e.leave_from || !e.leave_to) return '';
+                return e.leave_from === e.leave_to ? `${e.leave_from}` : `${e.leave_from} → ${e.leave_to}`;
+            },
+
+            /**
+             * The line printed on a reliever's seat: who they stand in for, and the
+             * dates. "for Kamala Tamang · 2026-09-10 → 2026-09-18". Public name (no
+             * leading underscore) because the chip templates call it.
+             */
+            empCoveringLine(e) {
+                if (!this.empIsReliever(e)) return '';
+                const line = __('for {0}', [e.relieving_employee_name || __('Not available')]);
+                const dates = this.empReliefDates(e);
+                return dates ? `${line} · ${dates}` : line;
             },
 
             /** Count of relievers in an employee list (regulars = length − this). */
@@ -7031,6 +7052,7 @@ function injectRPVueTemplate() {
                         :title="empMobile(e) ? 'Call ' + empMobile(e) : 'No mobile number'">
                     <span class="rp-emp-tag" :class="empIsReliever(e) ? 'rp-emp-tag-reliever' : 'rp-emp-tag-regular'" :title="empRelieverTitle(e)">{{ empIsReliever(e) ? 'Reliever' : 'Regular' }}</span>
                     {{ empName(e) }}
+                    <span v-if="empIsReliever(e)" class="rp-emp-covering">{{ empCoveringLine(e) }}</span>
                     <span class="rp-icon rp-call-icon" :class="empMobile(e) ? '' : 'rp-call-disabled'">call</span>
                   </span>
                 </div>
