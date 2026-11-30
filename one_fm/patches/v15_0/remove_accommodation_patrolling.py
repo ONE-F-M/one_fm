@@ -1,5 +1,5 @@
 """Drop Accommodation Patrolling and Accommodation Patrolling Checklist, and everything on
-the site that was built on them (WI-004959).
+the site that was built on them.
 
 The doctypes and their controllers are gone from the app, so a migrate would otherwise
 leave the DocType rows, the tables, the per-date ACC-PATROL-<date> number series and the

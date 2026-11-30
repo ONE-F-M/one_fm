@@ -16,7 +16,8 @@ class TestRemoveAccommodationPatrolling(FrappeTestCase):
 
 	def _make_leftovers(self):
 		if not frappe.db.exists("Series", SERIES):
-			frappe.db.sql("insert into `tabSeries` (name, current) values (%s, %s)", (SERIES, 1))
+			Series = frappe.qb.DocType("Series")
+			frappe.qb.into(Series).columns(Series.name, Series.current).insert(SERIES, 1).run()
 		if self._processa_installed() and not frappe.db.exists("Process", PROCESS):
 			frappe.get_doc({"doctype": "Process", "process_name": PROCESS}).insert(
 				ignore_permissions=True, ignore_mandatory=True
