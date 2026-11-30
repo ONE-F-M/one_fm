@@ -24,7 +24,6 @@ one_fm.patches.v14_0.patch_contract_items
 one_fm.patches.v14_0.update_place_of_birth
 one_fm.patches.v14_0.update_working_hours_threshold_for_absent_in_shift_type
 one_fm.patches.v14_0.fix_sick_leaves_
-one_fm.patches.v14_0.update_route_for_wiki_page
 one_fm.patches.v14_0.update_cancelled_leave_application_workflow_state
 one_fm.patches.v14_0.allocate_leave_allocation
 one_fm.patches.v14_0.reassign_reshare_leaves
@@ -681,7 +680,6 @@ one_fm.patches.v15_0.delete_jira_ticket_client_script #2026-10-15
 one_fm.patches.v15_0.processa_sync_hd_ticketing_09a990 #2026-09-21 Processa sync: HD Ticket
 one_fm.patches.v15_0.clear_stale_ojt_link_on_working_schedules #2026-08-16
 one_fm.patches.v15_0.force_close_stale_bonus_requests #2026-09-24
-one_fm.patches.v15_0.add_wiki_sidebar_child_columns #2026-10-01 add parent, parentfield and parenttype to a Wiki Sidebar table created as a standalone doctype
 one_fm.patches.v15_0.cancel_duplicate_absence_cases #2026-10-06 HD-1858822 clear duplicate Absence Cases left by the nightly absence check
 one_fm.patches.v15_0.restore_cancelled_onboarding_emp_onb_2026_00361 #2026-10-06 restore EMP-ONB-2026-00361 cancelled by mistake, unlink DC-2026-00358 so a new one is created
 one_fm.patches.v15_0.rename_pam_license_status_options #2026-10-08 PAM Licence status: Not suspended -> Active, Detained -> Suspended
@@ -775,3 +773,5 @@ one_fm.patches.v15_0.add_supplier_quotation_workflow_state
 one_fm.patches.v15_0.move_request_for_material_lifecycle_to_processa
 one_fm.patches.v15_0.move_subcontract_staff_attendance_lifecycle_to_processa
 one_fm.patches.v15_0.move_subcontractor_staffing_lifecycles_to_processa
+one_fm.patches.v15_0.delete_wiki_page_access_roles
+one_fm.patches.v15_0.delete_wiki_leftovers

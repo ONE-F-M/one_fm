@@ -582,8 +582,9 @@ class EmployeeOverride(EmployeeMaster):
     def set_default_workspace_for_new_user(self):
         default_workspace = frappe.db.get_value("User", self.user_id, "default_workspace")
         if not default_workspace:
-            onboarding_workspace = frappe.db.get_single_value("HR Settings", "onboarding_workspace") or "Wiki"
-            frappe.db.set_value("User", self.user_id, "default_workspace", onboarding_workspace, update_modified=False)
+            onboarding_workspace = frappe.db.get_single_value("HR Settings", "onboarding_workspace")
+            if onboarding_workspace:
+                frappe.db.set_value("User", self.user_id, "default_workspace", onboarding_workspace, update_modified=False)
 
     def create_wiki_introduction_todo(self):
         wiki_introduction_doc_link = frappe.db.get_single_value("HR Settings", "wiki_introduction_doc_link")
