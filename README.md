@@ -24,7 +24,6 @@ Before you install this app, ensure that the following apps and their respective
 - Helpdesk: v15 or main (main)
 - Frappe HR: v15 (version-15)
 - One Fm Password Management: v0.0.1 (master)
-- Wiki: v15 (master-15)
 - Payments: v15 (version-16)
 - Twilio Integration: (master)
 
