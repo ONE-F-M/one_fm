@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # encoding: utf-8
+"""Shared utilities used across the one_fm app."""
 from __future__ import unicode_literals
 import os, json, math, pymysql, requests, datetime
 from datetime import date, timedelta, datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
