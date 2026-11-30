@@ -1105,7 +1105,7 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
 
             /**
              * AC2's tooltip: who this rider is standing in for, and for how long.
-             * "Relieving Kamala Tamang | Leave Span: 2026-09-10 → 2026-09-18", or the
+             * "Relieving Kamala Tamang | 2026-09-10 → 2026-09-18", or the
              * absence reason when there is no leave application behind it — which is the
              * common case, since relief here is usually against a Day Off.
              * Empty for a rider who is not covering anybody, so the title attribute is
