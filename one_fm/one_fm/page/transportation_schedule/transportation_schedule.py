@@ -369,7 +369,8 @@ def get_grouped_employees_by_accommodation(skipped: dict | None = None, on_date=
     # The overlay drops anyone on approved leave or being relieved, and files a reliever
     # under the shift they cover. It is resolved per date and stored nowhere.
     rostered = set(emp_shift_map)
-    emp_shift_map = apply_to_shift_map(emp_shift_map, on_date)
+    covers = {}
+    emp_shift_map = apply_to_shift_map(emp_shift_map, on_date, covers=covers)
     if skipped is not None:
         for emp in emp_shift_map:
             skipped.pop(emp, None)
@@ -398,9 +399,24 @@ def get_grouped_employees_by_accommodation(skipped: dict | None = None, on_date=
     #    A checked-out row means the employee has left the camp and needs no bus.
     from one_fm.one_fm.page.transportation_schedule.traceability_matrix import _latest_checkins
 
-    checkin_rows = [
-        row for row in _latest_checkins(emp_ids).values() if row.accommodation and not row.checked_out
-    ]
+    # A reliever takes the seat of the person they cover, on that person's card: when the
+    # covered person has an open IN row the reliever is filed under THAT accommodation
+    # (a copy of the row, so nobody else's row changes), whichever camp the reliever
+    # sleeps in. Otherwise the reliever's own row decides.
+    covered_ids = {covers[e] for e in emp_ids if covers.get(e)}
+    latest = _latest_checkins(emp_ids + [c for c in covered_ids if c not in emp_shift_map])
+
+    def _open(row):
+        return bool(row and row.accommodation and not row.checked_out)
+
+    checkin_rows = []
+    for emp in emp_ids:
+        covered_row = latest.get(covers.get(emp))
+        own_row = latest.get(emp)
+        if _open(covered_row):
+            checkin_rows.append(frappe._dict(covered_row, employee=emp))
+        elif _open(own_row):
+            checkin_rows.append(own_row)
     housed = {row.employee for row in checkin_rows}
     skip([e for e in emp_ids if e not in housed], _("No open accommodation check-in"))
 

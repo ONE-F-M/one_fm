@@ -113,7 +113,7 @@ class TestBuilderReasons(FrappeTestCase):
 		get_all = _tables(["S1"], {"E1": "S1", "E2": "S1"}, {"ACC-1": "Camp One"}, ["ACC-1"])
 		skipped = {}
 		with patch.object(ts.frappe, "get_all", side_effect=get_all), \
-				patch.object(ts, "apply_to_shift_map", side_effect=lambda m, on_date=None: {}), \
+				patch.object(ts, "apply_to_shift_map", side_effect=lambda m, on_date=None, covers=None: {}), \
 				patch.object(ts, "absent_employees", return_value={"E1": (None, None)}), \
 				patch.object(matrix, "_latest_checkins", return_value={"E1": _checkin("E1", "ACC-1")}):
 			ts.get_grouped_employees_by_accommodation(skipped=skipped)

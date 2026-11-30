@@ -41,7 +41,7 @@ class TestDemand(FrappeTestCase):
 		checkins = {e: _checkin(e, "ACC-1") for e in employees}
 		skipped, skipped_sites = {}, {}
 		with patch.object(ts.frappe, "get_all", side_effect=get_all), \
-				patch.object(ts, "apply_to_shift_map", side_effect=lambda m, on_date=None: m), \
+				patch.object(ts, "apply_to_shift_map", side_effect=lambda m, on_date=None, covers=None: m), \
 				patch.object(matrix, "_latest_checkins", return_value=checkins):
 			nested = ts.get_grouped_employees_by_accommodation(skipped=skipped, skipped_sites=skipped_sites)
 		return nested, skipped, skipped_sites
@@ -83,7 +83,7 @@ class TestTheRun(FrappeTestCase):
 
 		def grouped(skipped=None, on_date=None, skipped_sites=None):
 			with patch.object(ts.frappe, "get_all", side_effect=get_all), \
-					patch.object(ts, "apply_to_shift_map", side_effect=lambda m, on_date=None: m), \
+					patch.object(ts, "apply_to_shift_map", side_effect=lambda m, on_date=None, covers=None: m), \
 					patch.object(matrix, "_latest_checkins", return_value={"E1": _checkin("E1", "ACC-1")}):
 				return ts.get_grouped_employees_by_accommodation(skipped, on_date, skipped_sites)
 

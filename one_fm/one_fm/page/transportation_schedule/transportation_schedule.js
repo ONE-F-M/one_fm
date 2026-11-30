@@ -1105,7 +1105,7 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
 
             /**
              * AC2's tooltip: who this rider is standing in for, and for how long.
-             * "Relieving Kamala Tamang | Leave Span: 2026-09-10 → 2026-09-18", or the
+             * "Relieving Kamala Tamang | 2026-09-10 → 2026-09-18", or the
              * absence reason when there is no leave application behind it — which is the
              * common case, since relief here is usually against a Day Off.
              * Empty for a rider who is not covering anybody, so the title attribute is
@@ -1118,10 +1118,31 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                 const who = __('Relieving {0}', [e.relieving_employee_name || __('Not available')]);
                 const parts = [who];
                 if (e.absence_reason) parts.push(__(e.absence_reason));
-                if (e.leave_from && e.leave_to) {
-                    parts.push(`${__('Leave')}: ${e.leave_from} → ${e.leave_to}`);
-                }
+                const dates = this.empReliefDates(e);
+                if (dates) parts.push(dates);
                 return parts.join(' | ');
+            },
+
+            /**
+             * The dates a relief covers: "from → to", or one date when both are the
+             * same day (the usual case — relief is almost always a single day).
+             * Empty when the server sent no dates.
+             */
+            empReliefDates(e) {
+                if (!e || !e.leave_from || !e.leave_to) return '';
+                return e.leave_from === e.leave_to ? `${e.leave_from}` : `${e.leave_from} → ${e.leave_to}`;
+            },
+
+            /**
+             * The line printed on a reliever's seat: who they stand in for, and the
+             * dates. "for Kamala Tamang · 2026-09-10 → 2026-09-18". Public name (no
+             * leading underscore) because the chip templates call it.
+             */
+            empCoveringLine(e) {
+                if (!this.empIsReliever(e)) return '';
+                const line = __('for {0}', [e.relieving_employee_name || __('Not available')]);
+                const dates = this.empReliefDates(e);
+                return dates ? `${line} · ${dates}` : line;
             },
 
             /** Count of relievers in an employee list (regulars = length − this). */
@@ -7079,6 +7100,7 @@ function injectRPVueTemplate() {
                         :title="empMobile(e) ? 'Call ' + empMobile(e) : 'No mobile number'">
                     <span class="rp-emp-tag" :class="empIsReliever(e) ? 'rp-emp-tag-reliever' : 'rp-emp-tag-regular'" :title="empRelieverTitle(e)">{{ empIsReliever(e) ? 'Reliever' : 'Regular' }}</span>
                     {{ empName(e) }}
+                    <span v-if="empIsReliever(e)" class="rp-emp-covering">{{ empCoveringLine(e) }}</span>
                     <span class="rp-icon rp-call-icon" :class="empMobile(e) ? '' : 'rp-call-disabled'">call</span>
                   </span>
                 </div>
@@ -7243,6 +7265,7 @@ function injectRPVueTemplate() {
                       :title="empMobile(e) ? 'Call ' + empMobile(e) : 'No mobile number'">
                   <span class="rp-emp-tag" :class="empIsReliever(e) ? 'rp-emp-tag-reliever' : 'rp-emp-tag-regular'" :title="empRelieverTitle(e)">{{ empIsReliever(e) ? 'Reliever' : 'Regular' }}</span>
                   {{ empName(e) }}
+                  <span v-if="empIsReliever(e)" class="rp-emp-covering">{{ empCoveringLine(e) }}</span>
                   <span class="rp-icon rp-call-icon" :class="empMobile(e) ? '' : 'rp-call-disabled'">call</span>
                 </span>
               </div>
@@ -7871,6 +7894,7 @@ function injectRPStyles() {
         .rp-emp-tag { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; border-radius: 3px; padding: 1px 4px; line-height: 1.4; }
         .rp-emp-tag-regular  { background: var(--rp-color-outbound-container); color: var(--rp-color-outbound); }
         .rp-emp-tag-reliever { background: var(--rp-color-trip-container); color: var(--rp-color-trip-chain); }
+        .rp-emp-covering { font-size: 10px; font-weight: 600; color: var(--rp-color-trip-chain); line-height: 1.4; }
 
         /* ── Timeline Panel ── */
         #rp-timeline-panel {
