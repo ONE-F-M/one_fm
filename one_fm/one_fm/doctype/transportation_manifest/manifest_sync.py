@@ -35,6 +35,17 @@ def _system_fields(row) -> tuple:
 	)
 
 
+def _has_manual_state(row) -> bool:
+	"""True when a dispatcher has marked the row: attendance, QOA or a reliever."""
+	return bool(
+		row.get("attendance_status")
+		or row.get("qoa_status")
+		or row.get("qoa_reason")
+		or row.get("requires_reliever")
+		or row.get("reliever_employee")
+	)
+
+
 def _same_system_fields(before: tuple, after: tuple) -> bool:
 	return before[:-1] == after[:-1] and _same_time(before[-1], after[-1])
 
@@ -61,9 +72,10 @@ def sync_manifest_details(manifest_doc, assignment_rows, emp_map, departure_of=N
 			bus leaves this row's camp; written to ``trip_time``.
 
 	Returns:
-		True if any rows were added or updated.
+		True if any rows were added, updated or removed.
 	"""
 	changed = False
+	recorded = set()  # id(row) of every row this sync matched or inserted
 	touched = {}  # id(row) -> (row, its system fields before this sync)
 
 	# Build lookup index of existing rows by compound key.
@@ -150,6 +162,7 @@ def sync_manifest_details(manifest_doc, assignment_rows, emp_map, departure_of=N
 				new_trip_name = a_row.trip_name or ""
 				new_emp_name = emp.get("name", "")
 
+				recorded.add(id(row))
 				# Compared once all rows are applied: two plan rows can share a key (a Mixed
 				# run's two legs) and write the row in turn, ending where it started.
 				touched.setdefault(id(row), (row, _system_fields(row)))
@@ -171,7 +184,7 @@ def sync_manifest_details(manifest_doc, assignment_rows, emp_map, departure_of=N
 				#               requires_reliever, reliever_employee
 			else:
 				# INSERT: new child row
-				manifest_doc.append("transportation_manifest_details", {
+				new_row = manifest_doc.append("transportation_manifest_details", {
 					"stop_name": a_row.stop_location or "",
 					"employee": emp_id,
 					"employee_name": emp.get("name", ""),
@@ -184,7 +197,26 @@ def sync_manifest_details(manifest_doc, assignment_rows, emp_map, departure_of=N
 					"trip_time": trip_time,
 					"requires_reliever": 0,
 				})
+				recorded.add(id(new_row))
 				changed = True
+
+	# Stale rows: the shipment was synced, nobody in this sync stands on the row, and no
+	# manual state is on it. Without this the absent employee kept a seat on the driver's
+	# manifest next to the reliever (and the reliever stayed after the relief ended).
+	synced_shipments = {
+		getattr(a_row, "transportation_shipment", None) for a_row in assignment_rows
+	}
+	synced_shipments.discard(None)
+	synced_shipments.discard("")
+	for row in list(manifest_doc.transportation_manifest_details):
+		if (
+			id(row) not in recorded
+			and row.get("transportation_shipment") in synced_shipments
+			and not _has_manual_state(row)
+		):
+			touched.pop(id(row), None)
+			manifest_doc.remove(row)
+			changed = True
 
 	for row, before in touched.values():
 		if not _same_system_fields(before, _system_fields(row)):
