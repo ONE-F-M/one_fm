@@ -18,10 +18,17 @@ class TestRemoveAccommodationPatrolling(FrappeTestCase):
 		if not frappe.db.exists("Series", SERIES):
 			Series = frappe.qb.DocType("Series")
 			frappe.qb.into(Series).columns(Series.name, Series.current).insert(SERIES, 1).run()
-		if self._processa_installed() and not frappe.db.exists("Process", PROCESS):
-			frappe.get_doc({"doctype": "Process", "process_name": PROCESS}).insert(
-				ignore_permissions=True, ignore_mandatory=True
-			)
+		if self._processa_installed():
+			# As on production: the group Process holds the other two.
+			for name, parent, is_group in (
+				(PROCESS, None, 1),
+				(f"{PROCESS} Lifecycle", PROCESS, 0),
+				(f"{PROCESS} Creation", PROCESS, 0),
+			):
+				if not frappe.db.exists("Process", name):
+					frappe.get_doc(
+						{"doctype": "Process", "process_name": name, "parent_process": parent, "is_group": is_group}
+					).insert(ignore_permissions=True, ignore_mandatory=True)
 
 	def test_patch_removes_doctypes_tables_and_leftovers(self):
 		self._make_leftovers()
@@ -34,7 +41,8 @@ class TestRemoveAccommodationPatrolling(FrappeTestCase):
 			self.assertIs(frappe.db.table_exists(name), False, name)
 		self.assertFalse(frappe.db.exists("Series", SERIES))
 		if self._processa_installed():
-			self.assertFalse(frappe.db.exists("Process", PROCESS))
+			for name in remove_accommodation_patrolling.PROCESS_NAMES:
+				self.assertFalse(frappe.db.exists("Process", name), name)
 
 	def test_patch_is_idempotent(self):
 		self._make_leftovers()
