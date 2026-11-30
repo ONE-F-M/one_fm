@@ -453,7 +453,7 @@ class TestTransportationManifest(FrappeTestCase):
 		return doc, assignments, sync_manifest_details
 
 	def test_sync_removes_the_row_of_someone_no_longer_on_the_card(self):
-		"""WI-004957 AC4/AC5: the absent employee's row goes, the reliever's row is the seat."""
+		"""The absent employee's row goes; the reliever's row is the seat."""
 		doc, assignments, sync = self._swap_fixture()
 
 		changed = sync(doc, assignments, {"C1": [
@@ -467,7 +467,7 @@ class TestTransportationManifest(FrappeTestCase):
 		)
 
 	def test_sync_brings_the_original_back_and_drops_the_reliever(self):
-		"""WI-004957 AC5: after the relief the next sync restores the original by itself."""
+		"""After the relief the next sync restores the original by itself."""
 		doc, assignments, sync = self._swap_fixture()
 		sync(doc, assignments, {"C1": [
 			{"id": self.employee1, "name": "Emp 1"}, {"id": self.driver, "name": "Reliever"},
@@ -496,6 +496,41 @@ class TestTransportationManifest(FrappeTestCase):
 			sorted(r.employee for r in doc.transportation_manifest_details),
 			sorted([self.employee1, self.employee2]),
 		)
+
+	def test_sync_keeps_a_stale_row_with_gate_or_compiler_data(self):
+		for field, value in (
+			("boarding_time", "2026-01-01 06:00:00"),
+			("qoa_reason", "Other"),
+			("rambo_assignment", "RA-0001"),
+			("is_adhoc_stop", 1),
+		):
+			with self.subTest(field=field):
+				doc, assignments, sync = self._swap_fixture()
+				for row in doc.transportation_manifest_details:
+					if row.employee == self.employee2:
+						row.set(field, value)
+
+				sync(doc, assignments, {"C1": [{"id": self.employee1, "name": "Emp 1"}]})
+
+				self.assertEqual(len(doc.transportation_manifest_details), 2)
+
+	def test_sync_keeps_a_row_without_a_shipment(self):
+		doc, assignments, sync = self._swap_fixture()
+		for row in doc.transportation_manifest_details:
+			if row.employee == self.employee2:
+				row.transportation_shipment = None
+
+		sync(doc, assignments, {"C1": [{"id": self.employee1, "name": "Emp 1"}]})
+
+		self.assertEqual(len(doc.transportation_manifest_details), 2)
+
+	def test_sync_removes_nothing_when_the_plan_rows_carry_no_shipment(self):
+		doc, assignments, sync = self._swap_fixture()
+		assignments[0].transportation_shipment = None
+
+		sync(doc, assignments, {"C1": [{"id": self.employee1, "name": "Emp 1"}]})
+
+		self.assertEqual(len(doc.transportation_manifest_details), 2)
 
 	def test_sync_keeps_rows_of_a_shipment_it_did_not_sync(self):
 		doc, assignments, sync = self._swap_fixture()

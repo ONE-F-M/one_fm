@@ -31,6 +31,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, today
 
 from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import (
+	_relief_spans,
 	absent_employees,
 	apply_to_shift_map,
 	relieving_assignments,
@@ -221,7 +222,7 @@ class TestWhoIsCovering(FrappeTestCase):
 		self.assertEqual(str(context[self.cover]["leave_to"]), add_days(self.date, 2))
 
 	def test_no_leave_takes_the_span_from_the_relief_days_not_an_invented_one(self):
-		# WI-004957 AC2: a Day Off cover has no Leave Application, so the dates shown are
+		# A Day Off cover has no Leave Application, so the dates shown are
 		# the days the reliever is actually scheduled in the seat - here, one day.
 		self._pair()
 
@@ -430,7 +431,7 @@ class TestTheShiftMapIsRewritten(FrappeTestCase):
 
 
 class TestTemporarySeatSwap(FrappeTestCase):
-	"""WI-004957: the reliever takes the absent employee's seat for the relief days only."""
+	"""The reliever takes the absent employee's seat for the relief days only."""
 
 	def setUp(self):
 		self.date = _own_day()
@@ -533,3 +534,22 @@ class TestTemporarySeatSwap(FrappeTestCase):
 
 		self.assertEqual(str(context[self.cover]["leave_from"]), str(add_days(self.date, -1)))
 		self.assertEqual(str(context[self.cover]["leave_to"]), str(add_days(self.date, 4)))
+
+	def test_the_run_stops_at_a_gap(self):
+		# Rows on D-1, D and D+2: D+1 is missing, so the run is D-1..D.
+		for offset in (-1, 0, 2):
+			self._relieve(self.cover, self.away, add_days(self.date, offset))
+
+		spans = _relief_spans(self.date, {(self.cover, self.away)})
+
+		self.assertEqual(
+			[str(d) for d in spans[(self.cover, self.away)]], [str(add_days(self.date, -1)), str(self.date)]
+		)
+
+	def test_a_day_covering_someone_else_is_not_joined(self):
+		self._relieve(self.cover, self.away, self.date)
+		self._relieve(self.cover, self.away2, add_days(self.date, 1))
+
+		spans = _relief_spans(self.date, {(self.cover, self.away)})
+
+		self.assertEqual([str(d) for d in spans[(self.cover, self.away)]], [str(self.date)] * 2)

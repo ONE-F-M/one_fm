@@ -1,6 +1,6 @@
 # Copyright (c) 2026, ONE FM and contributors
 # See license.txt
-"""A reliever takes the absent employee's seat on the absent employee's card (WI-004957).
+"""A reliever takes the absent employee's seat on the absent employee's card.
 
 The overlay says who covers whom (``covers = {reliever: covered}``); the demand builder
 then files the reliever under the COVERED person's accommodation, so the swap happens on

@@ -85,7 +85,7 @@ class TestRecrewingAPlacedCard(FrappeTestCase):
 		self.assertEqual(int(card.headcount), 2)
 
 	def test_a_seat_swap_keeps_the_card_placed_and_the_headcount(self):
-		# WI-004957 AC1/AC3/AC4: the reliever takes the absent rider's seat on the SAME
+		# The reliever takes the absent rider's seat on the SAME
 		# placed card - no second card, the same headcount, still Assigned, same keys.
 		card = self._card([_emp("EMP-A", "Absent"), _emp("EMP-C", "Stays")])
 		before = (card.generation_key, card.pair_group, card.status)
@@ -103,7 +103,7 @@ class TestRecrewingAPlacedCard(FrappeTestCase):
 		self.assertEqual((card.generation_key, card.pair_group, card.status), before)
 
 	def test_the_original_returns_to_the_seat_after_the_relief(self):
-		# WI-004957 AC5: once the roster no longer swaps, the next refresh puts the
+		# Once the roster no longer swaps, the next refresh puts the
 		# original back without anyone undoing the swap by hand.
 		card = self._card([_emp("EMP-B", "Reliever"), _emp("EMP-C", "Stays")])
 
@@ -116,6 +116,22 @@ class TestRecrewingAPlacedCard(FrappeTestCase):
 		self.assertEqual(
 			[r.employee_id for r in card.transportation_shipment_employee], ["EMP-A", "EMP-C"]
 		)
+
+	def test_a_moved_relief_end_date_rewrites_the_card(self):
+		# An extended relief changes leave_to only; the driver still needs the new date.
+		cover = {"relieving_employee_name": "Original",
+				 "absence_reason": "Day Off", "leave_from": "2026-12-01", "leave_to": "2026-12-01"}
+		card = self._card([])
+		_refresh_assigned_roster(card.name, DEMAND, [_emp("EMP-B", "Reliever")], {"EMP-B": cover})
+
+		changed = _refresh_assigned_roster(
+			card.name, DEMAND, [_emp("EMP-B", "Reliever")],
+			{"EMP-B": dict(cover, leave_to="2026-12-03")},
+		)
+
+		self.assertTrue(changed)
+		card.reload()
+		self.assertEqual(str(card.transportation_shipment_employee[0].leave_to), "2026-12-03")
 
 	def test_the_placement_keys_are_never_rewritten(self):
 		# generation_key/pair_group are what the Route Plan Assignment row points at.
