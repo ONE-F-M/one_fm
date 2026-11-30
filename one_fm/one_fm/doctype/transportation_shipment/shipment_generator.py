@@ -42,6 +42,12 @@ MAHBOULA_LABELS = {"Mahboula 3", "Mahboula 12", "Mahboula 13", "Mahboula 15"}
 # Who may refresh the shipment cards from the canvas.
 GENERATE_ROLES = ("System Manager", "Transportation Manager", "Transportation Supervisor")
 GENERATION_SAVEPOINT = "transportation_shipment_generation"
+# The canvas button runs generation in the background: a run takes minutes, longer
+# than a web request may last.
+GENERATION_JOB_ID = "transportation_shipment_generation"
+GENERATION_RUN_KEY = "transportation_shipment_generation_run"
+GENERATION_RESULT_KEY = "transportation_shipment_generation_result"
+GENERATION_TIMEOUT = 1800
 
 
 def build_demand_descriptors(nested_map: dict, skipped: dict | None = None) -> list:
@@ -718,6 +724,53 @@ def _employee_shifts(nested_map: dict) -> dict:
 		for shift, emps in (acc_data.get("shifts") or {}).items()
 		for emp in emps
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def enqueue_transportation_shipments() -> dict:
+	"""Start a background generation run, or join the one already running. Returns its run_id."""
+	frappe.only_for(GENERATE_ROLES)
+	from frappe.utils.background_jobs import is_job_enqueued
+
+	if is_job_enqueued(GENERATION_JOB_ID):
+		return {"run_id": frappe.cache.get_value(GENERATION_RUN_KEY), "status": "running"}
+
+	run_id = frappe.generate_hash(length=10)
+	frappe.cache.set_value(GENERATION_RUN_KEY, run_id, expires_in_sec=GENERATION_TIMEOUT)
+	frappe.enqueue(
+		"one_fm.one_fm.doctype.transportation_shipment.shipment_generator.run_generation_job",
+		queue="long",
+		timeout=GENERATION_TIMEOUT,
+		job_id=GENERATION_JOB_ID,
+		deduplicate=True,
+		run_id=run_id,
+	)
+	return {"run_id": run_id, "status": "queued"}
+
+
+def run_generation_job(run_id: str) -> None:
+	"""Background body of the canvas button. Runs as the user who pressed it."""
+	try:
+		result = {"run_id": run_id, "status": "done", "summary": generate_transportation_shipments()}
+	except Exception as e:
+		# generate_transportation_shipments has already logged the traceback.
+		result = {"run_id": run_id, "status": "failed", "error": str(e) or type(e).__name__}
+	frappe.cache.set_value(GENERATION_RESULT_KEY, result, expires_in_sec=3600)
+
+
+@frappe.whitelist()
+def get_generation_status(run_id: str) -> dict:
+	"""running while the job is queued or started; done or failed once it wrote its result; lost otherwise."""
+	frappe.only_for(GENERATE_ROLES)
+	from frappe.utils.background_jobs import is_job_enqueued
+
+	result = frappe.cache.get_value(GENERATION_RESULT_KEY)
+	if result and result.get("run_id") == run_id:
+		return result
+	if is_job_enqueued(GENERATION_JOB_ID) and frappe.cache.get_value(GENERATION_RUN_KEY) == run_id:
+		return {"run_id": run_id, "status": "running"}
+	# The worker died or hit the timeout before writing a result.
+	return {"run_id": run_id, "status": "lost"}
 
 
 def _overnight(demand: dict) -> bool:
