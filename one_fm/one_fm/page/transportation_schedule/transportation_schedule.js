@@ -7217,6 +7217,7 @@ function injectRPVueTemplate() {
                       :title="empMobile(e) ? 'Call ' + empMobile(e) : 'No mobile number'">
                   <span class="rp-emp-tag" :class="empIsReliever(e) ? 'rp-emp-tag-reliever' : 'rp-emp-tag-regular'" :title="empRelieverTitle(e)">{{ empIsReliever(e) ? 'Reliever' : 'Regular' }}</span>
                   {{ empName(e) }}
+                  <span v-if="empIsReliever(e)" class="rp-emp-covering">{{ empCoveringLine(e) }}</span>
                   <span class="rp-icon rp-call-icon" :class="empMobile(e) ? '' : 'rp-call-disabled'">call</span>
                 </span>
               </div>
@@ -7845,6 +7846,7 @@ function injectRPStyles() {
         .rp-emp-tag { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; border-radius: 3px; padding: 1px 4px; line-height: 1.4; }
         .rp-emp-tag-regular  { background: var(--rp-color-outbound-container); color: var(--rp-color-outbound); }
         .rp-emp-tag-reliever { background: var(--rp-color-trip-container); color: var(--rp-color-trip-chain); }
+        .rp-emp-covering { font-size: 10px; font-weight: 600; color: var(--rp-color-trip-chain); line-height: 1.4; }
 
         /* ── Timeline Panel ── */
         #rp-timeline-panel {

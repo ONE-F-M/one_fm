@@ -286,6 +286,8 @@ class TestChipShowsWhoARelieverCovers(FrappeTestCase):
 		self.assertIn("e.absence_reason", self.note)
 		self.assertIn("e.leave_from && e.leave_to", self.note)
 		self.assertIn("${e.leave_from} \u2192 ${e.leave_to}", self.note)
+		# one day: the date alone, not "d \u2192 d"
+		self.assertIn("e.leave_from === e.leave_to ? e.leave_from", self.note)
 		self.assertIn("esc(coveringParts.join(", self.note)
 
 	def test_the_covering_line_sits_under_the_struck_name(self):

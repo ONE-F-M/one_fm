@@ -518,7 +518,9 @@ function renderManifest($container, data, partial) {
 			const coveredName = e.relieving_employee_name || __("Not available");
 			const coveringParts = [__("Covering {0}", [coveredName])];
 			if (e.absence_reason) coveringParts.push(__(e.absence_reason));
-			if (e.leave_from && e.leave_to) coveringParts.push(`${e.leave_from} → ${e.leave_to}`);
+			if (e.leave_from && e.leave_to) {
+				coveringParts.push(e.leave_from === e.leave_to ? e.leave_from : `${e.leave_from} → ${e.leave_to}`);
+			}
 			coveringHtml = `<span class="mfst-chip-covering">${esc(coveringParts.join(" · "))}</span>`;
 		}
 		let phoneIcon;
