@@ -730,3 +730,4 @@ one_fm.patches.v15_0.route_plan_status_to_processa
 one_fm.patches.v15_0.disable_leave_application_workflow_and_assignment_rules #2026-11-29
 one_fm.patches.v15_0.add_leave_cancellation_workflow_actions
 one_fm.patches.v15_0.retire_initiate_end_leave_python_jobs
+one_fm.patches.v15_0.remove_accommodation_patrolling #2026-11-30 WI-004959 deletes the records; cannot be reversed
