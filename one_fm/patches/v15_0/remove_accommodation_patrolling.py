@@ -24,10 +24,12 @@ CHILD = "Accommodation Patrolling Checklist"
 # Child table first, then the parent that holds it.
 DOCTYPES = (CHILD, PARENT)
 
+# Process is a tree and "Accommodation Patrolling" is the group of the other two: the
+# children go first, or the group's delete is refused.
 PROCESS_NAMES = (
-	"Accommodation Patrolling",
 	"Accommodation Patrolling Lifecycle",
 	"Accommodation Patrolling Creation",
+	"Accommodation Patrolling",
 )
 
 SERIES_PREFIX = "ACC-PATROL-"
