@@ -460,18 +460,41 @@ def new_leave_application(employee: str, from_date: str,to_date: str,leave_type:
     leave.resumption_date = resumption_date
     leave.leave_approver_name = frappe.db.get_value("User", leave_approver, 'full_name')
     leave.save(ignore_permissions=True)
-    if reliever:
-        leave.workflow_state = "Pending Reliever"
-    else:
-        leave.workflow_state = "Pending Approver"
     frappe.db.commit()
     if attachments:
         _file = upload_file(leave, "", attachments['attachment_hashed_name'], "", attachments['attachment_file'], is_private=True)
         leave.append('proof_documents', {'description':attachments['attachment_name'], 
             "attachments":_file.file_url})
     leave.save()
-    # add the files to File doctype
+    # The Leave Application Lifecycle process opened a Draft task on insert;
+    # completing it with Submit for Review moves the leave on to the reliever/approver.
+    task = get_waiting_leave_task(leave.name, "Submit for Review")
+    if not task:
+        frappe.throw(_("Leave Application {0} was saved as a draft but could not be submitted for review.").format(leave.name))
+    complete_leave_task(task, "Submit for Review")
+    leave.reload()
     return leave.as_dict()
+
+
+def get_waiting_leave_task(leave_id: str, action: str, workflow_state: str | None = None):
+    """The Processa task of a leave the session user can action with `action`, or None."""
+    from processa.api.instances import get_active_bpmn_tasks
+
+    if workflow_state and frappe.db.get_value("Leave Application", leave_id, "workflow_state") != workflow_state:
+        return None
+    return next(
+        (
+            task for task in get_active_bpmn_tasks("Leave Application", leave_id)
+            if task.get("can_action") and any(d.get("action") == action for d in task.get("task_actions_detail") or [])
+        ),
+        None,
+    )
+
+
+def complete_leave_task(task: dict, action: str):
+    from processa.api.instances import complete_task
+
+    return complete_task(task["instance_name"], task["task_id"], frappe.as_json({"action": action}))
 
 @frappe.whitelist()
 def fetch_leave_approver(employee: str) -> str:
@@ -509,34 +532,28 @@ def leave_approver_action(leave_id: str,status: str) -> dict:
         if not has_leave_approver_role:
             return response(_("Not Allowed"), 403, None,
                             _("You do not have permission to approve or reject leave applications."))
-        
-        if doc:
-            if not doc.leave_approver in [frappe.session.user, 'administrator']:
-                return response(_("Not Allowed"), 401, None,
-                                _("You are not the assigned approver for this leave application."))
-            if status == "Approved":
-                doc.status = status
-                doc.save()
-            elif status == "Rejected":
-                doc.db_set('status', 'Rejected')
-                doc.db_set('workflow_state', 'Rejected')
-                doc.reload()
-            else:
-                return response(_("Invalid Action"), 400, None,
-                                _("Please choose either Approve or Reject."))
-        else:
-            return response(_("Leave Not Found"), 404, None,
-                            _("This leave application no longer exists. "
-                              "Please refresh and try again."))
-        doc.submit()
-        frappe.db.commit()
+
+        if not doc.leave_approver in [frappe.session.user, 'administrator']:
+            return response(_("Not Allowed"), 401, None,
+                            _("You are not the assigned approver for this leave application."))
+        if status not in ("Approved", "Rejected"):
+            return response(_("Invalid Action"), 400, None,
+                            _("Please choose either Approve or Reject."))
+
+        action = "Approve" if status == "Approved" else "Reject"
+        task = get_waiting_leave_task(leave_id, action, workflow_state="Pending Approver")
+        if not task:
+            return response(_("Not Waiting For Approval"), 409, None,
+                            _("This leave application is not waiting for your approval. "
+                              "It may already have been actioned. Please refresh and try again."))
+        complete_leave_task(task, action)
+        doc.reload()
         return response("Success", 201, doc)
     except Exception as e:
         frappe.log_error(
             title=f"Mobile API: leave_application.leave_approver_action | {leave_id}",
             message=frappe.get_traceback(),
         )
-        frappe.db.commit()
         return response(_("Something Went Wrong"), 500, None,
                         strip_html(cstr(e)) or type(e).__name__)
 

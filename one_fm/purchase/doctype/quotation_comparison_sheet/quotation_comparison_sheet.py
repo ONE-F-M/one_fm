@@ -14,10 +14,9 @@ class QuotationComparisonSheet(Document):
 		self.warn_partial_awards()
 		self.recalculate_grand_total()
 
-	def on_submit(self):
+	def before_submit(self):
 		if not self.items:
 			frappe.throw(_("To submit the comparison sheet - Please fill the result to the items table"))
-		update_request_for_purchase(self)
 
 	def validate_duplicate_item_awards(self):
 		"""Prevent the same item from being awarded to multiple suppliers."""
@@ -244,25 +243,6 @@ class QuotationComparisonSheet(Document):
 		)
 
 		return created_pos
-
-
-def update_request_for_purchase(doc):
-	if doc.items and doc.request_for_purchase:
-		rfp = frappe.get_doc("Request for Purchase", doc.request_for_purchase)
-		for item in doc.items:
-			items_to_order = rfp.append("items_to_order")
-			items_to_order.item_name = item.item_name
-			items_to_order.description = item.description
-			items_to_order.uom = item.uom
-			items_to_order.qty_requested = item.qty
-			items_to_order.qty = item.qty
-			items_to_order.item_code = item.item_code
-			items_to_order.t_warehouse = item.t_warehouse
-			items_to_order.quotation = item.quotation
-			items_to_order.quotation_item = item.quotation_item
-			items_to_order.rate = frappe.db.get_value("Supplier Quotation Item", item.quotation_item, "rate")
-			items_to_order.delivery_date = frappe.db.get_value("Supplier Quotation", item.quotation, "valid_till")
-		rfp.save(ignore_permissions=True)
 
 
 @frappe.whitelist()

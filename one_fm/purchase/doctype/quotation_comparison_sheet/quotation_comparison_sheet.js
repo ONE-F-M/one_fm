@@ -420,10 +420,6 @@ let custom_filter = (frm)=>{
 }
 
 
-const reassign_remaining_items = (frm) => {
-
-}
-
 // complete filters table
 let complete_filters_table = (frm, data, selected_by)=>{
 	frm.clear_table('items');

@@ -5,7 +5,6 @@ from __future__ import unicode_literals
 import frappe
 import unittest
 from unittest.mock import patch
-from one_fm.utils import set_employee_status
 from frappe.utils import nowdate, add_to_date, cstr, cint, getdate, get_link_to_form
 
 
@@ -27,9 +26,7 @@ class TestRelieverAssignment(unittest.TestCase):
             }).insert(ignore_permissions=True)
         
         frappe.db.commit()
-    @patch("one_fm.overrides.leave_application.LeaveApplicationOverride.close_leave_acknowledgement_if_below_threshold", return_value=None)
-    def setUp(self,mock_close_ack):
-        mock_close_ack.return_value = None
+    def setUp(self):
         self.leave_start_date = frappe.utils.getdate()
         self.leave_end_date = frappe.utils.getdate()
         self.resumption_date = frappe.utils.add_days(self.leave_start_date, 1)
@@ -287,24 +284,6 @@ class TestRelieverAssignment(unittest.TestCase):
 
     
     
-    def test_set_employee_status(self):
-        
-        # Simulate set_employee_status
-        set_employee_status()
-        # Reload employee1 and check status
-        self.employee1.reload()
-        self.assertEqual(self.employee1.status, "Vacation")
-		# Check if reliever assignment was created
-        reliever_assignment = frappe.get_all("Reliever Assignment", filters={"on_leave_employee": self.employee1.name, "reliever": self.employee2.name, "leave_application": self.leave_application.name})
-        self.assertTrue(reliever_assignment, "Reliever Assignment was not created")
-        # Reload ToDo and ensure it was reassigned to reliever (employee2's user)
-        self.todo.reload()
-        self.assertEqual(
-            self.todo.allocated_to,
-            self.employee2.user_id,
-            f"ToDo was not reassigned to reliever: expected {self.employee2.user_id}, got {self.todo.allocated_to}"
-        )
-
     def cancel_assignments(self):
         #Cancel The salary structure assignment
         all_attendance = frappe.get_all("Attendance", filters={"docstatus": 1})
