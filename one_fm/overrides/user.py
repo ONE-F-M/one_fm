@@ -20,13 +20,16 @@ class UserOverride(User):
 
 def unlink_wiki_workspace_from_user(after_days_of_user_creation=30):
     """
-    Unlinks the 'Wiki' workspace from users who were created more than 30 days ago
-    and have 'Wiki' as their default workspace.
+    Unlinks the HR Settings onboarding workspace from users who were created more than
+    30 days ago and still have it as their default workspace.
     """
+
+    onboarding_workspace = frappe.db.get_single_value("HR Settings", "onboarding_workspace")
+    if not onboarding_workspace:
+        return
 
     User = DocType("User")
     days_ago = add_days(nowdate(), -after_days_of_user_creation)
-    onboarding_workspace = frappe.db.get_single_value("HR Settings", "onboarding_workspace") or "Wiki"
 
     frappe.qb.update(User).set(User.default_workspace, "").where(
         (User.default_workspace == onboarding_workspace) & (User.creation <= days_ago)
