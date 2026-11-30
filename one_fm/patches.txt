@@ -775,3 +775,4 @@ one_fm.patches.v15_0.move_subcontract_staff_attendance_lifecycle_to_processa
 one_fm.patches.v15_0.move_subcontractor_staffing_lifecycles_to_processa
 one_fm.patches.v15_0.delete_wiki_page_access_roles
 one_fm.patches.v15_0.delete_wiki_leftovers
+one_fm.patches.v15_0.remove_accommodation_patrolling #2026-11-30 deletes the records; cannot be reversed
