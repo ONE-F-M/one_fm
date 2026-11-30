@@ -28,6 +28,8 @@ range ends the absent employee simply reappears and their reliever stops being r
 which is AC3's "automatic expiration and master plan reversion" with no expiry job to run.
 """
 
+from datetime import timedelta
+
 import frappe
 from frappe.utils import getdate
 
@@ -281,7 +283,7 @@ def _relief_spans(on_date, pairs) -> dict:
 		if pair in pairs and original.get("employee_availability") != "Working":
 			days.setdefault(pair, set()).add(getdate(row.date))
 
-	one_day = frappe.utils.add_days(on_date, 1) - on_date
+	one_day = timedelta(days=1)
 	spans = {}
 	for pair, dates in days.items():
 		if on_date not in dates:

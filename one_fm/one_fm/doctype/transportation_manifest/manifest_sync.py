@@ -44,7 +44,11 @@ def sync_manifest_details(manifest_doc, assignment_rows, emp_map, departure_of=N
 
 	New employees/stops are appended. Existing rows have system fields refreshed
 	while manual dispatcher fields (attendance, QOA, reliever) are preserved.
-	Rows no longer present in the plan are left as-is (preserves manual data).
+	A row that no longer belongs is removed: it was not recorded by this sync, its shipment
+	is one this sync covers (so the card was read and the person is simply not on it any
+	more - a seat swap, or the original back after relief), and nobody has put a manual
+	mark on it (attendance, QOA, reliever). Anything else not in the plan, including a row
+	of a shipment this sync did not look at, is left as-is to preserve manual data.
 
 	Args:
 		manifest_doc: A Transportation Manifest document (new or existing).
