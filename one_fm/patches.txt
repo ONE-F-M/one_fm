@@ -731,3 +731,4 @@ one_fm.patches.v15_0.disable_leave_application_workflow_and_assignment_rules #20
 one_fm.patches.v15_0.add_leave_cancellation_workflow_actions
 one_fm.patches.v15_0.retire_initiate_end_leave_python_jobs
 one_fm.patches.v15_0.remove_accommodation_patrolling #2026-11-30 deletes the records; cannot be reversed
+one_fm.patches.v15_0.index_doctype_link_fields #2026-12-01 indexes the large Link-to-DocType columns so a DocType rename does not scan them
