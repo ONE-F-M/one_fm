@@ -42,6 +42,12 @@ MAHBOULA_LABELS = {"Mahboula 3", "Mahboula 12", "Mahboula 13", "Mahboula 15"}
 # Who may refresh the shipment cards from the canvas.
 GENERATE_ROLES = ("System Manager", "Transportation Manager", "Transportation Supervisor")
 GENERATION_SAVEPOINT = "transportation_shipment_generation"
+# The canvas button runs generation in the background: a run takes minutes, longer
+# than a web request may last.
+GENERATION_JOB_ID = "transportation_shipment_generation"
+GENERATION_RUN_KEY = "transportation_shipment_generation_run"
+GENERATION_RESULT_KEY = "transportation_shipment_generation_result"
+GENERATION_TIMEOUT = 1800
 
 
 def build_demand_descriptors(nested_map: dict, skipped: dict | None = None) -> list:
@@ -371,7 +377,7 @@ def _write_roster(doc, demand: dict, roster: list, relievers: dict = None) -> No
 			row.update({
 				"is_reliever": 1,
 				"relieving_employee": cover.get("relieving_employee"),
-				"relieving_employee_name": cover.get("relieving_employee_name"),
+				"relieving_employee_name": _covered_name(cover),
 				"absence_reason": cover.get("absence_reason"),
 				"leave_from": cover.get("leave_from"),
 				"leave_to": cover.get("leave_to"),
@@ -381,6 +387,47 @@ def _write_roster(doc, demand: dict, roster: list, relievers: dict = None) -> No
 		row.idx = 0  # renumbered by append
 		doc.append("transportation_shipment_employee", row)
 	doc.headcount = len(doc.transportation_shipment_employee)
+
+
+def _covered_name(cover: dict) -> str:
+	"""The covered person's name, or "Not available" when their record is incomplete.
+
+	A reliever whose covered person cannot be resolved is still shown and marked; the
+	name reads as unavailable rather than blank or hidden.
+	"""
+	return (cover or {}).get("relieving_employee_name") or frappe._("Not available")
+
+
+def _date_or_none(value):
+	return str(value) if value else None
+
+
+def _row_signature(row) -> tuple:
+	"""What the driver sees for one stored rider: who, and the cover details if any."""
+	return (
+		row.employee_id,
+		row.employee_name,
+		row.relieving_employee or None,
+		row.relieving_employee_name or None,
+		row.absence_reason or None,
+		_date_or_none(row.leave_from),
+		_date_or_none(row.leave_to),
+	)
+
+
+def _roster_signature(emp: dict, cover: dict = None) -> tuple:
+	"""The same tuple for a rider the generator is about to write."""
+	if not cover:
+		return (emp["id"], emp["name"], None, None, None, None, None)
+	return (
+		emp["id"],
+		emp["name"],
+		cover.get("relieving_employee") or None,
+		_covered_name(cover),
+		cover.get("absence_reason") or None,
+		_date_or_none(cover.get("leave_from")),
+		_date_or_none(cover.get("leave_to")),
+	)
 
 
 def _pinned_rows(doc) -> list:
@@ -407,17 +454,14 @@ def _refresh_assigned_roster(name: str, demand: dict, roster: list, relievers: d
 	doc = frappe.get_doc("Transportation Shipment", name)
 	# The reliever tag is part of the crew, not decoration: the same people with a
 	# different person being covered is still a change the driver needs to see.
-	before = [
-		(row.employee_id, row.employee_name, row.relieving_employee or None)
-		for row in doc.transportation_shipment_employee
-	]
+	before = [_row_signature(row) for row in doc.transportation_shipment_employee]
 	pinned = _pinned_rows(doc)
 	held = {row.employee_id for row in pinned}
 	after = [
-		(emp["id"], emp["name"], (relievers.get(emp["id"]) or {}).get("relieving_employee"))
+		_roster_signature(emp, relievers.get(emp["id"]))
 		for emp in roster
 		if emp["id"] not in held
-	] + [(row.employee_id, row.employee_name, row.relieving_employee or None) for row in pinned]
+	] + [_row_signature(row) for row in pinned]
 	if before == after:
 		return False
 
@@ -519,6 +563,53 @@ def generate_transportation_shipments() -> dict:
 
 	frappe.logger().info(f"generate_transportation_shipments: {summary}")
 	return summary
+
+
+@frappe.whitelist(methods=["POST"])
+def enqueue_transportation_shipments() -> dict:
+	"""Start a background generation run, or join the one already running. Returns its run_id."""
+	frappe.only_for(GENERATE_ROLES)
+	from frappe.utils.background_jobs import is_job_enqueued
+
+	if is_job_enqueued(GENERATION_JOB_ID):
+		return {"run_id": frappe.cache.get_value(GENERATION_RUN_KEY), "status": "running"}
+
+	run_id = frappe.generate_hash(length=10)
+	frappe.cache.set_value(GENERATION_RUN_KEY, run_id, expires_in_sec=GENERATION_TIMEOUT)
+	frappe.enqueue(
+		"one_fm.one_fm.doctype.transportation_shipment.shipment_generator.run_generation_job",
+		queue="long",
+		timeout=GENERATION_TIMEOUT,
+		job_id=GENERATION_JOB_ID,
+		deduplicate=True,
+		run_id=run_id,
+	)
+	return {"run_id": run_id, "status": "queued"}
+
+
+def run_generation_job(run_id: str) -> None:
+	"""Background body of the canvas button. Runs as the user who pressed it."""
+	try:
+		result = {"run_id": run_id, "status": "done", "summary": generate_transportation_shipments()}
+	except Exception as e:
+		# generate_transportation_shipments has already logged the traceback.
+		result = {"run_id": run_id, "status": "failed", "error": str(e) or type(e).__name__}
+	frappe.cache.set_value(GENERATION_RESULT_KEY, result, expires_in_sec=3600)
+
+
+@frappe.whitelist()
+def get_generation_status(run_id: str) -> dict:
+	"""running while the job is queued or started; done or failed once it wrote its result; lost otherwise."""
+	frappe.only_for(GENERATE_ROLES)
+	from frappe.utils.background_jobs import is_job_enqueued
+
+	result = frappe.cache.get_value(GENERATION_RESULT_KEY)
+	if result and result.get("run_id") == run_id:
+		return result
+	if is_job_enqueued(GENERATION_JOB_ID) and frappe.cache.get_value(GENERATION_RUN_KEY) == run_id:
+		return {"run_id": run_id, "status": "running"}
+	# The worker died or hit the timeout before writing a result.
+	return {"run_id": run_id, "status": "lost"}
 
 
 def _overnight(demand: dict) -> bool:
