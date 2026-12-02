@@ -72,7 +72,7 @@ class TestAtomicBatch(FrappeTestCase):
 
 	def test_accrual_saves_without_submit_and_writes_ledger_after_save(self):
 		order = []
-		allocation = MagicMock(from_date="2026-07-01", new_leaves_allocated=0, unused_leaves=0)
+		allocation = MagicMock(from_date="2026-07-01", to_date="2027-06-30", new_leaves_allocated=0, unused_leaves=0)
 		allocation.leave_type = "Annual Leave"
 		allocation.save.side_effect = lambda **kw: order.append("save")
 		leave_type = MagicMock()
@@ -96,21 +96,17 @@ class TestAtomicBatch(FrappeTestCase):
 		self.assertAlmostEqual(allocation.new_leaves_allocated, 10 * 0.082 + 0.082)
 		self.assertEqual(allocation.total_leaves_allocated, allocation.new_leaves_allocated)
 
-	def test_ledger_rewrite_cancels_guarded_and_keeps_one_entry_matching_total(self):
+	def test_the_rewrite_uses_no_raw_sql(self):
 		allocation = MagicMock(total_leaves_allocated=10.0, from_date="2026-07-01", to_date="2027-06-30")
 		allocation.name = "HR-LAL-1"
 		with patch.object(utils.frappe.db, "get_value", return_value=2.0), \
 			patch.object(utils.frappe.db, "sql") as raw_sql, \
-			patch.object(utils.frappe.qb, "update") as qb_update, \
-			patch.object(utils, "create_leave_ledger_entry") as create_entry:
+			patch.object(utils, "set_annual_leave_accrual_ledger_entry") as set_entry:
 			utils.update_leave_ledger_for_paid_annual_leave(allocation)
 
 		raw_sql.assert_not_called()
-		qb_update.assert_called_once()
-		args = create_entry.call_args.args[1]
-		# carry forward rows (2.0) are kept, the new row makes the ledger add up to the document total
-		self.assertEqual(args["leaves"], 8.0)
-		self.assertEqual(args["is_carry_forward"], 0)
+		# carry forward rows (2.0) are kept, the accrual entry carries the rest of the document total
+		set_entry.assert_called_once_with(allocation, 8.0)
 
 
 class TestRecalculateEndpoint(FrappeTestCase):
@@ -147,14 +143,15 @@ class TestRecalculateEndpoint(FrappeTestCase):
 			patch.object(leave_allocation_override.frappe.db, "get_values", return_value=employee), \
 			patch.object(leave_allocation_override.frappe, "get_value", side_effect=fake_get_value), \
 			patch.object(leave_allocation_override.frappe.db, "get_value", return_value=7.068), \
-			patch.object(leave_allocation_override, "getdate", side_effect=lambda d=None: __import__("datetime").date(2026, 8, 10) if d is None else __import__("datetime").date.fromisoformat(str(d))), \
-			patch.object(leave_allocation_override, "rounded", side_effect=lambda v, precision=None: round(v, precision)), \
+			patch.object(utils, "get_earned_annual_leave", return_value=3.28) as earned, \
 			patch.object(leave_allocation_override.frappe.db, "set_value") as set_value, \
 			patch.object(leave_allocation_override, "show_notification"), \
 			patch.object(utils, "update_leave_ledger_for_paid_annual_leave") as ledger:
 			leave_allocation_override.update_annual_leave_allocation("HR-LAL-1")
 
-		# 30/365 rounded to 3 places = 0.082, times 40 days
+		# The button does not do its own arithmetic any more, it asks for the same earned figure
+		# the nightly accrual uses. Two formulas meant the job overwrote the button the same night.
+		earned.assert_called_once_with(allocation)
 		expected = 3.28
 		values = set_value.call_args.args[2]
 		self.assertAlmostEqual(values["new_leaves_allocated"], expected)
