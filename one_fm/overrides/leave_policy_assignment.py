@@ -1,4 +1,5 @@
 import frappe
+from frappe.utils import flt
 
 from hrms.hr.doctype.leave_policy_assignment.leave_policy_assignment import (
     LeavePolicyAssignment
