@@ -32,30 +32,70 @@ class LeaveAllocationOverride(LeaveAllocation):
 
 
 @frappe.whitelist()
-def update_annual_leave_allocation(name, new_leaves_allocated, from_date, leave_policy_assignment, employee):
-    employee = frappe.db.get_values("Employee", employee, ["status", "employee_name"], as_dict=1)
+def update_annual_leave_allocation(name, new_leaves_allocated=None, from_date=None, leave_policy_assignment=None, employee=None):
+    """
+    Recompute the Annual Leave earned so far for one allocation and update, in the same call,
+    new_leaves_allocated, total_leaves_allocated and the Leave Ledger (the balance is read from the ledger).
+
+    Only `name` is used: the other arguments are still sent by the form button but are not trusted,
+    the values are read from the stored allocation.
+    """
+    if not frappe.has_permission("Leave Allocation", "write", name):
+        frappe.throw(_("You do not have permission to recompute this Leave Allocation."), frappe.PermissionError)
+
+    allocation = frappe.get_doc("Leave Allocation", name)
+    if allocation.docstatus != 1:
+        frappe.throw(_("Only a submitted Leave Allocation can be recomputed."))
+
+    employee = frappe.db.get_values("Employee", allocation.employee, ["status", "employee_name"], as_dict=1)
     if employee[0].status == "Left":
         frappe.throw(_(f"Employee: {employee[0].employee_name} has already left the company."))
 
-    leave_policy = frappe.get_value("Leave Policy Assignment", leave_policy_assignment, "leave_policy")
+    leave_policy = frappe.get_value("Leave Policy Assignment", allocation.leave_policy_assignment, "leave_policy")
     annual_leave_allocation = frappe.get_value("Leave Policy Detail", {"parent": leave_policy, "leave_type": "Annual Leave"}, "annual_allocation")
+    if not annual_leave_allocation:
+        frappe.throw(_("No Annual Leave allocation found in the leave policy of this Leave Allocation."))
 
     # Get days passed between today and from_date
-    days_passed = getdate() - getdate(from_date)
+    days_passed = getdate() - getdate(allocation.from_date)
     # Calculation = annual leave days mentioned in leave policy / 365 | e.g. 30/365 = 0.082
     daily_earned_allocation = rounded((annual_leave_allocation / 365), precision=3)
 
     # calculation = (daily earned leave * days difference between today and from date) | e.g. 0.082 * 43 days passed
     calculated_leave_allocation =  rounded((daily_earned_allocation * days_passed.days), precision=3)
+    calculated_total = flt(calculated_leave_allocation) + flt(allocation.unused_leaves)
 
-    if flt(new_leaves_allocated) > calculated_leave_allocation:
-        frappe.db.set_value("Leave Allocation", name, "new_leaves_allocated", calculated_leave_allocation)
-        show_notification("Unearned leaves found", "Unearned leaves cleared", "green")
-    elif flt(new_leaves_allocated) < calculated_leave_allocation:
-        frappe.db.set_value("Leave Allocation", name, "new_leaves_allocated", calculated_leave_allocation)
-        show_notification("Missing leave allocation found", "New leaves allocated", "green")
-    else:
+    current_new = flt(allocation.new_leaves_allocated)
+    ledger_total = flt(frappe.db.get_value("Leave Ledger Entry", {
+        "transaction_type": "Leave Allocation",
+        "transaction_name": allocation.name,
+        "docstatus": 1,
+        "is_expired": 0,
+    }, "sum(leaves)"))
+
+    if (
+        current_new == flt(calculated_leave_allocation)
+        and flt(allocation.total_leaves_allocated) == calculated_total
+        and ledger_total == calculated_total
+    ):
         show_notification("No changes made", "Leave allocation is up to date", "blue")
+        return
+
+    # Document and ledger are changed together; the request commits them as one unit
+    allocation.new_leaves_allocated = calculated_leave_allocation
+    allocation.total_leaves_allocated = calculated_total
+    frappe.db.set_value("Leave Allocation", allocation.name, {
+        "new_leaves_allocated": calculated_leave_allocation,
+        "total_leaves_allocated": calculated_total,
+    })
+
+    from one_fm.utils import update_leave_ledger_for_paid_annual_leave
+    update_leave_ledger_for_paid_annual_leave(allocation)
+
+    if current_new > flt(calculated_leave_allocation):
+        show_notification("Unearned leaves found", "Unearned leaves cleared", "green")
+    else:
+        show_notification("Missing leave allocation found", "New leaves allocated", "green")
 
 
 def show_notification(title, msg, indicator):
