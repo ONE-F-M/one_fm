@@ -235,7 +235,7 @@ class TestEarnedAnnualLeaveFormula(FrappeTestCase):
 			from_date="2026-07-01",
 			to_date="2026-07-10",
 		)
-		leave_type = frappe._dict(one_fm_annual_leave_allocation_reduction=None)
+		leave_type = frappe._dict(one_fm_is_paid_annual_leave=1, one_fm_annual_leave_allocation_reduction=None)
 
 		from unittest.mock import patch
 		with patch.object(utils, "get_new_leave_allocated_for_annual_paid_leave", return_value=1.0):
@@ -245,3 +245,20 @@ class TestEarnedAnnualLeaveFormula(FrappeTestCase):
 			self.assertEqual(utils.get_earned_annual_leave(allocation, leave_type, "2026-12-31"), 10.0)
 			# before the period starts there is nothing to earn
 			self.assertIsNone(utils.get_earned_annual_leave(allocation, leave_type, "2026-06-30"))
+
+	def test_it_refuses_a_leave_type_that_does_not_earn_annual_leave(self):
+		"""The daily rate is company wide and ignores the leave type, so without this guard the
+		whitelisted recalculate endpoint would earn Annual Leave onto, say, a Sick Leave allocation
+		and rewrite that ledger. The form button is limited to Annual Leave, the endpoint was not."""
+		allocation = frappe._dict(
+			employee="EMP-1",
+			leave_type="Sick Leave",
+			from_date="2026-07-01",
+			to_date="2026-07-10",
+		)
+		sick = frappe._dict(one_fm_is_paid_annual_leave=0, one_fm_annual_leave_allocation_reduction=None)
+
+		from unittest.mock import patch
+		with patch.object(utils, "get_new_leave_allocated_for_annual_paid_leave", return_value=1.0) as rate:
+			self.assertIsNone(utils.get_earned_annual_leave(allocation, sick, "2026-07-05"))
+		rate.assert_not_called()

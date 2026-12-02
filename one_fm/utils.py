@@ -745,6 +745,13 @@ def get_earned_annual_leave(allocation, leave_type=None, date=None):
     if leave_type is None:
         leave_type = frappe.get_cached_doc("Leave Type", allocation.leave_type)
 
+    # The daily rate is the company annual leave balance over 365 and knows nothing about the leave
+    # type, so without this the recalculate endpoint would happily earn Annual Leave onto a Sick
+    # Leave allocation and rewrite its ledger. The form button is already limited to Annual Leave,
+    # the whitelisted method was not. The nightly job only ever passes a paid annual leave type.
+    if not leave_type.one_fm_is_paid_annual_leave:
+        return None
+
     daily_rate = get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type)
     if not daily_rate:
         return None
