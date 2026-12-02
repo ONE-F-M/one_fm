@@ -24,8 +24,10 @@ class LeavePolicyAssignmentOverride(LeavePolicyAssignment):
 
 					# Annual Leave allocated by scheduler, initially allocate 0
 					if leave_type_details.get(leave_policy_detail.leave_type).one_fm_is_paid_annual_leave == 1:
-						default_annual_leave_balance = frappe.db.get_value('Company', {"name": frappe.defaults.get_user_default("company")}, 'default_annual_leave_balance')
-						new_leaves_allocate = default_annual_leave_balance/365
+						# Company comes from the Employee, not from the session user's defaults
+						employee_company = frappe.db.get_value("Employee", self.employee, "company")
+						default_annual_leave_balance = frappe.db.get_value('Company', employee_company, 'default_annual_leave_balance')
+						new_leaves_allocate = flt(default_annual_leave_balance)/365
 
 					# Hajj Leave is allocated for employees who do not perform hajj before
 					if leave_type_details.get(leave_policy_detail.leave_type).one_fm_is_hajj_leave == 1 and \
