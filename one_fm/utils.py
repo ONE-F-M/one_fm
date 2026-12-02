@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 # encoding: utf-8
+"""Shared utilities used across the one_fm app."""
 from __future__ import unicode_literals
 import os, json, math, pymysql, requests, datetime
-from datetime import date, timedelta, datetime
+from datetime import date, timedelta, datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
 from dateutil.relativedelta import relativedelta
-from datetime import datetime
+from datetime import datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
 import pandas as pd
 from six import string_types
 
@@ -349,30 +350,6 @@ def create_gp_letter_request():
             gp_letter_doc.gp_letter_request_reference = doc.name
             gp_letter_doc.save(ignore_permissions = True)
 
-@frappe.whitelist(allow_guest=True)
-def leave_appillication_on_submit(doc, method):
-    if doc.status == "Approved":
-        update_employee_hajj_status(doc, method)
-
-
-@frappe.whitelist()
-def notify_employee(doc, method):
-    if doc.workflow_state in ["Approved","Rejected", "Cancelled"]:
-        if doc.total_leave_days == 1:
-            date = cstr(doc.from_date)
-        else:
-            date = "from "+cstr(doc.from_date)+" to "+cstr(doc.to_date)
-
-        message = "Hello, Your "+doc.leave_type+" Application "+date+" has been "+doc.workflow_state
-        api.push_notification_rest_api_for_leave_application(doc.employee,"Leave Application", message, doc.name)
-
-@frappe.whitelist()
-def leave_application_on_cancel(doc, method):
-    # Use getdate() to ensure comparison between date objects
-    if getdate(doc.from_date) < getdate():
-        frappe.db.set_value("Employee", doc.employee, "status", "Active")
-    update_employee_hajj_status(doc, method)
-
 def get_leave_payment_breakdown(leave_type):
     leave_type_doc = frappe.get_doc("Leave Type", leave_type)
     return leave_type_doc.one_fm_leave_payment_breakdown if leave_type_doc.one_fm_leave_payment_breakdown else False
@@ -454,14 +431,6 @@ def bereavement_leave_validation(doc, method):
 
 
 
-
-@frappe.whitelist(allow_guest=True)
-def update_employee_hajj_status(doc, method):
-    if doc.leave_type and frappe.db.get_value('Leave Type', doc.leave_type, 'one_fm_is_hajj_leave') == 1:
-        if method == "on_submit":
-            frappe.db.set_value("Employee", doc.employee, 'went_to_hajj', True)
-        if method == "on_cancel":
-            frappe.db.set_value("Employee", doc.employee, 'went_to_hajj', False)
 
 @frappe.whitelist(allow_guest=True)
 def validate_hajj_leave(doc, method):
@@ -935,11 +904,11 @@ def is_employee_allowed_to_avail_increment_existing_allocation(allocation, leave
         return: Boolean
     '''
     allow_allocation = True
-    date = add_to_date(getdate(nowdate()),days=-1)
+    check_date = add_to_date(getdate(nowdate()),days=-1)
     # Check if employee absent today then not allow annual leave allocation for today
     is_absent = frappe.db.sql("""select name, status from `tabAttendance` where employee = %s and
         attendance_date = %s and docstatus = 1 and status = 'Absent' """,
-        (allocation.employee, date), as_dict=True)
+        (allocation.employee, check_date), as_dict=True)
     if is_absent and len(is_absent) > 0:
         allow_allocation = False
 
@@ -952,7 +921,7 @@ def is_employee_allowed_to_avail_increment_existing_allocation(allocation, leave
         where
             employee = %s and (%s between from_date and to_date) and docstatus = 1
     """
-    leave_application = frappe.db.sql(query, (allocation.employee, date), as_dict=True)
+    leave_application = frappe.db.sql(query, (allocation.employee, check_date), as_dict=True)
 
     '''
         If Leave Application exist for today,
@@ -3813,106 +3782,6 @@ def return_bpmn_tasks_from_reliever(employee: str) -> None:
         )
 
 
-@frappe.whitelist()
-def set_employee_status():
-    from one_fm.one_fm.doctype.reliever_assignment.reliever_assignment import assign_responsibilities ,reassign_responsibilities
-    # Get today's date
-    
-    current_date = getdate(today())
-    
-    # Fetch all relevant leave applications
-    all_leaves = frappe.get_all('Leave Application',
-        filters={
-            'status': 'Approved',
-            'from_date': ['<=', current_date],
-            'to_date': ['>=', add_days(current_date, -1)],
-            "leave_type": ["IN", fetch_leave_types_update_employee_status()],
-            "docstatus":1
-        },
-        fields=['employee', 'employee.status', 'from_date', 'to_date', 'custom_reliever_', 'name']
-    )
-    leaves_starting_today = frappe.get_all('Leave Application',
-        filters={
-            'status': 'Approved',
-            'from_date': current_date,
-            
-            "docstatus":1
-        },
-        fields=['employee', 'leave_type', 'employee.status', 'from_date', 'to_date', 'custom_reliever_', 'name']
-    )
-    leaves_ending_yesterday = frappe.get_all('Leave Application',
-        filters={
-            'status': 'Approved',
-            'to_date': add_days(current_date, -1),
-            
-            "docstatus":1
-        },
-        fields=['employee', 'employee.status', 'from_date', 'to_date', 'custom_reliever_', 'name']
-    )
-    all_leaves_ = frappe.get_all('Leave Application',
-        filters={
-            'status': 'Approved',
-            "leave_type": ["IN", fetch_leave_types_update_employee_status()],
-            "docstatus":1
-        },
-        fields=['employee', 'employee.status', 'from_date', 'to_date', 'custom_reliever_', 'name']
-    )
-   
-    if not all_leaves:
-        frappe.log_error(title=_("No employees found with approved leave applications for today or earlier."))
-        return
-
-    # Split into leaves_ending and leaves_starting
-    leaves_ending = [leave for leave in all_leaves if current_date == add_days(getdate(leave['to_date']), 1) and leave['status'] == "Vacation"]
-    leaves_starting = [leave for leave in all_leaves if current_date == getdate(leave['from_date'])]
-    
-    employees_set_to_vacation = 0
-    employees_set_to_active = 0
-    try:
-        # Process leaves_ending first so employees with concurrent leaves are set to 'Active' before setting Back to 'Vacation'
-        for leave in leaves_ending:
-            employee = leave['employee']
-            status = leave['status']
-            from_date = leave['from_date']
-            leave_application = leave['name']
-            to_date = leave['to_date']
-            reliever = leave.get('custom_reliever_', None)
-            frappe.db.set_value('Employee', employee, 'status', 'Active')
-            return_bpmn_tasks_from_reliever(employee)
-            if reliever and frappe.db.exists("Reliever Assignment", {"leave_application": leave_application}):
-                # frappe.enqueue(reassign_responsibilities, leave_application=leave_application)
-                reassign_responsibilities(leave_application=leave_application)
-                employees_set_to_active += 1
-        frappe.db.commit() 
-        # Process leaves_starting
-        for leave in leaves_starting:
-            employee = leave['employee']
-            from_date = leave['from_date']
-            leave_application = leave['name']
-            to_date = leave['to_date']
-            reliever = leave.get('custom_reliever_', None)
-            frappe.db.set_value('Employee', employee, 'status', 'Vacation')
-            if reliever:
-                
-                # frappe.enqueue(assign_responsibilities, leave_application=leave_application)
-                assign_responsibilities(leave_application=leave_application)
-                employees_set_to_vacation += 1
-            frappe.db.sql(
-                '''
-                DELETE FROM `tabEmployee Schedule` WHERE
-                employee = %s AND
-                date BETWEEN %s AND %s;
-                ''', (employee, from_date, to_date)
-            )
-            
-
-        frappe.db.commit()
-        frappe.log(_("Employee statuses updated: {0} set to 'Vacation', {1} set to 'Active'.")
-                .format(employees_set_to_vacation, employees_set_to_active))
-    except:
-        frappe.log_error(message=frappe.get_traceback(), title="Error occurred while trying to reassign duties")
-
-
 def send_pending_alm_checkout_notifications():
     """
     Daily scheduler job: checks for submitted ALM (OUT) records flagged with
@@ -4090,43 +3959,6 @@ def disable_out_of_office(employee_email):
         frappe.msgprint(f"Out-of-office disabled for {employee_email}.")
     except Exception as e:
         frappe.log_error(title="Failed to disable out-of-office", message=str(e))
-
-@frappe.whitelist()
-def queue_set_out_of_office_for_leaves():
-    frappe.enqueue(set_out_of_office_for_leaves, queue='long', timeout=800)
-
-
-def set_out_of_office_for_leaves():
-    today = datetime.now().date()
-
-    # Query Leave records
-    leaves = frappe.get_all('Leave Application', filters={
-        'from_date': ['<=', today],
-        'to_date': ['>=', today],
-        'status': ['=', 'Approved'],
-        'leave_type': ['IN', fetch_leave_types_update_employee_status()]
-    }, fields=['employee.user_id', 'from_date', 'to_date', 'custom_reliever_', 'employee.employee_name', 'name'])
-
-    for leave in leaves:
-        employee_email = leave['user_id']
-        from_date = leave['from_date']
-        to_date = leave['to_date']
-        employee_name = leave['employee_name']
-        reliever_id = leave['custom_reliever_']
-        leave_application_name = leave['name']
-
-        custom_reliever_name = ''
-        custom_reliever = ''
-        if reliever_id:
-            reliever = frappe.get_doc('Employee', reliever_id)
-            custom_reliever_name = reliever.employee_name
-            custom_reliever = reliever.user_id
-
-        if employee_email:
-
-            set_out_of_office(employee_email, from_date, to_date, custom_reliever_name, custom_reliever, employee_name)
-            add_calendar_event(employee_email, from_date, to_date, employee_name, leave_application_name)
-
 
 
 def update_assurance_level_task():

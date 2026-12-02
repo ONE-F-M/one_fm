@@ -8,8 +8,8 @@ answers "whose post is this", not "who is travelling". The two part company cons
 How leave really works here, confirmed in the code and against the live data rather than
 assumed from the acceptance criteria:
 
-* ``LeaveApplicationOverride.clear_employee_schedules`` DELETES the employee's Employee
-  Schedule rows for the range, and ``close_shifts`` deletes their Shift Assignments.
+* The "Apply Approved Leave Updates" Server Script DELETES the employee's Employee
+  Schedule rows for the range and their Shift Assignments.
 * ``update_attendance`` then marks Attendance ``On Leave`` - 69,427 such rows exist.
 * The employee stays ``Active`` with ``shift`` intact. Six employees were on approved
   leave and still carried a shift on the day this was written, so they were still being
@@ -31,6 +31,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, today
 
 from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import (
+	_relief_spans,
 	absent_employees,
 	apply_to_shift_map,
 	relieving_assignments,
@@ -220,13 +221,15 @@ class TestWhoIsCovering(FrappeTestCase):
 		self.assertEqual(str(context[self.cover]["leave_from"]), add_days(self.date, -1))
 		self.assertEqual(str(context[self.cover]["leave_to"]), add_days(self.date, 2))
 
-	def test_no_leave_leaves_the_span_blank_rather_than_inventing_one(self):
+	def test_no_leave_takes_the_span_from_the_relief_days_not_an_invented_one(self):
+		# A Day Off cover has no Leave Application, so the dates shown are
+		# the days the reliever is actually scheduled in the seat - here, one day.
 		self._pair()
 
 		context = reliever_context(self.date)
 
-		self.assertIsNone(context[self.cover]["leave_from"])
-		self.assertIsNone(context[self.cover]["leave_to"])
+		self.assertEqual(str(context[self.cover]["leave_from"]), str(self.date))
+		self.assertEqual(str(context[self.cover]["leave_to"]), str(self.date))
 		self.assertEqual(context[self.cover]["absence_reason"], "Day Off")
 
 
@@ -425,3 +428,128 @@ class TestTheShiftMapIsRewritten(FrappeTestCase):
 
 		self.assertNotIn(self.away, resolved)
 		self.assertEqual(resolved[self.other], "SHIFT-COVERED")
+
+
+class TestTemporarySeatSwap(FrappeTestCase):
+	"""The reliever takes the absent employee's seat for the relief days only."""
+
+	def setUp(self):
+		self.date = _own_day()
+		self.cover, self.away, self.cover2, self.away2 = _active_employees(4, self.date)
+
+	def _relieve(self, cover, away, day, shift="SHIFT-COVERED"):
+		original = _schedule(away, day, availability="Day Off")
+		_schedule(cover, day, availability="Working", shift=shift,
+				  is_relieving_schedule=1, relieving_employee_schedule=original)
+
+	def test_covers_is_filled_with_reliever_to_covered(self):
+		# AC1: the caller learns whose seat each reliever takes.
+		self._relieve(self.cover, self.away, self.date)
+		covers = {}
+
+		resolved = apply_to_shift_map({self.away: "SHIFT-COVERED"}, self.date, covers=covers)
+
+		self.assertEqual(covers, {self.cover: self.away})
+		# AC3: one reliever for one absent employee, one seat.
+		self.assertEqual(resolved, {self.cover: "SHIFT-COVERED"})
+
+	def test_a_dangling_back_link_is_not_in_covers(self):
+		_schedule(self.cover, self.date, availability="Working", shift="SHIFT-COVERED",
+				  is_relieving_schedule=1, relieving_employee_schedule=None)
+		covers = {}
+
+		apply_to_shift_map({self.away: "SHIFT-COVERED"}, self.date, covers=covers)
+
+		self.assertEqual(covers, {})
+
+	def test_covers_is_optional(self):
+		self._relieve(self.cover, self.away, self.date)
+
+		self.assertEqual(
+			apply_to_shift_map({self.away: "SHIFT-COVERED"}, self.date), {self.cover: "SHIFT-COVERED"}
+		)
+
+	def test_the_dates_cover_the_whole_relief_run(self):
+		# AC2: both names and the dates the relief covers, from any day inside the run.
+		for offset in range(3):
+			self._relieve(self.cover, self.away, add_days(self.date, offset))
+
+		for offset in range(3):
+			context = reliever_context(add_days(self.date, offset))
+			self.assertEqual(context[self.cover]["relieving_employee"], self.away)
+			self.assertEqual(str(context[self.cover]["leave_from"]), str(self.date))
+			self.assertEqual(str(context[self.cover]["leave_to"]), str(add_days(self.date, 2)))
+
+	def test_an_extended_absence_moves_the_end_date(self):
+		# AC6: another relief day appears and the shown end date follows it.
+		for offset in range(2):
+			self._relieve(self.cover, self.away, add_days(self.date, offset))
+		self.assertEqual(
+			str(reliever_context(self.date)[self.cover]["leave_to"]), str(add_days(self.date, 1))
+		)
+
+		self._relieve(self.cover, self.away, add_days(self.date, 2))
+
+		context = reliever_context(self.date)
+		self.assertEqual(str(context[self.cover]["leave_to"]), str(add_days(self.date, 2)))
+
+	def test_the_original_is_back_after_the_last_relief_day(self):
+		# AC5: nothing to undo - the day after the run there is no relief row, so the
+		# reliever is not resolved and the original stays in the map.
+		for offset in range(2):
+			self._relieve(self.cover, self.away, add_days(self.date, offset))
+		after = add_days(self.date, 2)
+		covers = {}
+
+		resolved = apply_to_shift_map({self.away: "SHIFT-COVERED"}, after, covers=covers)
+
+		self.assertEqual(resolved, {self.away: "SHIFT-COVERED"})
+		self.assertEqual(covers, {})
+		self.assertNotIn(self.cover, reliever_context(after))
+
+	def test_two_absences_each_keep_their_own_pair_and_dates(self):
+		# AC7: each reliever covers their own person, each with its own span.
+		self._relieve(self.cover, self.away, self.date)
+		self._relieve(self.cover, self.away, add_days(self.date, 1))
+		self._relieve(self.cover2, self.away2, self.date)
+		covers = {}
+
+		resolved = apply_to_shift_map(
+			{self.away: "SHIFT-COVERED", self.away2: "SHIFT-COVERED"}, self.date, covers=covers
+		)
+		context = reliever_context(self.date)
+
+		self.assertEqual(covers, {self.cover: self.away, self.cover2: self.away2})
+		self.assertEqual(resolved, {self.cover: "SHIFT-COVERED", self.cover2: "SHIFT-COVERED"})
+		self.assertEqual(context[self.cover]["relieving_employee"], self.away)
+		self.assertEqual(context[self.cover2]["relieving_employee"], self.away2)
+		self.assertEqual(str(context[self.cover]["leave_to"]), str(add_days(self.date, 1)))
+		self.assertEqual(str(context[self.cover2]["leave_to"]), str(self.date))
+
+	def test_a_leave_application_span_is_kept_over_the_relief_run(self):
+		self._relieve(self.cover, self.away, self.date)
+		_leave(self.away, add_days(self.date, -1), add_days(self.date, 4))
+
+		context = reliever_context(self.date)
+
+		self.assertEqual(str(context[self.cover]["leave_from"]), str(add_days(self.date, -1)))
+		self.assertEqual(str(context[self.cover]["leave_to"]), str(add_days(self.date, 4)))
+
+	def test_the_run_stops_at_a_gap(self):
+		# Rows on D-1, D and D+2: D+1 is missing, so the run is D-1..D.
+		for offset in (-1, 0, 2):
+			self._relieve(self.cover, self.away, add_days(self.date, offset))
+
+		spans = _relief_spans(self.date, {(self.cover, self.away)})
+
+		self.assertEqual(
+			[str(d) for d in spans[(self.cover, self.away)]], [str(add_days(self.date, -1)), str(self.date)]
+		)
+
+	def test_a_day_covering_someone_else_is_not_joined(self):
+		self._relieve(self.cover, self.away, self.date)
+		self._relieve(self.cover, self.away2, add_days(self.date, 1))
+
+		spans = _relief_spans(self.date, {(self.cover, self.away)})
+
+		self.assertEqual([str(d) for d in spans[(self.cover, self.away)]], [str(self.date)] * 2)

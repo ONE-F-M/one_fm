@@ -3,8 +3,9 @@ import requests
 from frappe import _
 from frappe.utils import cint, get_datetime
 from one_fm.one_fm.doctype.transportation_manifest.manifest_sync import sync_manifest_details
-from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import apply_to_shift_map
+from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import absent_employees, apply_to_shift_map
 from one_fm.one_fm.doctype.vehicle_handover_log.vehicle_handover_log import get_handover_windows
+from one_fm.grd.processa import active_instance
 from one_fm.operations.doctype.route_plan.route_plan import (
     _card_direction,
     _iso_time_of_day,
@@ -337,22 +338,26 @@ def get_grouped_employees_by_accommodation(skipped: dict | None = None, on_date=
     shift_names = [s.name for s in active_shifts]
 
     # 2. Today's rostered shift per Active employee: Working rows only, Basic over Over-Time.
-    #    Day Off, leave and every other availability get no seat.
+    #    Day Off, leave and every other availability get no seat. All rows are read so the
+    #    skip reason can tell a day off from no row at all.
     from one_fm.one_fm.page.transportation_schedule.traceability_matrix import _roster_row
 
     active = set(shift_names)
     rows_of = {}
     for row in frappe.get_all("Employee Schedule",
-        filters={"date": on_date or frappe.utils.today(), "employee_availability": "Working"},
+        filters={"date": on_date or frappe.utils.today()},
         fields=["employee", "shift", "employee_availability", "roster_type"]
     ):
         rows_of.setdefault(row.employee, []).append(row)
 
     emp_shift_map = {}
     for emp in frappe.get_all("Employee", filters={"status": "Active"}, pluck="name"):
-        row = _roster_row(rows_of.get(emp, []))
-        if not row or not row.shift:
-            skip([emp], _("Not rostered to work today"))
+        rows = rows_of.get(emp, [])
+        row = _roster_row(rows)
+        if not row and rows:
+            skip([emp], _("Day off applied ({0})").format(rows[0].employee_availability))
+        elif not row or not row.shift:
+            skip([emp], _("No roster entry"))
         elif row.shift not in active:
             skip([emp], _("Rostered shift {0} is not Active").format(row.shift))
         else:
@@ -363,10 +368,16 @@ def get_grouped_employees_by_accommodation(skipped: dict | None = None, on_date=
 
     # The overlay drops anyone on approved leave or being relieved, and files a reliever
     # under the shift they cover. It is resolved per date and stored nowhere.
-    emp_shift_map = apply_to_shift_map(emp_shift_map, on_date)
+    rostered = set(emp_shift_map)
+    covers = {}
+    emp_shift_map = apply_to_shift_map(emp_shift_map, on_date, covers=covers)
     if skipped is not None:
         for emp in emp_shift_map:
             skipped.pop(emp, None)
+        dropped = rostered - set(emp_shift_map)
+        on_leave = absent_employees(on_date, dropped) if dropped else {}
+        for emp in dropped:
+            skipped[emp] = _("On approved leave") if emp in on_leave else _("Day off applied (covered by a reliever)")
 
     # After the overlay, so a reliever is judged by the site of the shift they cover.
     no_transport = sites_without_transport()
@@ -388,9 +399,24 @@ def get_grouped_employees_by_accommodation(skipped: dict | None = None, on_date=
     #    A checked-out row means the employee has left the camp and needs no bus.
     from one_fm.one_fm.page.transportation_schedule.traceability_matrix import _latest_checkins
 
-    checkin_rows = [
-        row for row in _latest_checkins(emp_ids).values() if row.accommodation and not row.checked_out
-    ]
+    # A reliever takes the seat of the person they cover, on that person's card: when the
+    # covered person has an open IN row the reliever is filed under THAT accommodation
+    # (a copy of the row, so nobody else's row changes), whichever camp the reliever
+    # sleeps in. Otherwise the reliever's own row decides.
+    covered_ids = {covers[e] for e in emp_ids if covers.get(e)}
+    latest = _latest_checkins(emp_ids + [c for c in covered_ids if c not in emp_shift_map])
+
+    def _open(row):
+        return bool(row and row.accommodation and not row.checked_out)
+
+    checkin_rows = []
+    for emp in emp_ids:
+        covered_row = latest.get(covers.get(emp))
+        own_row = latest.get(emp)
+        if _open(covered_row):
+            checkin_rows.append(frappe._dict(covered_row, employee=emp))
+        elif _open(own_row):
+            checkin_rows.append(own_row)
     housed = {row.employee for row in checkin_rows}
     skip([e for e in emp_ids if e not in housed], _("No open accommodation check-in"))
 
@@ -454,7 +480,7 @@ def get_grouped_employees_by_accommodation(skipped: dict | None = None, on_date=
     for acc_key, data in accommodation_map.items():
         lookup_id = data["lookup_id"]
         if lookup_id not in acc_stop_map:
-            skip([e.name for e in data["employees"]], _("Camp {0} has no transport stop").format(lookup_id))
+            skip([e.name for e in data["employees"]], _("No stop location: camp {0} has no transport stop").format(lookup_id))
             continue
 
         nested_map[acc_key] = {
@@ -2633,6 +2659,10 @@ def update_route_plan_status(plan_name: str, new_status: str):
     """
     if not _route_plan_exists():
         frappe.throw(_("Route Plan DocType not found. Please run 'bench migrate' on this site first."))
+
+    # Plans with a running Route Plan Lifecycle instance change status through its task only.
+    if active_instance("Route Plan", plan_name):
+        frappe.throw(_("Use the Route Plan Status task to change this plan."))
 
     if new_status not in ("Draft", "Active", "Expired"):
         frappe.throw(_("Invalid status: {0}. Must be Draft, Active, or Expired.").format(new_status))

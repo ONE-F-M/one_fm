@@ -1105,7 +1105,7 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
 
             /**
              * AC2's tooltip: who this rider is standing in for, and for how long.
-             * "Relieving Kamala Tamang | Leave Span: 2026-09-10 → 2026-09-18", or the
+             * "Relieving Kamala Tamang | 2026-09-10 → 2026-09-18", or the
              * absence reason when there is no leave application behind it — which is the
              * common case, since relief here is usually against a Day Off.
              * Empty for a rider who is not covering anybody, so the title attribute is
@@ -1118,10 +1118,31 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                 const who = __('Relieving {0}', [e.relieving_employee_name || __('Not available')]);
                 const parts = [who];
                 if (e.absence_reason) parts.push(__(e.absence_reason));
-                if (e.leave_from && e.leave_to) {
-                    parts.push(`${__('Leave')}: ${e.leave_from} → ${e.leave_to}`);
-                }
+                const dates = this.empReliefDates(e);
+                if (dates) parts.push(dates);
                 return parts.join(' | ');
+            },
+
+            /**
+             * The dates a relief covers: "from → to", or one date when both are the
+             * same day (the usual case — relief is almost always a single day).
+             * Empty when the server sent no dates.
+             */
+            empReliefDates(e) {
+                if (!e || !e.leave_from || !e.leave_to) return '';
+                return e.leave_from === e.leave_to ? `${e.leave_from}` : `${e.leave_from} → ${e.leave_to}`;
+            },
+
+            /**
+             * The line printed on a reliever's seat: who they stand in for, and the
+             * dates. "for Kamala Tamang · 2026-09-10 → 2026-09-18". Public name (no
+             * leading underscore) because the chip templates call it.
+             */
+            empCoveringLine(e) {
+                if (!this.empIsReliever(e)) return '';
+                const line = __('for {0}', [e.relieving_employee_name || __('Not available')]);
+                const dates = this.empReliefDates(e);
+                return dates ? `${line} · ${dates}` : line;
             },
 
             /** Count of relievers in an employee list (regulars = length − this). */
@@ -4704,7 +4725,12 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                 const planName = this.currentPlan.name;
                 const planTitle = this.currentPlan.title;
 
-                const doUpdate = () => {
+                const indicators = { Active: 'green', Draft: 'orange', Expired: 'grey' };
+                const taskActions = { Active: 'Activate', Draft: 'Return To Draft', Expired: 'Expire' };
+
+                // Plans created before the Route Plan Lifecycle process went live have no
+                // waiting task, so they keep using the whitelisted method.
+                const updateDirect = () => {
                     frappe.call({
                         method: 'one_fm.one_fm.page.transportation_schedule.transportation_schedule.update_route_plan_status',
                         args: { plan_name: planName, new_status: newStatus },
@@ -4713,12 +4739,48 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                                 self.currentPlan.status = newStatus;
                                 // Refresh plan list to reflect status changes (incl. deactivated plans)
                                 self.refreshPlanList();
-                                const indicators = { Active: 'green', Draft: 'orange', Expired: 'grey' };
                                 frappe.show_alert({
                                     message: `"${planTitle}" is now ${newStatus}`,
                                     indicator: indicators[newStatus] || 'blue'
                                 }, 4);
                             }
+                        }
+                    });
+                };
+
+                const doUpdate = () => {
+                    frappe.call({
+                        method: 'processa.api.instances.get_active_bpmn_tasks',
+                        args: { doctype: 'Route Plan', docname: planName },
+                        callback: (r) => {
+                            const task = (r.message || []).find(t => t.task_name === 'Route Plan Status');
+                            if (!task) {
+                                updateDirect();
+                                return;
+                            }
+                            frappe.call({
+                                method: 'processa.api.instances.complete_task',
+                                args: {
+                                    instance_name: task.instance_name,
+                                    task_id: task.task_id,
+                                    data: JSON.stringify({ action: taskActions[newStatus] })
+                                },
+                                freeze: true,
+                                freeze_message: __('Applying action…'),
+                                callback: () => {
+                                    // The process decides the outcome (its gate can refuse a move),
+                                    // so read the status back instead of assuming it.
+                                    self.refreshPlanList(() => {
+                                        const plan = (self.planList || []).find(p => p.name === planName);
+                                        const status = (plan && plan.status) || newStatus;
+                                        self.currentPlan.status = status;
+                                        frappe.show_alert({
+                                            message: __('"{0}" is now {1}', [planTitle, __(status)]),
+                                            indicator: indicators[status] || 'blue'
+                                        }, 4);
+                                    });
+                                }
+                            });
                         }
                     });
                 };
@@ -5824,13 +5886,18 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                 });
             },
 
-            // Counts plus every eligible employee the run left without a card, and why.
+            // One count per result; each non-zero count opens the cards, riders and reasons behind it.
             showGenerateSummary(s) {
                 const esc = frappe.utils.escape_html;
-                const rows = [
-                    ...(s.failed || []).map(r => [__('Failed'), r]),
-                    ...(s.skipped || []).map(r => [__('Skipped'), r]),
-                ];
+                const counts = s.counts || {};
+                const labels = {
+                    created: __('Created'),
+                    updated: __('Updated'),
+                    unchanged: __('Unchanged'),
+                    cancelled: __('Cancelled'),
+                    skipped: __('Skipped'),
+                    failed: __('Failed'),
+                };
                 const extra = [];
                 // A placed card whose crew changed is reported apart from a rewritten pool
                 // card: the run stayed where the dispatcher put it, only its people moved.
@@ -5846,26 +5913,67 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
                     extra.push(__('Skipped sites (Transport Required = No): {0}',
                         [skippedSites.map(([site, n]) => `${site} (${n})`).join(', ')]));
                 }
-                const table = rows.length
-                    ? `<table class="table table-sm table-bordered mt-3 mb-0">
-                        <thead><tr>${[__('Result'), __('Employee'), __('Name'), __('Reason')].map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
-                        <tbody>${rows.map(([result, r]) => `<tr><td>${esc(result)}</td><td>${esc(r.employee || '')}</td><td>${esc(r.employee_name || '')}</td><td>${esc(r.reason || '')}</td></tr>`).join('')}</tbody>
-                       </table>`
-                    : '';
-                frappe.msgprint({
+                const tiles = Object.entries(labels).map(([key, label]) => {
+                    const n = counts[key] || 0;
+                    const count = n
+                        ? `<button type="button" class="btn btn-link p-0 font-weight-bold" data-action="${key}">${n}</button>`
+                        : `<span class="font-weight-bold">${n}</span>`;
+                    return `<div class="mr-4">${count} ${esc(label)}</div>`;
+                }).join('');
+                const dialog = frappe.msgprint({
                     title: __('Shipments Generated'),
-                    indicator: (rows.length || s.flagged) ? 'orange' : 'green',
-                    wide: rows.length > 0,
-                    message: `<div class="d-flex flex-wrap">
-                            <div class="mr-4"><span class="font-weight-bold">${s.generated || 0}</span> ${__('generated')}</div>
-                            <div class="mr-4"><span class="font-weight-bold">${s.updated || 0}</span> ${__('updated')}</div>
-                            <div class="mr-4"><span class="font-weight-bold">${(s.skipped || []).length}</span> ${__('skipped')}</div>
-                            <div class="mr-4"><span class="font-weight-bold">${s.deleted || 0}</span> ${__('deleted')}</div>
-                            <div class="mr-4"><span class="font-weight-bold">${(s.failed || []).length}</span> ${__('failed')}</div>
-                        </div>
-                        ${extra.length ? `<div class="text-muted small mt-2">${esc(extra.join(', '))}</div>` : ''}
-                        ${table}`,
+                    indicator: (counts.skipped || counts.failed || s.flagged) ? 'orange' : 'green',
+                    message: `<div class="d-flex flex-wrap">${tiles}</div>
+                        ${extra.length ? `<div class="text-muted small mt-2">${esc(extra.join(', '))}</div>` : ''}`,
                 });
+                dialog.$wrapper.find('[data-action]').on('click', (e) => {
+                    const action = $(e.currentTarget).attr('data-action');
+                    this.showGenerateDetail(s, action, labels[action]);
+                });
+            },
+
+            // The rows behind one summary count, with a text filter.
+            showGenerateDetail(s, action, label) {
+                const esc = frappe.utils.escape_html;
+                const text = (v) => esc(v == null ? '' : String(v));
+                const link = (name) =>
+                    `<a href="/app/transportation-shipment/${encodeURIComponent(name)}" target="_blank">${text(name)}</a>`;
+                const who = (c) => c.employee ? `${text(c.employee_name)} (${text(c.employee)})` : '';
+                let head, rows;
+                if (action === 'skipped' || action === 'failed') {
+                    head = [__('Employee'), __('Name'), __('Reason')];
+                    rows = (s[action] || []).map(r => [text(r.employee), text(r.employee_name), text(r.reason)]);
+                } else {
+                    const cards = (s.cards || []).filter(c => c.action === action);
+                    if (action === 'unchanged') {
+                        head = [__('Card'), __('Direction'), __('Accommodation'), __('Shift'), __('Status'), __('Note')];
+                        rows = cards.map(c => [link(c.card), text(c.direction), text(c.accommodation),
+                            text(c.shift), text(c.status), text(c.note)]);
+                    } else {
+                        head = [__('Card'), __('Direction'), __('Employee'), __('Shift'), __('Field'),
+                            __('Old'), __('New'), __('Reason')];
+                        rows = cards.flatMap(c => (c.changes || []).length
+                            ? c.changes.map(ch => [link(c.card), text(c.direction), who(ch), text(ch.shift),
+                                text(__(ch.field)), text(ch.old), text(ch.new), text(ch.reason)])
+                            : [[link(c.card), text(c.direction), '', text(c.shift), '', '', '', text(c.note)]]);
+                    }
+                }
+                const d = new frappe.ui.Dialog({ title: `${label} (${rows.length})`, size: 'extra-large' });
+                d.$body.html(`
+                    <input type="search" class="form-control form-control-sm mb-3" placeholder="${text(__('Search'))}">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered mb-0">
+                            <thead><tr>${head.map(h => `<th>${text(h)}</th>`).join('')}</tr></thead>
+                            <tbody>${rows.map(r => `<tr>${r.map(v => `<td>${v}</td>`).join('')}</tr>`).join('')}</tbody>
+                        </table>
+                    </div>`);
+                d.$body.find('input[type=search]').on('input', function () {
+                    const q = (this.value || '').toLowerCase();
+                    d.$body.find('tbody tr').each(function () {
+                        $(this).toggleClass('d-none', !!q && !this.textContent.toLowerCase().includes(q));
+                    });
+                });
+                d.show();
             },
 
             // Re-read the pool from the persisted shipments. Anything that changes a card
@@ -6992,6 +7100,7 @@ function injectRPVueTemplate() {
                         :title="empMobile(e) ? 'Call ' + empMobile(e) : 'No mobile number'">
                     <span class="rp-emp-tag" :class="empIsReliever(e) ? 'rp-emp-tag-reliever' : 'rp-emp-tag-regular'" :title="empRelieverTitle(e)">{{ empIsReliever(e) ? 'Reliever' : 'Regular' }}</span>
                     {{ empName(e) }}
+                    <span v-if="empIsReliever(e)" class="rp-emp-covering">{{ empCoveringLine(e) }}</span>
                     <span class="rp-icon rp-call-icon" :class="empMobile(e) ? '' : 'rp-call-disabled'">call</span>
                   </span>
                 </div>
@@ -7156,6 +7265,7 @@ function injectRPVueTemplate() {
                       :title="empMobile(e) ? 'Call ' + empMobile(e) : 'No mobile number'">
                   <span class="rp-emp-tag" :class="empIsReliever(e) ? 'rp-emp-tag-reliever' : 'rp-emp-tag-regular'" :title="empRelieverTitle(e)">{{ empIsReliever(e) ? 'Reliever' : 'Regular' }}</span>
                   {{ empName(e) }}
+                  <span v-if="empIsReliever(e)" class="rp-emp-covering">{{ empCoveringLine(e) }}</span>
                   <span class="rp-icon rp-call-icon" :class="empMobile(e) ? '' : 'rp-call-disabled'">call</span>
                 </span>
               </div>
@@ -7784,6 +7894,7 @@ function injectRPStyles() {
         .rp-emp-tag { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; border-radius: 3px; padding: 1px 4px; line-height: 1.4; }
         .rp-emp-tag-regular  { background: var(--rp-color-outbound-container); color: var(--rp-color-outbound); }
         .rp-emp-tag-reliever { background: var(--rp-color-trip-container); color: var(--rp-color-trip-chain); }
+        .rp-emp-covering { font-size: 10px; font-weight: 600; color: var(--rp-color-trip-chain); line-height: 1.4; }
 
         /* ── Timeline Panel ── */
         #rp-timeline-panel {
