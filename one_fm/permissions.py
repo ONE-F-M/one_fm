@@ -723,3 +723,33 @@ def warehouse_list(user):
         if session_user_employee:
             return "`tabWarehouse`.`one_fm_store_keeper` = '{0}'".format(session_user_employee)
     return ""
+
+
+@frappe.whitelist(methods=["POST"])
+def update_wiki_page(name: str, new: bool | str = False, **kwargs: str | bool | None):
+    """Check Wiki Page Write, or Create for a new page, before the wiki editor saves a change."""
+    if frappe.utils.sbool(new):
+        frappe.has_permission("Wiki Page", "create", throw=True)
+    else:
+        frappe.has_permission("Wiki Page", "write", doc=name, throw=True)
+    from wiki.wiki.doctype.wiki_page.wiki_page import update
+
+    return frappe.call(update, name=name, new=new, **kwargs)
+
+
+def gate_wiki_editor(context):
+    """Block the wiki editor and hide its Edit Page and New Page buttons without Wiki Page Write or Create."""
+    doc = context.get("doc")
+    if not doc or doc.doctype != "Wiki Page":
+        return
+    can_edit = frappe.has_permission("Wiki Page", "write", doc=doc)
+    can_create = frappe.has_permission("Wiki Page", "create")
+    edit_blocked = frappe.form_dict.get("editWiki") and not can_edit
+    new_blocked = frappe.form_dict.get("newWiki") and not can_create
+    if edit_blocked or new_blocked:
+        if frappe.session.user == "Guest":
+            doc.redirect_to_login("edit")
+        raise frappe.PermissionError(_("You are not permitted to edit or create Wiki Pages"))
+    hidden = [button for button, allowed in ((".edit-wiki-btn", can_edit), (".add-wiki-btn", can_create)) if not allowed]
+    if hidden:
+        context.colocated_css = (context.colocated_css or "") + ", ".join(hidden) + " { display: none !important; }"

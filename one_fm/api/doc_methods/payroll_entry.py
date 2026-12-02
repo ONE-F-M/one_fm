@@ -656,34 +656,3 @@ def seperate_salary_slip(employees, start_date, end_date):
 			parm.append({"employee": emp, "start_date":start_date , "end_date":end_date})
 
 	return parm
-
-def notify_for_open_leave_application(is_scheduled_event=True):
-	"""
-    Args:
-        is_scheduled_event -> Boolean (Default True) If method is triggered from anywhere else than the scheduled event, Pass "False" to avoid email trigger check from "ONEFM General Setting"
-    """
-	try:
-		if not frappe.db.get_single_value('HR and Payroll Additional Settings', 'remind_open_leave_application') and not production_domain():
-			return
-
-		open_leave_application = {}
-		leave_list = frappe.get_all("Leave Application", {"workflow_state":"Open"}, ['*'])
-		# sort INFO data by 'leave_approver' key.
-		leave_list = sorted(leave_list, key=itemgetter('leave_approver'))
-
-		#group leave application by leave approver
-		for key, value in groupby(leave_list, itemgetter('leave_approver')):
-			open_leave_application[key] = []
-			for k in value:
-				open_leave_application[key].append(k.name)
-		for ola in open_leave_application:
-			recipient = [ola]
-			message = "<p>The Following Leave Application needs to be approved. Kindly, take action before midnight. </p><ul>"
-			for leave_id in open_leave_application[ola]:
-				doc_url = frappe.utils.get_link_to_form("Leave Application", leave_id)
-				message += "<li>"+doc_url+"</li>"
-			message += "</ul>"
-
-			sendemail(recipients= recipient , subject="Leave Application need approval", message=message, is_scheduler_email=is_scheduled_event)
-	except Exception as error:
-		frappe.log_error(message=str(error), title='Open Leave Application reminder failed')

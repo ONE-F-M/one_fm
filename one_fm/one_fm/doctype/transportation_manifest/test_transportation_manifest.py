@@ -432,6 +432,125 @@ class TestTransportationManifest(FrappeTestCase):
 		self.assertIn(self.employee1, employees)
 		self.assertIn(self.employee2, employees)
 
+	def _swap_fixture(self, shipment="SHIP-1"):
+		"""A manifest synced with employee1 + employee2 on one shipment-backed stop."""
+		from types import SimpleNamespace
+		from one_fm.one_fm.doctype.transportation_manifest.manifest_sync import sync_manifest_details
+
+		doc = frappe.new_doc("Transportation Manifest")
+		doc.vehicle_no = self.vehicle1
+		doc.schedule_date = today()
+		assignments = [SimpleNamespace(
+			direction="OUTBOUND", card_id="C1", stop_location="Stop A",
+			trip_group="TRIP_1", trip_name="Morning Run", start_time="06:00:00", end_time=None,
+			transportation_shipment=shipment,
+		)]
+		sync_manifest_details(doc, assignments, {"C1": [
+			{"id": self.employee1, "name": "Emp 1"}, {"id": self.employee2, "name": "Emp 2"},
+		]})
+		for row in doc.transportation_manifest_details:
+			row.transportation_shipment = shipment
+		return doc, assignments, sync_manifest_details
+
+	def test_sync_removes_the_row_of_someone_no_longer_on_the_card(self):
+		"""The absent employee's row goes; the reliever's row is the seat."""
+		doc, assignments, sync = self._swap_fixture()
+
+		changed = sync(doc, assignments, {"C1": [
+			{"id": self.employee1, "name": "Emp 1"}, {"id": self.driver, "name": "Reliever"},
+		]})
+
+		self.assertTrue(changed)
+		self.assertEqual(
+			sorted(r.employee for r in doc.transportation_manifest_details),
+			sorted([self.employee1, self.driver]),
+		)
+
+	def test_sync_brings_the_original_back_and_drops_the_reliever(self):
+		"""After the relief the next sync restores the original by itself."""
+		doc, assignments, sync = self._swap_fixture()
+		sync(doc, assignments, {"C1": [
+			{"id": self.employee1, "name": "Emp 1"}, {"id": self.driver, "name": "Reliever"},
+		]})
+		for row in doc.transportation_manifest_details:
+			row.transportation_shipment = "SHIP-1"
+
+		sync(doc, assignments, {"C1": [
+			{"id": self.employee1, "name": "Emp 1"}, {"id": self.employee2, "name": "Emp 2"},
+		]})
+
+		self.assertEqual(
+			sorted(r.employee for r in doc.transportation_manifest_details),
+			sorted([self.employee1, self.employee2]),
+		)
+
+	def test_sync_keeps_a_stale_row_with_manual_state(self):
+		doc, assignments, sync = self._swap_fixture()
+		for row in doc.transportation_manifest_details:
+			if row.employee == self.employee2:
+				row.attendance_status = "Present"
+
+		sync(doc, assignments, {"C1": [{"id": self.employee1, "name": "Emp 1"}]})
+
+		self.assertEqual(
+			sorted(r.employee for r in doc.transportation_manifest_details),
+			sorted([self.employee1, self.employee2]),
+		)
+
+	def test_sync_keeps_a_stale_row_with_gate_or_compiler_data(self):
+		for field, value in (
+			("boarding_time", "2026-01-01 06:00:00"),
+			("qoa_reason", "Other"),
+			("rambo_assignment", "RA-0001"),
+			("is_adhoc_stop", 1),
+		):
+			with self.subTest(field=field):
+				doc, assignments, sync = self._swap_fixture()
+				for row in doc.transportation_manifest_details:
+					if row.employee == self.employee2:
+						row.set(field, value)
+
+				sync(doc, assignments, {"C1": [{"id": self.employee1, "name": "Emp 1"}]})
+
+				self.assertEqual(len(doc.transportation_manifest_details), 2)
+
+	def test_sync_keeps_a_row_without_a_shipment(self):
+		doc, assignments, sync = self._swap_fixture()
+		for row in doc.transportation_manifest_details:
+			if row.employee == self.employee2:
+				row.transportation_shipment = None
+
+		sync(doc, assignments, {"C1": [{"id": self.employee1, "name": "Emp 1"}]})
+
+		self.assertEqual(len(doc.transportation_manifest_details), 2)
+
+	def test_sync_removes_nothing_when_the_plan_rows_carry_no_shipment(self):
+		doc, assignments, sync = self._swap_fixture()
+		assignments[0].transportation_shipment = None
+
+		sync(doc, assignments, {"C1": [{"id": self.employee1, "name": "Emp 1"}]})
+
+		self.assertEqual(len(doc.transportation_manifest_details), 2)
+
+	def test_sync_keeps_rows_of_a_shipment_it_did_not_sync(self):
+		doc, assignments, sync = self._swap_fixture()
+		for row in doc.transportation_manifest_details:
+			row.transportation_shipment = "SHIP-OTHER"
+
+		sync(doc, assignments, {"C1": [{"id": self.employee1, "name": "Emp 1"}]})
+
+		self.assertEqual(len(doc.transportation_manifest_details), 2)
+
+	def test_sync_reports_no_change_when_nothing_is_stale(self):
+		doc, assignments, sync = self._swap_fixture()
+
+		changed = sync(doc, assignments, {"C1": [
+			{"id": self.employee1, "name": "Emp 1"}, {"id": self.employee2, "name": "Emp 2"},
+		]})
+
+		self.assertFalse(changed)
+		self.assertEqual(len(doc.transportation_manifest_details), 2)
+
 	def test_sync_preserves_attendance_state(self):
 		"""sync_manifest_details must not overwrite manual attendance/QOA fields."""
 		from types import SimpleNamespace

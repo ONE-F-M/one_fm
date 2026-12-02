@@ -73,13 +73,20 @@ def leave_type_list(employee):
         return frappe.utils.response.report_error(e)
 
 @frappe.whitelist()
-def leave_notify(docname,status):
+def leave_notify(docname: str, status: str):
     try:
+        from one_fm.api.v1.leave_application import complete_leave_task, get_waiting_leave_task
+
         doc = frappe.get_doc("Leave Application",{"name":docname})
-        doc.status=status
-        doc.save()
-        doc.submit()
-        frappe.db.commit()
+        if status not in ("Approved", "Rejected"):
+            frappe.throw(_("Please choose either Approved or Rejected."))
+        action = "Approve" if status == "Approved" else "Reject"
+        task = get_waiting_leave_task(docname, action, workflow_state="Pending Approver")
+        if not task:
+            frappe.respond_as_web_page(_("Not Waiting For Approval"),
+                _("Leave Application {0} is not waiting for your approval.").format(docname), http_status_code=409)
+            return
+        complete_leave_task(task, action)
         frappe.respond_as_web_page(_("Success"), _("Leave Application "+docname+" was "+status), http_status_code=201)
         #return response('Leave Application was'+status,doc, 201)
     except Exception as e:
@@ -211,7 +218,14 @@ def new_leave_application(employee,from_date,to_date,leave_type,status,reason,le
     leave.status=status
     leave.leave_approver = leave_approver
     leave.save(ignore_permissions=True)
-    
+
+    # Complete the Draft task the Leave Application Lifecycle process opened on insert.
+    from one_fm.api.v1.leave_application import complete_leave_task, get_waiting_leave_task
+    task = get_waiting_leave_task(leave.name, "Submit for Review")
+    if not task:
+        frappe.throw(_("Leave Application {0} was saved as a draft but could not be submitted for review.").format(leave.name))
+    complete_leave_task(task, "Submit for Review")
+    leave.reload()
     return leave.as_dict()
 
 # Function to create response to the API. It generates json with message, data object and the status code.

@@ -13,7 +13,6 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.events.issue import send_open_hd_ticket_count_to_helpdesk_team
-from one_fm.overrides.leave_application import remind_annual_leave_employees_to_helpdesk_user
 
 SETTINGS = "HR Settings"
 RECIPIENTS_FIELD = "helpdesk_notification_emails"
@@ -91,11 +90,6 @@ class TestTheJobsSendNothingWhenUnconfigured(FrappeTestCase):
 	def test_the_open_ticket_count_sends_nothing(self):
 		before = frappe.db.count("Email Queue")
 		send_open_hd_ticket_count_to_helpdesk_team("<b>3 open tickets</b>")
-		self.assertEqual(frappe.db.count("Email Queue"), before)
-
-	def test_the_leave_reminder_sends_nothing(self):
-		before = frappe.db.count("Email Queue")
-		remind_annual_leave_employees_to_helpdesk_user()
 		self.assertEqual(frappe.db.count("Email Queue"), before)
 
 

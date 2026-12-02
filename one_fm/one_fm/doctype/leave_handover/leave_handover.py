@@ -210,20 +210,3 @@ def add_to_handover_items(handover_items, doctype, filters, role=None):
 			"reference_docname": item,
 			"role": role
 		})
-
-@frappe.whitelist()
-def reliever_assignment_on_leave_start(date=None):
-	if not date:
-		date = today()
-	leave_handovers = frappe.get_all(
-		"Leave Handover",
-		filters={
-			"leave_start_date": ["<=", date],
-			"resumption_date": [">", date],
-			"status": "Submitted"
-		},
-		fields=["name", "employee"]
-	)
-	for leave_handover in leave_handovers:
-		handover = frappe.get_doc("Leave Handover", leave_handover.name)
-		handover.action_handover()

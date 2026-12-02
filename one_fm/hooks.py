@@ -16,6 +16,10 @@ app_icon = "octicon octicon-file-directory"
 app_color = "grey"
 app_email = "develop@one-fm.com"
 app_license = "MIT"
+
+# MCP discovery tools may show the source of this app's whitelisted methods.
+expose_discovery_source = True
+
 app_logo_url = "/assets/one_fm/assets/img/logo-img/ONEFM_Identity_Gray.png"
 # Includes in <head>
 # ------------------
@@ -312,10 +316,6 @@ doc_events = {
 		],
 	},
 	"Purchase Order": {
-		"on_cancel": [
-			"one_fm.purchase.doctype.request_for_material.request_for_material.update_completed_purchase_qty",
-			"one_fm.purchase.doctype.request_for_material.request_for_material.update_rfm_status_against_purchase_order"
-		],
 		"before_insert": "one_fm.purchase.utils.set_purchase_type_from_rfp",
 		"validate":[
 			"one_fm.overrides.purchase_order.validate_purchase_uom"
@@ -325,7 +325,6 @@ doc_events = {
 		]
 	},
 	"Leave Application": {
-		"on_submit": ["one_fm.utils.leave_appillication_on_submit"],
 		"validate": [
 			"one_fm.utils.validate_sick_leave_date",
 			"one_fm.utils.validate_hajj_leave",
@@ -404,10 +403,6 @@ doc_events = {
 		"on_update_after_submit": "one_fm.purchase.doctype.request_for_material.request_for_material.update_rfm_status_against_rfp",
 	},
 	"Purchase Receipt": {
-		"on_cancel": [
-            "one_fm.overrides.purchase_receipt.update_received_qty",
-            "one_fm.purchase.doctype.request_for_material.request_for_material.update_rfm_status_against_purchase_receipt"
-        ],
 		"on_update_after_submit": [
             "one_fm.overrides.purchase_receipt.update_received_qty",
             "one_fm.purchase.doctype.request_for_material.request_for_material.update_rfm_status_against_purchase_receipt"
@@ -432,8 +427,6 @@ doc_events = {
 		"on_submit": "one_fm.one_fm.asset_custom.on_asset_submit"
 	},
 	"Sales Invoice":{
-		"on_submit":"one_fm.one_fm.sales_invoice_custom.submit_sales_invoice",
-		"before_cancel":'one_fm.one_fm.sales_invoice_custom.cancel_sales_invoice',
 		"validate": "one_fm.one_fm.sales_invoice_custom.set_print_settings_from_contracts",
 	},
 	"Salary Slip": {
@@ -659,10 +652,8 @@ scheduler_events = {
 		"one_fm.operations.doctype.contracts.contracts.renew_contracts_by_termination_date",
 		"one_fm.operations.doctype.contracts.contracts.auto_deactivate_contracts",
         "one_fm.developer.doctype.bug_buster.bug_buster.roster_bug_buster",
-        'one_fm.utils.set_employee_status',
         'one_fm.utils.send_pending_alm_checkout_notifications',
         'one_fm.utils.send_pending_alm_checkin_notifications',
-        'one_fm.utils.queue_set_out_of_office_for_leaves',
         'one_fm.utils.update_active_employees_assurance_level',
         'one_fm.operations.doctype.process_task.process_task.create_task_on_monthly_on_day',
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_day_process_task',
@@ -758,12 +749,6 @@ scheduler_events = {
 		"30 12 * * *": [
             "one_fm.overrides.job_applicant.notify_hr_manager_about_local_transfer"
 		],
-		"12 3 * * *":[ #“At 03:12"
-			'one_fm.one_fm.sales_invoice_custom.create_sales_invoice'
-		],
-        "00 2 * * *":[ #“At 02:00"
-			"one_fm.one_fm.doctype.leave_acknowledgement_form.leave_acknowledgement_form.generate_leave_acknowledgement"
-		],
 		"00 01 24 * *": [
 			'one_fm.api.tasks.generate_site_allowance',
 			'one_fm.api.tasks.generate_ot_additional_salary',
@@ -812,7 +797,6 @@ scheduler_events = {
 			'one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_daily'
 		],
 		"00 08 * * *": [ # runs at 8:00 am
-			'one_fm.api.doc_methods.payroll_entry.notify_for_open_leave_application',
 			'one_fm.tasks.one_fm.daily.notify_for_employee_docs_expiry'
 		],
 		"0 * * * *":[ # Creates the missing checkin record per shift, runs every hour
@@ -886,6 +870,7 @@ fixtures = [
 # ------------------------------
 #
 override_whitelisted_methods = {
+	"wiki.wiki.doctype.wiki_page.wiki_page.update": "one_fm.permissions.update_wiki_page",
     "frappe.model.workflow.get_transitions":"one_fm.overrides.workflow.get_transitions",
 	"frappe.model.workflow.apply_workflow":"one_fm.overrides.workflow.apply_workflow",
 	"frappe.core.doctype.user.user.update_password": "one_fm.api.doc_methods.user.update_password",
@@ -998,7 +983,8 @@ on_session_creation = [
     # "one_fm.api.api.initialize_firebase"
 ]
 update_website_context = [
-	"one_fm.api.doc_methods.user.filter_subcontractor_sidebar"
+	"one_fm.api.doc_methods.user.filter_subcontractor_sidebar",
+	"one_fm.permissions.gate_wiki_editor",
 ]
 app_startup = [
     "one_fm.api.api.initialize_firebase"
