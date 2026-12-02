@@ -11,10 +11,9 @@ and the call shapes, and they cannot catch any of this.
 import erpnext
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, add_months, flt, nowdate
+from frappe.utils import add_months, flt, nowdate
 
 from one_fm import utils
-from one_fm.scripts import rebuild_annual_leave_ledger
 from one_fm.tests.utils import make_employee
 
 LEAVE_TYPE = "_Test Paid Annual Leave WI005178"
@@ -180,51 +179,29 @@ class TestAnnualLeaveLedgerRewrite(FrappeTestCase):
 		# The accrual carries the total less what the carry forward row already holds
 		self.assertEqual(flt(accrual[0].leaves), 6)
 
-	def test_the_repair_script_will_not_rewrite_an_allocation_with_expired_leave(self):
-		"""The shape that made the original repair patch dangerous.
+	def test_it_refuses_to_write_a_negative_accrual_entry(self):
+		"""The HR-LAL-2022-01491 shape, which is how the first ledger repair drove records negative.
 
-		HR-LAL-2022-01491 on production: a carry forward row of +76.947, an expiry reversal of
-		-76.947 and a document total of 0. Measuring the ledger without the expiry row reads 76.947
-		against a total of 0, which looks like drift. Rebuilding it to match the document cancels
-		the carry forward row, leaves the reversal orphaned and puts the employee 76.947 days down.
+		A carry forward row of +76.947 left standing against a document total of 0 after the leave
+		expired, plus the -76.947 expiry reversal. Taking total minus carry forward gives an accrual
+		of -76.947 and a ledger that sums to -76.947. No live allocation is in this state, but the
+		writer must report it rather than write the difference.
 		"""
 		for row in self.ledger_rows():
 			frappe.db.set_value("Leave Ledger Entry", row.name, "docstatus", 2)
-		self.add_ledger_row(76.947, is_carry_forward=1)
-		self.add_ledger_row(-76.947, is_expired=1)
+		carried = self.add_ledger_row(76.947, is_carry_forward=1)
+		expired = self.add_ledger_row(-76.947, is_expired=1)
 		self.set_total(0)
 		frappe.db.set_value("Leave Allocation", self.allocation.name, "unused_leaves", 0)
 
-		names = [self.allocation.name]
-		totals = rebuild_annual_leave_ledger.get_ledger_totals(names)
-		# It does read as drift, which is exactly why the expiry guard has to exist
-		self.assertAlmostEqual(totals[self.allocation.name], 76.947)
-		self.assertIn(self.allocation.name, rebuild_annual_leave_ledger.get_allocations_with_expiry(names))
+		before = {r.name: flt(r.leaves) for r in self.ledger_rows()}
+		utils.update_leave_ledger_for_paid_annual_leave(self.allocation)
 
-	def test_the_repair_script_only_looks_at_live_allocations(self):
-		closed = frappe.get_doc({
-			"doctype": "Leave Allocation",
-			"employee": self.employee.name,
-			"employee_name": self.employee.employee_name,
-			"leave_type": LEAVE_TYPE,
-			"from_date": add_months(nowdate(), -24),
-			"to_date": add_days(nowdate(), -1),
-			"new_leaves_allocated": 5,
-		})
-		closed.insert(ignore_permissions=True)
-		closed.submit()
-
-		reported = []
-		with self.patch_print(reported):
-			rebuild_annual_leave_ledger.execute()
-
-		printed = "\n".join(reported)
-		self.assertNotIn(closed.name, printed)
-		self.assertIn("dry run, nothing written", printed)
-
-	def patch_print(self, sink):
-		from unittest.mock import patch
-		return patch.object(rebuild_annual_leave_ledger, "print", lambda *a: sink.append(" ".join(str(x) for x in a)), create=True)
+		# Nothing written, nothing cancelled, no negative entry created
+		self.assertEqual({r.name: flt(r.leaves) for r in self.ledger_rows()}, before)
+		self.assertEqual(frappe.db.get_value("Leave Ledger Entry", carried, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Leave Ledger Entry", expired, "docstatus"), 1)
+		self.assertFalse([r for r in self.ledger_rows() if flt(r.leaves) < 0 and not r.is_expired])
 
 
 class TestEarnedAnnualLeaveFormula(FrappeTestCase):

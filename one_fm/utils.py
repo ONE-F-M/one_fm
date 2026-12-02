@@ -819,56 +819,43 @@ def set_annual_leave_accrual_ledger_entry(allocation, leaves):
         ).run()
 
 
-def update_leave_ledger_for_paid_annual_leave(allocation, rebuild_carry_forward=False):
+def update_leave_ledger_for_paid_annual_leave(allocation):
     '''
         Function is used to Update Leave Ledger Entry for Annual Leave Allocation
         After it runs the submitted Leave Ledger Entries of the allocation add up to total_leaves_allocated.
+        Carry forward and expiry rows are never touched, only the accrual entry moves.
         Does not commit, the caller owns the transaction.
         args:
             allocation: Object of Leave Allocation
-            rebuild_carry_forward: Boolean. False (nightly job and the form button): carry forward rows
-                are kept as they are. True (repair script): carry forward rows are cancelled too and
-                rebuilt from unused_leaves.
     '''
-    entry = DocType("Leave Ledger Entry")
+    carry_forward_leaves = flt(frappe.db.get_value("Leave Ledger Entry", {
+        "transaction_type": "Leave Allocation",
+        "transaction_name": allocation.name,
+        "docstatus": 1,
+        "is_expired": 0,
+        "is_carry_forward": 1
+    }, "sum(leaves)"))
 
-    if rebuild_carry_forward:
-        # Cancel the carry forward rows only, expiry rows are left alone so expired leave stays expired
-        (
-            frappe.qb.update(entry)
-            .set(entry.docstatus, 2)
-            .set(entry.modified, now())
-            .set(entry.modified_by, frappe.session.user)
-            .where(entry.transaction_type == "Leave Allocation")
-            .where(entry.transaction_name == allocation.name)
-            .where(entry.docstatus == 1)
-            .where(entry.is_expired == 0)
-            .where(entry.is_carry_forward == 1)
-        ).run()
-
-        carry_forward_leaves = flt(allocation.unused_leaves)
-        if carry_forward_leaves:
-            expiry_days = frappe.db.get_value("Leave Type", allocation.leave_type, "expire_carry_forwarded_leaves_after_days")
-            to_date = getdate(allocation.to_date)
-            if expiry_days:
-                to_date = min(add_days(getdate(allocation.from_date), expiry_days - 1), to_date)
-            create_leave_ledger_entry(allocation, {
-                'leaves': carry_forward_leaves,
-                'from_date': allocation.from_date,
-                'to_date': to_date,
-                'is_carry_forward': 1
-            }, True)
-    else:
-        carry_forward_leaves = flt(frappe.db.get_value("Leave Ledger Entry", {
-            "transaction_type": "Leave Allocation",
-            "transaction_name": allocation.name,
-            "docstatus": 1,
-            "is_expired": 0,
-            "is_carry_forward": 1
-        }, "sum(leaves)"))
+    accrual_leaves = flt(allocation.total_leaves_allocated) - carry_forward_leaves
+    if accrual_leaves < 0:
+        # The carry forward rows already hold more than the document grants, so the difference
+        # would be written as a negative accrual entry and push the employee below zero. This is
+        # the HR-LAL-2022-01491 shape: a carry forward row of 76.947 left standing against a
+        # document total of 0 after its leave expired. No live allocation is in this state, and a
+        # closed one is never passed here, but writing the difference blindly is how the first
+        # attempt at the ledger repair drove historical records negative. Report, do not guess.
+        frappe.log_error(
+            title=f"Annual Leave ledger not rewritten for {allocation.name}",
+            message=(
+                f"Carry forward entries total {carry_forward_leaves} but total_leaves_allocated is "
+                f"{flt(allocation.total_leaves_allocated)}. Writing the difference would leave a "
+                "negative accrual entry, so the ledger was left alone. Check this allocation by hand."
+            ),
+        )
+        return
 
     # The rest of the allocation sits on the single accrual entry, updated in place
-    set_annual_leave_accrual_ledger_entry(allocation, flt(allocation.total_leaves_allocated) - carry_forward_leaves)
+    set_annual_leave_accrual_ledger_entry(allocation, accrual_leaves)
 
 def get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type):
     '''
