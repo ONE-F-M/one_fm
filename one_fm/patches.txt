@@ -147,7 +147,6 @@ one_fm.patches.v15_0.add_loan_application_assignment_rule
 one_fm.patches.v15_0.add_loan_application_workflow
 one_fm.patches.v15_0.add_loan_product_property_setter
 one_fm.patches.v15_0.update_expired_leave_policy_assignments
-one_fm.patches.v15_0.add_contract_compliance_checker_assignment_rule
 one_fm.patches.v15_0.create_loan_management_process
 one_fm.patches.v15_0.add_loan_disbursement_assignment_rule
 one_fm.patches.v15_0.approve_pending_attendance_check
@@ -361,7 +360,6 @@ one_fm.patches.v15_0.delete_pending_off_day_attendance_checks
 one_fm.patches.v15_0.add_stock_entry_custom_fields
 one_fm.patches.v15_0.setup_interview_console #2026-04-02
 one_fm.patches.v15_0.add_interview_round_property_setter #2026-04-02
-one_fm.patches.v15_0.add_contract_compliance_checker_project_manager_assignment_rule #1
 one_fm.patches.v15_0.update_workflow_client_interview_shortlist #2026-04-05
 one_fm.patches.v15_0.add_hd_ticket_type_custom_field #2026-04-05
 one_fm.patches.v15_0.add_assignment_rule_process_change_request_business_analyst #2026-04-05
@@ -731,3 +729,4 @@ one_fm.patches.v15_0.disable_leave_application_workflow_and_assignment_rules #20
 one_fm.patches.v15_0.add_leave_cancellation_workflow_actions
 one_fm.patches.v15_0.retire_initiate_end_leave_python_jobs
 one_fm.patches.v15_0.remove_accommodation_patrolling #2026-11-30 deletes the records; cannot be reversed
+one_fm.patches.v15_0.remove_contract_compliance_checker_assignment_rule #WI-005190 the Processa map Contract Compliance Checker Lifecycle - v1 assigns the checker
