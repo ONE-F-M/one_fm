@@ -37,7 +37,7 @@ def execute():
 	entry = frappe.qb.DocType("Leave Ledger Entry")
 	sums = (
 		frappe.qb.from_(entry)
-		.select(entry.transaction_name, frappe.query_builder.functions.Sum(entry.leaves).as_("total"))
+		.select(entry.transaction_name, Sum(entry.leaves).as_("total"))
 		.where(entry.transaction_type == "Leave Allocation")
 		.where(entry.docstatus == 1)
 		.where(entry.is_expired == 0)
