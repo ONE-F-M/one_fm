@@ -1112,12 +1112,16 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
              * simply absent rather than showing a bare label.
              */
             empRelieverTitle(e) {
-                if (!this.empIsReliever(e) || !e || !e.relieving_employee_name) return '';
-                const who = __('Relieving {0}', [e.relieving_employee_name]);
+                if (!this.empIsReliever(e) || !e) return '';
+                // The server stamps "Not available" when the covered person cannot be
+                // resolved; the fallback only guards an older payload.
+                const who = __('Relieving {0}', [e.relieving_employee_name || __('Not available')]);
+                const parts = [who];
+                if (e.absence_reason) parts.push(__(e.absence_reason));
                 if (e.leave_from && e.leave_to) {
-                    return `${who} | ${__('Leave Span')}: ${e.leave_from} → ${e.leave_to}`;
+                    parts.push(`${__('Leave')}: ${e.leave_from} → ${e.leave_to}`);
                 }
-                return e.absence_reason ? `${who} | ${e.absence_reason}` : who;
+                return parts.join(' | ');
             },
 
             /** Count of relievers in an employee list (regulars = length − this). */
@@ -5729,46 +5733,94 @@ function mountRoutePlannerApp(wrapper, data, preloaded) {
             // ─ Manifest generation (ported verbatim from vis version) ───────
 
             generateShipments() {
-                // Materialize/refresh Transportation Shipment records from Operations
-                // Shift data, then reload the pool from the persisted records.
+                // A run takes minutes, longer than a web request may last, so the server runs it
+                // in the background and the page polls for the result.
                 if (this.isGenerating) return;
                 this.isGenerating = true;
                 const self = this;
+                const GEN = 'one_fm.one_fm.doctype.transportation_shipment.shipment_generator.';
                 frappe.call({
-                    method: 'one_fm.one_fm.doctype.transportation_shipment.shipment_generator.generate_transportation_shipments',
+                    method: GEN + 'enqueue_transportation_shipments',
+                    type: 'POST',
                     callback: function (r) {
-                        const s = r.message || {};
-                        // The server refused to prune because it could not read any shift
-                        // demand at all. Say so loudly and for longer: the pool is
-                        // untouched, but nothing was rebuilt either, and a green
-                        // "0 created, 0 updated, 0 removed" reads like a quiet success.
-                        if (s.pruned === false) {
-                            frappe.show_alert({
-                                message: __('No shift demand could be read, so no cards were removed. Check that employees have an Accommodation Check-in.'),
-                                indicator: 'orange'
-                            }, 12);
-                            self.refreshCards();
-                            return;
-                        }
-                        self.showGenerateSummary(s);
-                        self.refreshCards();
+                        const run = r.message || {};
+                        frappe.show_alert({
+                            message: run.status === 'running'
+                                ? __('Shipments are already being generated. The result will show here when it finishes.')
+                                : __('Generating shipments in the background. This takes a few minutes.'),
+                            indicator: 'blue'
+                        }, 8);
+                        self.pollGeneration(GEN + 'get_generation_status', run.run_id);
                     },
                     error: function (r) {
-                        let msg = (r && r.exception) || __('Unknown error');
-                        try {
-                            if (r && r._server_messages) {
-                                msg = JSON.parse(r._server_messages).map(m => JSON.parse(m).message).join(' ');
-                            }
-                        } catch (e) { /* keep the exception text */ }
-                        frappe.msgprint({
-                            title: __('Generate Shipments'),
-                            message: __('Generate Shipments failed: {0}', [frappe.utils.escape_html(msg)]),
-                            indicator: 'red',
-                        });
-                    },
-                    always: function () {
                         self.isGenerating = false;
+                        self.showGenerateError(r);
                     }
+                });
+            },
+
+            pollGeneration(method, runId) {
+                const self = this;
+                setTimeout(function () {
+                    frappe.call({
+                        method: method,
+                        args: { run_id: runId },
+                        callback: function (r) {
+                            const res = r.message || {};
+                            if (res.status === 'running') {
+                                self.pollGeneration(method, runId);
+                                return;
+                            }
+                            self.isGenerating = false;
+                            if (res.status === 'done') {
+                                self.showGenerateResult(res.summary || {});
+                                return;
+                            }
+                            frappe.msgprint({
+                                title: __('Generate Shipments'),
+                                message: res.status === 'failed'
+                                    ? __('Generate Shipments failed: {0}', [frappe.utils.escape_html(res.error || '')])
+                                    : __('Generate Shipments stopped without a result. Check the Error Log and try again.'),
+                                indicator: 'red',
+                            });
+                            self.refreshCards();
+                        },
+                        // A missed poll (slow network) is retried rather than ending the wait.
+                        error: function () {
+                            self.pollGeneration(method, runId);
+                        }
+                    });
+                }, 5000);
+            },
+
+            showGenerateResult(s) {
+                // The server refused to prune because it could not read any shift
+                // demand at all. Say so loudly and for longer: the pool is
+                // untouched, but nothing was rebuilt either, and a green
+                // "0 created, 0 updated, 0 removed" reads like a quiet success.
+                if (s.pruned === false) {
+                    frappe.show_alert({
+                        message: __('No shift demand could be read, so no cards were removed. Check that employees have an Accommodation Check-in.'),
+                        indicator: 'orange'
+                    }, 12);
+                    this.refreshCards();
+                    return;
+                }
+                this.showGenerateSummary(s);
+                this.refreshCards();
+            },
+
+            showGenerateError(r) {
+                let msg = (r && r.exception) || __('Unknown error');
+                try {
+                    if (r && r._server_messages) {
+                        msg = JSON.parse(r._server_messages).map(m => JSON.parse(m).message).join(' ');
+                    }
+                } catch (e) { /* keep the exception text */ }
+                frappe.msgprint({
+                    title: __('Generate Shipments'),
+                    message: __('Generate Shipments failed: {0}', [frappe.utils.escape_html(msg)]),
+                    indicator: 'red',
                 });
             },
 
