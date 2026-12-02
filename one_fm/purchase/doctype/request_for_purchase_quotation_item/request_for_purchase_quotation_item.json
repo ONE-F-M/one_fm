@@ -102,6 +102,7 @@
    "width": "60px"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "uom",
    "fieldtype": "Link",
    "label": "UOM",
@@ -217,9 +218,11 @@
    "in_list_view": 1,
    "label": "Amount",
    "options": "currency",
-   "precision": "0"
+   "precision": "0",
+   "read_only": 1
   },
   {
+   "allow_on_submit": 1,
    "columns": 2,
    "fieldname": "base_rate",
    "fieldtype": "Currency",
@@ -229,6 +232,7 @@
    "read_only": 1
   },
   {
+   "allow_on_submit": 1,
    "columns": 2,
    "fieldname": "base_amount",
    "fieldtype": "Currency",
@@ -239,12 +243,14 @@
    "read_only": 1
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "stock_uom",
    "fieldtype": "Link",
    "label": "Stock UOM",
    "options": "UOM"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "conversion_factor",
    "fieldtype": "Float",
    "label": "UOM Conversion Factor",
@@ -252,6 +258,7 @@
    "precision": "4"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "stock_qty",
    "fieldtype": "Float",
    "label": "Qty in Stock UOM"
