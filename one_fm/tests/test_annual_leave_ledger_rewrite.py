@@ -125,6 +125,32 @@ class TestAnnualLeaveLedgerRewrite(FrappeTestCase):
 		self.assertEqual(len(self.ledger_rows(docstatus=2)), 0)
 		self.assertEqual(flt(self.ledger_rows()[0].leaves), 10)
 
+	def test_the_whole_nightly_path_adds_no_rows_once_it_has_settled(self):
+		"""Guards the regression the ledger-only tests cannot see.
+
+		accrue_daily_leave_for_allocation used to save() the allocation. On a submitted document
+		that runs the hrms on_update_after_submit, which inserts its own delta Leave Ledger Entry,
+		so every night added a row that the rewrite below then cancelled, plus a Version row because
+		Leave Allocation is tracked. Steady state has to be zero new rows of any kind.
+		"""
+		from unittest.mock import patch
+
+		def versions():
+			return frappe.db.count("Version", {"ref_doctype": "Leave Allocation", "docname": self.allocation.name})
+
+		with patch.object(utils, "get_new_leave_allocated_for_annual_paid_leave", return_value=30 / 365):
+			utils.accrue_daily_leave_for_allocation(self.allocation.name)
+			settled = (len(self.ledger_rows()), len(self.ledger_rows(docstatus=2)), versions())
+
+			for _ in range(5):
+				utils.accrue_daily_leave_for_allocation(self.allocation.name)
+
+		self.assertEqual((len(self.ledger_rows()), len(self.ledger_rows(docstatus=2)), versions()), settled)
+
+		doc = frappe.get_doc("Leave Allocation", self.allocation.name)
+		ledger_sum = sum(flt(r.leaves) for r in self.ledger_rows())
+		self.assertAlmostEqual(ledger_sum, flt(doc.total_leaves_allocated), places=6)
+
 	def test_duplicate_accrual_rows_are_collapsed_onto_one(self):
 		# The shape the killed job left behind, e.g. HR-LAL-2026-01804
 		keep = self.ledger_rows()[0].name

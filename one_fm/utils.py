@@ -715,9 +715,17 @@ def accrue_daily_leave_for_allocation(allocation_name, leave_types=None):
 
     allocation.new_leaves_allocated = earned
     allocation.total_leaves_allocated = allocation.new_leaves_allocated + allocation.unused_leaves
-    # The fields are allowed on submit, save() is enough. submit() on a submitted document re-ran on_submit
-    # and wrote a second ledger shape.
-    allocation.save(ignore_permissions=True)
+
+    # Not save(): on a submitted allocation it runs the hrms on_update_after_submit, which inserts
+    # its own delta Leave Ledger Entry on top of the one written below, and writes a Version row
+    # because Leave Allocation is tracked. Both are per allocation per night, and tabVersion already
+    # holds a million Leave Allocation rows. The guards that save() would have run are kept.
+    allocation.validate_leave_days_and_dates()
+    frappe.db.set_value("Leave Allocation", allocation.name, {
+        "new_leaves_allocated": allocation.new_leaves_allocated,
+        "total_leaves_allocated": allocation.total_leaves_allocated,
+    })
+
     # Single ledger writer: make the Leave Ledger reflect the Leave Allocation
     update_leave_ledger_for_paid_annual_leave(allocation)
     return True

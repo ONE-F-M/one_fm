@@ -70,11 +70,11 @@ class TestAtomicBatch(FrappeTestCase):
 		db.commit.assert_called_once()
 		self.assertEqual(db.method_calls[-1], call.commit())
 
-	def test_accrual_saves_without_submit_and_writes_ledger_after_save(self):
+	def test_accrual_validates_then_writes_the_fields_and_the_ledger_without_a_document_save(self):
 		order = []
 		allocation = MagicMock(from_date="2026-07-01", to_date="2027-06-30", new_leaves_allocated=0, unused_leaves=0)
 		allocation.leave_type = "Annual Leave"
-		allocation.save.side_effect = lambda **kw: order.append("save")
+		allocation.validate_leave_days_and_dates.side_effect = lambda: order.append("validate")
 		leave_type = MagicMock()
 
 		def fake_get_doc(doctype, name):
@@ -83,13 +83,17 @@ class TestAtomicBatch(FrappeTestCase):
 		with patch.object(utils.frappe, "get_doc", side_effect=fake_get_doc), \
 			patch.object(utils, "get_new_leave_allocated_for_annual_paid_leave", return_value=0.082), \
 			patch.object(utils, "nowdate", return_value="2026-07-11"), \
+			patch.object(utils.frappe.db, "set_value", side_effect=lambda *a, **kw: order.append("set_value")), \
 			patch.object(utils, "update_leave_ledger_for_paid_annual_leave",
 				side_effect=lambda a: order.append("ledger")) as ledger, \
 			patch.object(utils.frappe.db, "commit") as commit:
 			changed = utils.accrue_daily_leave_for_allocation("HR-LAL-1")
 
 		self.assertTrue(changed)
-		self.assertEqual(order, ["save", "ledger"])
+		self.assertEqual(order, ["validate", "set_value", "ledger"])
+		# save() on a submitted allocation runs the hrms on_update_after_submit, which inserts a
+		# second ledger entry and a Version row every night. The guards it would have run are kept.
+		allocation.save.assert_not_called()
 		allocation.submit.assert_not_called()
 		ledger.assert_called_once_with(allocation)
 		commit.assert_not_called()
