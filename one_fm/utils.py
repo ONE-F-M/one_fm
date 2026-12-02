@@ -843,16 +843,17 @@ def update_leave_ledger_for_paid_annual_leave(allocation):
         # the HR-LAL-2022-01491 shape: a carry forward row of 76.947 left standing against a
         # document total of 0 after its leave expired. No live allocation is in this state, and a
         # closed one is never passed here, but writing the difference blindly is how the first
-        # attempt at the ledger repair drove historical records negative. Report, do not guess.
-        frappe.log_error(
-            title=f"Annual Leave ledger not rewritten for {allocation.name}",
-            message=(
-                f"Carry forward entries total {carry_forward_leaves} but total_leaves_allocated is "
-                f"{flt(allocation.total_leaves_allocated)}. Writing the difference would leave a "
-                "negative accrual entry, so the ledger was left alone. Check this allocation by hand."
-            ),
+        # attempt at the ledger repair drove historical records negative.
+        #
+        # This raises rather than returning: the caller has already written the allocation by this
+        # point, so returning quietly would commit a document whose ledger was never rewritten,
+        # which is the exact drift this whole job exists to stop. Raising rolls the allocation back
+        # with it, the nightly batch logs it against this allocation and carries on with the rest.
+        frappe.throw(
+            _("Carry forward entries for {0} total {1}, which is more than the allocated {2}. The ledger was left unchanged, check this allocation by hand.").format(
+                allocation.name, carry_forward_leaves, flt(allocation.total_leaves_allocated)
+            )
         )
-        return
 
     # The rest of the allocation sits on the single accrual entry, updated in place
     set_annual_leave_accrual_ledger_entry(allocation, accrual_leaves)

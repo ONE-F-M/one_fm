@@ -185,7 +185,9 @@ class TestAnnualLeaveLedgerRewrite(FrappeTestCase):
 		A carry forward row of +76.947 left standing against a document total of 0 after the leave
 		expired, plus the -76.947 expiry reversal. Taking total minus carry forward gives an accrual
 		of -76.947 and a ledger that sums to -76.947. No live allocation is in this state, but the
-		writer must report it rather than write the difference.
+		writer must refuse rather than write the difference, and it must raise rather than return:
+		the caller has already written the allocation by then, so returning quietly would commit a
+		document whose ledger was never rewritten, which is the drift this job exists to stop.
 		"""
 		for row in self.ledger_rows():
 			frappe.db.set_value("Leave Ledger Entry", row.name, "docstatus", 2)
@@ -195,13 +197,36 @@ class TestAnnualLeaveLedgerRewrite(FrappeTestCase):
 		frappe.db.set_value("Leave Allocation", self.allocation.name, "unused_leaves", 0)
 
 		before = {r.name: flt(r.leaves) for r in self.ledger_rows()}
-		utils.update_leave_ledger_for_paid_annual_leave(self.allocation)
+		with self.assertRaises(frappe.ValidationError):
+			utils.update_leave_ledger_for_paid_annual_leave(self.allocation)
 
 		# Nothing written, nothing cancelled, no negative entry created
 		self.assertEqual({r.name: flt(r.leaves) for r in self.ledger_rows()}, before)
 		self.assertEqual(frappe.db.get_value("Leave Ledger Entry", carried, "docstatus"), 1)
 		self.assertEqual(frappe.db.get_value("Leave Ledger Entry", expired, "docstatus"), 1)
 		self.assertFalse([r for r in self.ledger_rows() if flt(r.leaves) < 0 and not r.is_expired])
+
+	def test_the_batch_rolls_the_allocation_back_when_the_ledger_is_refused(self):
+		"""The property the raise buys: document and ledger move together or not at all."""
+		for row in self.ledger_rows():
+			frappe.db.set_value("Leave Ledger Entry", row.name, "docstatus", 2)
+		self.add_ledger_row(76.947, is_carry_forward=1)
+		frappe.db.set_value("Leave Allocation", self.allocation.name, {"unused_leaves": 0, "new_leaves_allocated": 0})
+
+		doc_before = frappe.db.get_value(
+			"Leave Allocation", self.allocation.name, ["new_leaves_allocated", "total_leaves_allocated"], as_dict=True
+		)
+		ledger_before = {r.name: flt(r.leaves) for r in self.ledger_rows()}
+
+		from unittest.mock import patch
+		with patch.object(utils, "get_new_leave_allocated_for_annual_paid_leave", return_value=30 / 365):
+			utils.increase_daily_leave_balance_for_batch([self.allocation.name])
+
+		doc_after = frappe.db.get_value(
+			"Leave Allocation", self.allocation.name, ["new_leaves_allocated", "total_leaves_allocated"], as_dict=True
+		)
+		self.assertEqual(doc_after, doc_before)
+		self.assertEqual({r.name: flt(r.leaves) for r in self.ledger_rows()}, ledger_before)
 
 
 class TestEarnedAnnualLeaveFormula(FrappeTestCase):
