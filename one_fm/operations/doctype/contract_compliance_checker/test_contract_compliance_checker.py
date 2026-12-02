@@ -13,7 +13,36 @@ from one_fm.operations.doctype.contract_compliance_checker.contract_compliance_c
 )
 
 
+RULE_NAME = "Contract Compliance Checker - Project Manager"
+
+
 class TestContractComplianceChecker(FrappeTestCase):
+	def test_project_manager_assignment_rule_is_removed(self):
+		from one_fm.patches.v15_0.remove_contract_compliance_checker_assignment_rule import execute
+
+		# A site that has not run the patch yet still holds the rule.
+		if not frappe.db.exists("Assignment Rule", RULE_NAME):
+			frappe.get_doc(
+				{
+					"doctype": "Assignment Rule",
+					"name": RULE_NAME,
+					"document_type": "Contract Compliance Checker",
+					"description": "Requires your attention: {{ doctype }} {{ name }}",
+					"assign_condition": 'status == "Pending"',
+					"rule": "Based on Field",
+					"field": "project_manager_user",
+					"assignment_days": [{"day": "Monday"}],
+				}
+			).insert()
+		self.assertTrue(frappe.db.exists("Assignment Rule", RULE_NAME))
+
+		execute()
+		self.assertFalse(frappe.db.exists("Assignment Rule", RULE_NAME))
+
+		# Second run, and a site that never had the rule, must not raise.
+		execute()
+		self.assertFalse(frappe.db.exists("Assignment Rule", RULE_NAME))
+
 	def test_determine_issue_type(self):
 		cases = {
 			"No operations roles created with sale item X in project P": "operations_role",

@@ -22,7 +22,6 @@ def create_assignment_rules():
 	create_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval_project_manager.json"))
 	create_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval_reports_to.json"))
 	create_assignment_rule(get_assignment_rule_json_file("review_and_approve_loan_application_senior_accountant.json"))
-	create_assignment_rule(get_assignment_rule_json_file("contract_compliance_checker.json"))
 	create_assignment_rule(get_assignment_rule_json_file("assigning_operations_manager_for_approval_client_event.json"))
 	create_assignment_rule(get_assignment_rule_json_file("returning_to_operations_supervisor_of_client_event.json"))
 	create_assignment_rule(get_assignment_rule_json_file("assigning_project_manager_for_approval.json"))
