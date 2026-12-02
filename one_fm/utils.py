@@ -709,23 +709,11 @@ def accrue_daily_leave_for_allocation(allocation_name, leave_types=None):
         leave_types[allocation.leave_type] = frappe.get_doc("Leave Type", allocation.leave_type)
     leave_type = leave_types[allocation.leave_type]
 
-    # Get Number of Leave Allocated for the allocation of an employee
-    new_leaves_allocated = get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type)
-    if not new_leaves_allocated:
+    earned = get_earned_annual_leave(allocation, leave_type)
+    if earned is None:
         return False
 
-    current_date = getdate(nowdate())
-    # Calculate the difference in days between the current date and the allocation start date
-    difference_in_days = (current_date - getdate(allocation.from_date)).days
-
-    # Calculate the previous leaves based on the number of days and new leaves allocated
-    previous_leaves_allocated = difference_in_days * new_leaves_allocated
-
-    if previous_leaves_allocated != allocation.new_leaves_allocated:
-        allocation.new_leaves_allocated = previous_leaves_allocated + new_leaves_allocated
-    else:
-        allocation.new_leaves_allocated += new_leaves_allocated
-
+    allocation.new_leaves_allocated = earned
     allocation.total_leaves_allocated = allocation.new_leaves_allocated + allocation.unused_leaves
     # The fields are allowed on submit, save() is enough. submit() on a submitted document re-ran on_submit
     # and wrote a second ledger shape.
@@ -735,6 +723,87 @@ def accrue_daily_leave_for_allocation(allocation_name, leave_types=None):
     return True
 
 
+def get_earned_annual_leave(allocation, leave_type=None, date=None):
+    '''
+        Annual Leave earned by one allocation as on a date, from the daily rate of the employee company.
+        This is the single formula for earned Annual Leave: the nightly accrual and the recalculate
+        button on the Leave Allocation form both call it, so they can never disagree.
+        args:
+            allocation: Object of Leave Allocation
+            leave_type: Optional object of Leave Type, fetched from the allocation when not given
+            date: Optional date to earn up to, today when not given. Capped at the allocation to_date.
+        return: Float of leaves earned, or None when the leave type earns nothing
+    '''
+    if leave_type is None:
+        leave_type = frappe.get_cached_doc("Leave Type", allocation.leave_type)
+
+    daily_rate = get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type)
+    if not daily_rate:
+        return None
+
+    # Never earn past the end of the allocation period, the button can be used on a closed allocation
+    earn_upto = min(getdate(date or nowdate()), getdate(allocation.to_date))
+    days_passed = (earn_upto - getdate(allocation.from_date)).days
+    if days_passed < 0:
+        return None
+
+    # The day of from_date itself earns, hence days_passed + 1. Unchanged from the original accrual.
+    return (days_passed + 1) * daily_rate
+
+
+def set_annual_leave_accrual_ledger_entry(allocation, leaves):
+    '''
+        Make the Leave Ledger hold exactly one accrual entry for the allocation, carrying `leaves`.
+        The entry is updated in place rather than cancelled and replaced: this runs for every active
+        allocation every night, so cancelling and inserting would add a row per allocation per night
+        and grow Leave Ledger Entry without bound. Carry forward and expiry rows are not touched.
+        args:
+            allocation: Object of Leave Allocation
+            leaves: Float to store on the accrual entry
+    '''
+    entry = DocType("Leave Ledger Entry")
+    existing = (
+        frappe.qb.from_(entry)
+        .select(entry.name)
+        .where(entry.transaction_type == "Leave Allocation")
+        .where(entry.transaction_name == allocation.name)
+        .where(entry.docstatus == 1)
+        .where(entry.is_expired == 0)
+        .where(entry.is_carry_forward == 0)
+        .orderby(entry.creation)
+    ).run(pluck=True)
+
+    if not existing:
+        create_leave_ledger_entry(allocation, {
+            'leaves': leaves,
+            'from_date': allocation.from_date,
+            'to_date': allocation.to_date,
+            'is_carry_forward': 0
+        }, True)
+        return
+
+    # Keep the oldest entry and carry the whole accrual on it
+    (
+        frappe.qb.update(entry)
+        .set(entry.leaves, leaves)
+        .set(entry.from_date, allocation.from_date)
+        .set(entry.to_date, allocation.to_date)
+        .set(entry.modified, now())
+        .set(entry.modified_by, frappe.session.user)
+        .where(entry.name == existing[0])
+    ).run()
+
+    # Collapse the duplicates the old delete-then-insert job left behind
+    if len(existing) > 1:
+        (
+            frappe.qb.update(entry)
+            .set(entry.docstatus, 2)
+            .set(entry.modified, now())
+            .set(entry.modified_by, frappe.session.user)
+            .where(entry.name.isin(existing[1:]))
+        ).run()
+
+
 def update_leave_ledger_for_paid_annual_leave(allocation, rebuild_carry_forward=False):
     '''
         Function is used to Update Leave Ledger Entry for Annual Leave Allocation
@@ -742,24 +811,26 @@ def update_leave_ledger_for_paid_annual_leave(allocation, rebuild_carry_forward=
         Does not commit, the caller owns the transaction.
         args:
             allocation: Object of Leave Allocation
-            rebuild_carry_forward: Boolean. False (nightly job): carry forward rows are kept as they are.
-                True (repair patch): carry forward rows are cancelled too and rebuilt from unused_leaves.
+            rebuild_carry_forward: Boolean. False (nightly job and the form button): carry forward rows
+                are kept as they are. True (repair script): carry forward rows are cancelled too and
+                rebuilt from unused_leaves.
     '''
     entry = DocType("Leave Ledger Entry")
-    stale = (
-        frappe.qb.update(entry)
-        .set(entry.docstatus, 2)
-        .where(entry.transaction_type == "Leave Allocation")
-        .where(entry.transaction_name == allocation.name)
-        .where(entry.docstatus == 1)
-        .where(entry.is_expired == 0)
-    )
-    if not rebuild_carry_forward:
-        stale = stale.where(entry.is_carry_forward == 0)
-    # Cancel the old ledger entries (docstatus guarded, expiry rows are left alone)
-    stale.run()
 
     if rebuild_carry_forward:
+        # Cancel the carry forward rows only, expiry rows are left alone so expired leave stays expired
+        (
+            frappe.qb.update(entry)
+            .set(entry.docstatus, 2)
+            .set(entry.modified, now())
+            .set(entry.modified_by, frappe.session.user)
+            .where(entry.transaction_type == "Leave Allocation")
+            .where(entry.transaction_name == allocation.name)
+            .where(entry.docstatus == 1)
+            .where(entry.is_expired == 0)
+            .where(entry.is_carry_forward == 1)
+        ).run()
+
         carry_forward_leaves = flt(allocation.unused_leaves)
         if carry_forward_leaves:
             expiry_days = frappe.db.get_value("Leave Type", allocation.leave_type, "expire_carry_forwarded_leaves_after_days")
@@ -781,14 +852,8 @@ def update_leave_ledger_for_paid_annual_leave(allocation, rebuild_carry_forward=
             "is_carry_forward": 1
         }, "sum(leaves)"))
 
-    # Create the one new ledger entry for the rest of the allocation
-    args = {
-        'leaves': flt(allocation.total_leaves_allocated) - carry_forward_leaves,
-        'from_date': allocation.from_date,
-        'to_date': allocation.to_date,
-        'is_carry_forward': 0
-    }
-    create_leave_ledger_entry(allocation, args, True)
+    # The rest of the allocation sits on the single accrual entry, updated in place
+    set_annual_leave_accrual_ledger_entry(allocation, flt(allocation.total_leaves_allocated) - carry_forward_leaves)
 
 def get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type):
     '''

@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import getdate, rounded, flt
+from frappe.utils import flt
 from frappe import _
 from hrms.hr.doctype.leave_allocation.leave_allocation import LeaveAllocation
 
@@ -51,18 +51,15 @@ def update_annual_leave_allocation(name, new_leaves_allocated=None, from_date=No
     if employee[0].status == "Left":
         frappe.throw(_(f"Employee: {employee[0].employee_name} has already left the company."))
 
-    leave_policy = frappe.get_value("Leave Policy Assignment", allocation.leave_policy_assignment, "leave_policy")
-    annual_leave_allocation = frappe.get_value("Leave Policy Detail", {"parent": leave_policy, "leave_type": "Annual Leave"}, "annual_allocation")
-    if not annual_leave_allocation:
-        frappe.throw(_("No Annual Leave allocation found in the leave policy of this Leave Allocation."))
+    # Same formula and same daily rate as the nightly accrual. Reading the rate from the leave policy
+    # here and from the company in the scheduler made the two disagree, so the button set one number
+    # and the job overwrote it with another the same night.
+    from one_fm.utils import get_earned_annual_leave
 
-    # Get days passed between today and from_date
-    days_passed = getdate() - getdate(allocation.from_date)
-    # Calculation = annual leave days mentioned in leave policy / 365 | e.g. 30/365 = 0.082
-    daily_earned_allocation = rounded((annual_leave_allocation / 365), precision=3)
+    calculated_leave_allocation = get_earned_annual_leave(allocation)
+    if calculated_leave_allocation is None:
+        frappe.throw(_("This Leave Allocation does not earn Annual Leave daily, there is nothing to recompute."))
 
-    # calculation = (daily earned leave * days difference between today and from date) | e.g. 0.082 * 43 days passed
-    calculated_leave_allocation =  rounded((daily_earned_allocation * days_passed.days), precision=3)
     calculated_total = flt(calculated_leave_allocation) + flt(allocation.unused_leaves)
 
     current_new = flt(allocation.new_leaves_allocated)
