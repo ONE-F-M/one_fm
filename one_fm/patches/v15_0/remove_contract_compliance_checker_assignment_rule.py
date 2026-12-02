@@ -2,7 +2,7 @@ import frappe
 
 
 def execute():
-	# The Processa map "Contract Compliance Checker Lifecycle - v1" assigns the checker; ToDos stay.
+	# ToDos already assigned by the rule stay.
 	frappe.delete_doc(
 		"Assignment Rule",
 		"Contract Compliance Checker - Project Manager",

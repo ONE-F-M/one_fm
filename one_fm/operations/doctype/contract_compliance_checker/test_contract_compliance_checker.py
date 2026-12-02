@@ -17,40 +17,23 @@ RULE_NAME = "Contract Compliance Checker - Project Manager"
 
 
 class TestContractComplianceChecker(FrappeTestCase):
-	def _create_rule(self):
-		if frappe.db.exists("Assignment Rule", RULE_NAME):
-			frappe.delete_doc("Assignment Rule", RULE_NAME, ignore_permissions=True, force=True)
-		frappe.get_doc(
-			{
-				"doctype": "Assignment Rule",
-				"name": RULE_NAME,
-				"document_type": "Contract Compliance Checker",
-				"description": "Requires your attention: {{ doctype }} {{ name }}",
-				"assign_condition": 'status == "Pending"',
-				"close_condition": 'status == "Completed"',
-				"rule": "Based on Field",
-				"field": "project_manager_user",
-				"priority": 0,
-				"disabled": 0,
-				"assignment_days": [
-					{"day": day}
-					for day in (
-						"Monday",
-						"Tuesday",
-						"Wednesday",
-						"Thursday",
-						"Friday",
-						"Saturday",
-						"Sunday",
-					)
-				],
-			}
-		).insert(ignore_permissions=True)
-
 	def test_project_manager_assignment_rule_is_removed(self):
 		from one_fm.patches.v15_0.remove_contract_compliance_checker_assignment_rule import execute
 
-		self._create_rule()
+		# A site that has not run the patch yet still holds the rule.
+		if not frappe.db.exists("Assignment Rule", RULE_NAME):
+			frappe.get_doc(
+				{
+					"doctype": "Assignment Rule",
+					"name": RULE_NAME,
+					"document_type": "Contract Compliance Checker",
+					"description": "Requires your attention: {{ doctype }} {{ name }}",
+					"assign_condition": 'status == "Pending"',
+					"rule": "Based on Field",
+					"field": "project_manager_user",
+					"assignment_days": [{"day": "Monday"}],
+				}
+			).insert()
 		self.assertTrue(frappe.db.exists("Assignment Rule", RULE_NAME))
 
 		execute()
