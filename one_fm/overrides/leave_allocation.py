@@ -31,7 +31,11 @@ class LeaveAllocationOverride(LeaveAllocation):
 
 
 
-@frappe.whitelist()
+# POST only: this writes the allocation and its ledger. Frappe only rolls a failed request back
+# for POST/PUT/DELETE/PATCH (frappe.auth.UNSAFE_HTTP_METHODS), and the ledger writer can throw
+# after the allocation fields have been written, so on GET a refusal would leave them committed
+# with the ledger unwritten. The form button already posts via frappe.xcall.
+@frappe.whitelist(methods=["POST"])
 def update_annual_leave_allocation(name, new_leaves_allocated=None, from_date=None, leave_policy_assignment=None, employee=None):
     """
     Recompute the Annual Leave earned so far for one allocation and update, in the same call,
