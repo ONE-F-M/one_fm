@@ -148,6 +148,7 @@ class TestRecalculateEndpoint(FrappeTestCase):
 			patch.object(leave_allocation_override.frappe, "get_value", side_effect=fake_get_value), \
 			patch.object(leave_allocation_override.frappe.db, "get_value", return_value=7.068), \
 			patch.object(leave_allocation_override, "getdate", side_effect=lambda d=None: __import__("datetime").date(2026, 8, 10) if d is None else __import__("datetime").date.fromisoformat(str(d))), \
+			patch.object(leave_allocation_override, "rounded", side_effect=lambda v, precision=None: round(v, precision)), \
 			patch.object(leave_allocation_override.frappe.db, "set_value") as set_value, \
 			patch.object(leave_allocation_override, "show_notification"), \
 			patch.object(utils, "update_leave_ledger_for_paid_annual_leave") as ledger:
