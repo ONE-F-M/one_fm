@@ -577,8 +577,10 @@ def create_leave_allocation(employee, policy_detail, leave_type_details, from_da
 
 	# Annual Leave allocated by scheduler, initially allocate 0
 	if leave_type_details.get(leave_type).one_fm_is_paid_annual_leave == 1:
-		default_annual_leave_balance = frappe.db.get_value('Company', {"name": frappe.defaults.get_user_default("company")}, 'default_annual_leave_balance')
-		new_leaves_allocated = default_annual_leave_balance/365
+		# Read the company from the Employee, a scheduler/background context has no meaningful user default
+		employee_company = frappe.db.get_value('Employee', employee.name, 'company')
+		default_annual_leave_balance = frappe.db.get_value('Company', employee_company, 'default_annual_leave_balance')
+		new_leaves_allocated = flt(default_annual_leave_balance)/365
 
 	allocate_leave = True
 	# Hajj Leave is allocated for employees who do not perform hajj before
@@ -602,6 +604,11 @@ def create_leave_allocation(employee, policy_detail, leave_type_details, from_da
 			frappe.log_error(message=str(e), title='Leave allocation builder exception against {0}/{1}'.format(employee.name, leave_type))
 
 
+# Daily Annual Leave accrual: allocations per background job and the timeout of each job (seconds)
+LEAVE_ACCRUAL_BATCH_SIZE = 100
+LEAVE_ACCRUAL_BATCH_TIMEOUT = 1800
+
+
 def increase_daily_leave_balance():
     '''
         Function is used to Increase daily leave balance for Annual Leave Allocation
@@ -610,72 +617,215 @@ def increase_daily_leave_balance():
             It is the Leave Allocation for every employee with a leave type marked true for `Is Paid Annual Leave`
     '''
 
-    # Get List of Leave Allocation for today of a Leave Type (having Is Paid Annual Leave marekd True)
+    # The dispatcher only lists the allocations and enqueues batches on the long queue.
+    # The work is NOT done here: one job looping over ~1,900 allocations cannot finish inside a queue timeout.
     try:
         allocation_list = get_paid_annual_leave_allocation_list()
+        allocation_names = [d.name for d in allocation_list]
 
-        # Iterate Allocation List to increment Allocation
-        for leave_allocation in allocation_list:
-            try:
-                # Get Allocation object from allocation list
-                allocation = frappe.get_doc("Leave Allocation", leave_allocation.name)
-
-                # Get Leave Type object from allocation list
-                leave_type = frappe.get_doc("Leave Type", leave_allocation.leave_type)
-
-                # Get Number of Leave Allocated for the allocation of an employee
-                new_leaves_allocated = get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type)
-                if new_leaves_allocated:
-
-                    current_date = getdate(nowdate())
-                    # Calculate the difference in days between the current date and the allocation start date
-                    difference_in_days = (current_date - allocation.from_date).days
-
-                    # Calculate the previous leaves based on the number of days and new leaves allocated
-                    previous_leaves_allocated = difference_in_days * new_leaves_allocated
-
-                    if previous_leaves_allocated != allocation.new_leaves_allocated:
-                        allocation.new_leaves_allocated = previous_leaves_allocated + new_leaves_allocated
-                    else:
-                        allocation.new_leaves_allocated += new_leaves_allocated
-
-                    allocation.total_leaves_allocated = allocation.new_leaves_allocated + allocation.unused_leaves
-                    allocation.save(ignore_permissions=True)
-                    allocation.submit()
-                    frappe.db.commit()
-                    # Update Leave Ledger to reflect the Leave Allocation
-                    update_leave_ledger_for_paid_annual_leave(allocation, leave_type.is_carry_forward)
-
-            except Exception as e:
-                try:
-                    frappe.log_error(title=f"Error processing Leave Allocation {leave_allocation.name}", message=str(e))
-                except Exception as log_error:
-                    print(f"Logging failed for Leave Allocation {leave_allocation.name}: {str(log_error)}")
-                continue
+        for start in range(0, len(allocation_names), LEAVE_ACCRUAL_BATCH_SIZE):
+            frappe.enqueue(
+                "one_fm.utils.increase_daily_leave_balance_for_batch",
+                queue="long",
+                timeout=LEAVE_ACCRUAL_BATCH_TIMEOUT,
+                allocation_names=allocation_names[start:start + LEAVE_ACCRUAL_BATCH_SIZE],
+            )
 
     except Exception as e:
-          frappe.log_error(title=f"Error processing Leave Allocation {leave_allocation.name}", message=str(e))
+        # No loop variable is referenced here: this handler also runs when building the list itself fails
+        frappe.log_error(title="Error dispatching daily Annual Leave accrual", message=f"{e}\n{frappe.get_traceback()}")
 
 
-def update_leave_ledger_for_paid_annual_leave(allocation, is_carry_forward):
+def increase_daily_leave_balance_for_batch(allocation_names):
     '''
-        Function is used to Update Leave Ledger Entry for Annual Leave Allocation
+        Worker for one batch of the daily Annual Leave accrual (enqueued by increase_daily_leave_balance)
+        Every allocation is its own unit (savepoint): its document and ledger writes succeed together or are
+        rolled back together. The commit happens once, after the whole batch, so a killed job commits nothing
+        of the batch and can never leave a committed document with an unwritten ledger.
+        args:
+            allocation_names: List of Leave Allocation names
+    '''
+    leave_types = {}
+    for name in allocation_names:
+        savepoint = "annual_leave_accrual"
+        frappe.db.savepoint(savepoint)
+        try:
+            accrue_daily_leave_for_allocation(name, leave_types)
+            frappe.db.release_savepoint(savepoint)
+        except Exception as e:
+            frappe.db.rollback(save_point=savepoint)
+            try:
+                frappe.log_error(title=f"Error processing Leave Allocation {name}", message=f"{e}\n{frappe.get_traceback()}")
+            except Exception as log_error:
+                print(f"Logging failed for Leave Allocation {name}: {str(log_error)}")
+
+    frappe.db.commit()
+
+
+def accrue_daily_leave_for_allocation(allocation_name, leave_types=None):
+    '''
+        Add today's accrual to one Leave Allocation and rewrite its ledger. Does not commit.
+        args:
+            allocation_name: Name of the Leave Allocation
+            leave_types: Optional dict cache of Leave Type objects keyed by name
+        return: True if the allocation was changed
+    '''
+    if leave_types is None:
+        leave_types = {}
+
+    allocation = frappe.get_doc("Leave Allocation", allocation_name)
+    if allocation.leave_type not in leave_types:
+        leave_types[allocation.leave_type] = frappe.get_doc("Leave Type", allocation.leave_type)
+    leave_type = leave_types[allocation.leave_type]
+
+    earned = get_earned_annual_leave(allocation, leave_type)
+    if earned is None:
+        return False
+
+    allocation.new_leaves_allocated = earned
+    allocation.total_leaves_allocated = allocation.new_leaves_allocated + allocation.unused_leaves
+
+    # Not save(): on a submitted allocation it runs the hrms on_update_after_submit, which inserts
+    # its own delta Leave Ledger Entry on top of the one written below, and writes a Version row
+    # because Leave Allocation is tracked. Both are per allocation per night, and tabVersion already
+    # holds a million Leave Allocation rows. The guards that save() would have run are kept.
+    allocation.validate_leave_days_and_dates()
+    frappe.db.set_value("Leave Allocation", allocation.name, {
+        "new_leaves_allocated": allocation.new_leaves_allocated,
+        "total_leaves_allocated": allocation.total_leaves_allocated,
+    })
+
+    # Single ledger writer: make the Leave Ledger reflect the Leave Allocation
+    update_leave_ledger_for_paid_annual_leave(allocation)
+    return True
+
+
+def get_earned_annual_leave(allocation, leave_type=None, date=None):
+    '''
+        Annual Leave earned by one allocation as on a date, from the daily rate of the employee company.
+        This is the single formula for earned Annual Leave: the nightly accrual and the recalculate
+        button on the Leave Allocation form both call it, so they can never disagree.
         args:
             allocation: Object of Leave Allocation
-            is_carry_forward: Boolean
+            leave_type: Optional object of Leave Type, fetched from the allocation when not given
+            date: Optional date to earn up to, today when not given. Capped at the allocation to_date.
+        return: Float of leaves earned, or None when the leave type earns nothing
     '''
-    # Delete old ledger entry
-    frappe.db.sql("""DELETE FROM `tabLeave Ledger Entry`
-        WHERE `transaction_name`=%s""", (allocation.name))
+    if leave_type is None:
+        leave_type = frappe.get_cached_doc("Leave Type", allocation.leave_type)
 
-    # Create new ledger entry
-    args = {
-        'leaves': allocation.total_leaves_allocated,
-        'from_date': allocation.from_date,
-        'to_date': allocation.to_date,
-        'is_carry_forward': is_carry_forward
-    }
-    create_leave_ledger_entry(allocation, args, True)
+    # The daily rate is the company annual leave balance over 365 and knows nothing about the leave
+    # type, so without this the recalculate endpoint would happily earn Annual Leave onto a Sick
+    # Leave allocation and rewrite its ledger. The form button is already limited to Annual Leave,
+    # the whitelisted method was not. The nightly job only ever passes a paid annual leave type.
+    if not leave_type.one_fm_is_paid_annual_leave:
+        return None
+
+    daily_rate = get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type)
+    if not daily_rate:
+        return None
+
+    # Never earn past the end of the allocation period, the button can be used on a closed allocation
+    earn_upto = min(getdate(date or nowdate()), getdate(allocation.to_date))
+    days_passed = (earn_upto - getdate(allocation.from_date)).days
+    if days_passed < 0:
+        return None
+
+    # The day of from_date itself earns, hence days_passed + 1. Unchanged from the original accrual.
+    return (days_passed + 1) * daily_rate
+
+
+def set_annual_leave_accrual_ledger_entry(allocation, leaves):
+    '''
+        Make the Leave Ledger hold exactly one accrual entry for the allocation, carrying `leaves`.
+        The entry is updated in place rather than cancelled and replaced: this runs for every active
+        allocation every night, so cancelling and inserting would add a row per allocation per night
+        and grow Leave Ledger Entry without bound. Carry forward and expiry rows are not touched.
+        args:
+            allocation: Object of Leave Allocation
+            leaves: Float to store on the accrual entry
+    '''
+    entry = DocType("Leave Ledger Entry")
+    existing = (
+        frappe.qb.from_(entry)
+        .select(entry.name)
+        .where(entry.transaction_type == "Leave Allocation")
+        .where(entry.transaction_name == allocation.name)
+        .where(entry.docstatus == 1)
+        .where(entry.is_expired == 0)
+        .where(entry.is_carry_forward == 0)
+        .orderby(entry.creation)
+    ).run(pluck=True)
+
+    if not existing:
+        create_leave_ledger_entry(allocation, {
+            'leaves': leaves,
+            'from_date': allocation.from_date,
+            'to_date': allocation.to_date,
+            'is_carry_forward': 0
+        }, True)
+        return
+
+    # Keep the oldest entry and carry the whole accrual on it
+    (
+        frappe.qb.update(entry)
+        .set(entry.leaves, leaves)
+        .set(entry.from_date, allocation.from_date)
+        .set(entry.to_date, allocation.to_date)
+        .set(entry.modified, now())
+        .set(entry.modified_by, frappe.session.user)
+        .where(entry.name == existing[0])
+    ).run()
+
+    # Collapse the duplicates the old delete-then-insert job left behind
+    if len(existing) > 1:
+        (
+            frappe.qb.update(entry)
+            .set(entry.docstatus, 2)
+            .set(entry.modified, now())
+            .set(entry.modified_by, frappe.session.user)
+            .where(entry.name.isin(existing[1:]))
+        ).run()
+
+
+def update_leave_ledger_for_paid_annual_leave(allocation):
+    '''
+        Function is used to Update Leave Ledger Entry for Annual Leave Allocation
+        After it runs the submitted Leave Ledger Entries of the allocation add up to total_leaves_allocated.
+        Carry forward and expiry rows are never touched, only the accrual entry moves.
+        Does not commit, the caller owns the transaction.
+        args:
+            allocation: Object of Leave Allocation
+    '''
+    carry_forward_leaves = flt(frappe.db.get_value("Leave Ledger Entry", {
+        "transaction_type": "Leave Allocation",
+        "transaction_name": allocation.name,
+        "docstatus": 1,
+        "is_expired": 0,
+        "is_carry_forward": 1
+    }, "sum(leaves)"))
+
+    accrual_leaves = flt(allocation.total_leaves_allocated) - carry_forward_leaves
+    if accrual_leaves < 0:
+        # The carry forward rows already hold more than the document grants, so the difference
+        # would be written as a negative accrual entry and push the employee below zero. This is
+        # the HR-LAL-2022-01491 shape: a carry forward row of 76.947 left standing against a
+        # document total of 0 after its leave expired. No live allocation is in this state, and a
+        # closed one is never passed here, but writing the difference blindly is how the first
+        # attempt at the ledger repair drove historical records negative.
+        #
+        # This raises rather than returning: the caller has already written the allocation by this
+        # point, so returning quietly would commit a document whose ledger was never rewritten,
+        # which is the exact drift this whole job exists to stop. Raising rolls the allocation back
+        # with it, the nightly batch logs it against this allocation and carries on with the rest.
+        frappe.throw(
+            _("Carry forward entries for {0} total {1}, which is more than the allocated {2}. The ledger was left unchanged, check this allocation by hand.").format(
+                allocation.name, carry_forward_leaves, flt(allocation.total_leaves_allocated)
+            )
+        )
+
+    # The rest of the allocation sits on the single accrual entry, updated in place
+    set_annual_leave_accrual_ledger_entry(allocation, accrual_leaves)
 
 def get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type):
     '''
@@ -687,8 +837,9 @@ def get_new_leave_allocated_for_annual_paid_leave(allocation, leave_type):
     '''
     new_leaves_allocated = 0
 
-    # Fetch employee annual leave allocation from employee
-    employee_annual_leave = frappe.db.get_value('Company', {"name": frappe.defaults.get_user_default("company")}, 'default_annual_leave_balance')
+    # Fetch the annual leave balance from the company of the employee in the allocation (not the user default)
+    employee_company = frappe.db.get_value('Employee', allocation.employee, 'company')
+    employee_annual_leave = flt(frappe.db.get_value('Company', employee_company, 'default_annual_leave_balance'))
 
 
     # calculate daily allocation factor
@@ -728,16 +879,21 @@ def get_paid_annual_leave_allocation_list(date=False):
     if not date:
         date = getdate(nowdate())
     # Get List of Paid Annual Leave Allocation for a date of a Leave Type (having Is Paid Annual Leave marekd True)
-    query = """
-        select
-            la.name, la.leave_type
-        from
-            `tabLeave Allocation` la, `tabLeave Type` lt
-        where
-            lt.one_fm_is_paid_annual_leave=1 and la.docstatus=1 and '{0}' between la.from_date and la.to_date
-            and la.leave_type=lt.name
-    """
-    return frappe.db.sql(query.format(getdate(date)), as_dict=True)
+    # Ordered by name so the batches cover the same allocations in the same order every night
+    date = getdate(date)
+    la = DocType("Leave Allocation")
+    lt = DocType("Leave Type")
+    query = (
+        frappe.qb.from_(la)
+        .inner_join(lt).on(la.leave_type == lt.name)
+        .select(la.name, la.leave_type)
+        .where(lt.one_fm_is_paid_annual_leave == 1)
+        .where(la.docstatus == 1)
+        .where(la.from_date <= date)
+        .where(la.to_date >= date)
+        .orderby(la.name)
+    )
+    return query.run(as_dict=True)
 
 def is_employee_allowed_to_avail_increment_existing_allocation(allocation, leave_type):
     '''
