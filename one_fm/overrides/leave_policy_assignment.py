@@ -35,6 +35,13 @@ class LeavePolicyAssignmentOverride(LeavePolicyAssignment):
 						frappe.db.get_value("Employee", self.employee, "went_to_hajj"):
 						allocate_leave = False
 
+					# Leave a type out when the employee already holds an allocation for it
+					# over this period, so the rest of the policy is still allocated. Set only
+					# by the scheduled renewal, a user submitting here still gets the overlap error
+					if allocate_leave and self.flags.get("skip_allocated_leave_types") and \
+						self.has_allocation_for_period(leave_details.name):
+						allocate_leave = False
+
 					if allocate_leave:
 						leave_allocation, new_leaves_allocated = self.create_leave_allocation(
 							new_leaves_allocate,
@@ -45,6 +52,16 @@ class LeavePolicyAssignmentOverride(LeavePolicyAssignment):
 
 			self.db_set("leaves_allocated", 1)
 		return leave_allocations
+
+	def has_allocation_for_period(self, leave_type):
+		# True when a submitted Leave Allocation of this leave type overlaps the period
+		return frappe.db.exists("Leave Allocation", {
+			"employee": self.employee,
+			"leave_type": leave_type,
+			"docstatus": 1,
+			"from_date": ("<=", self.effective_to),
+			"to_date": (">=", self.effective_from),
+		})
 
 	def create_leave_allocation(self, annual_allocation, leave_details, date_of_joining):
 		# Creates leave allocation for the given employee in the provided leave period
