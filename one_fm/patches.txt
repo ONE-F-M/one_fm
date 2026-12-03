@@ -730,3 +730,4 @@ one_fm.patches.v15_0.move_loan_disbursement_assignment_to_processa
 one_fm.patches.v15_0.move_loan_booking_assignment_to_processa
 one_fm.patches.v15_0.move_loan_application_lifecycle_to_processa
 one_fm.patches.v15_0.move_roster_client_day_off_checker_assignment_to_processa
+one_fm.patches.v15_0.deactivate_employee_id_workflow_add_legal_user_perm #WI-005150 the Employee ID Lifecycle map drives the card
