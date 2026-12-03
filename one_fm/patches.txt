@@ -143,8 +143,6 @@ one_fm.patches.v15_0.create_absentees_report_process_task
 one_fm.patches.v15_0.add_github_issue_url_in_hd_ticket
 one_fm.patches.v15_0.create_enrollment_status_process_task
 one_fm.patches.v15_0.create_loan_application_process_task 
-one_fm.patches.v15_0.add_loan_application_assignment_rule 
-one_fm.patches.v15_0.add_loan_application_workflow
 one_fm.patches.v15_0.add_loan_product_property_setter
 one_fm.patches.v15_0.update_expired_leave_policy_assignments
 one_fm.patches.v15_0.create_loan_management_process
@@ -731,3 +729,4 @@ one_fm.patches.v15_0.remove_accommodation_patrolling #2026-11-30 deletes the rec
 one_fm.patches.v15_0.remove_contract_compliance_checker_assignment_rule #2026-12-02 the Processa map Contract Compliance Checker Lifecycle - v1 assigns the checker
 one_fm.patches.v15_0.move_loan_disbursement_assignment_to_processa
 one_fm.patches.v15_0.move_loan_booking_assignment_to_processa
+one_fm.patches.v15_0.move_loan_application_lifecycle_to_processa
