@@ -7,72 +7,814 @@ bodies are mirrored here. test_site_scripts_match_this_file catches a site copy 
 drifted from the reviewed one.
 """
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
 
 SCRIPTS = {
-	"Generate Due Contract Invoices": """# Runs daily. For every Active contract whose Invoice Submission Due Date is today (or End of
-# Month on the month's last day), generates the Sales Invoice(s) for the Invoice Submission
-# Month: the current month, or the previous month when the contract says so.
+	"Generate Due Contract Invoices": """# Contract billing. Two things live here: the rules that build a contract's Sales Invoice(s), and
+# the daily run that decides which contracts are due.
+# generate_sales_invoice(contract, month, year, attendance_based_on) is the billing rule that used to
+# be Contracts.generate_sales_invoice. The Generate Sales Invoice button on the contract and the daily
+# run both reach it. get_contract_invoice_items is the Sales Invoice "Get Items From > Contracts" rule.
+# The two are kept apart on purpose: their quantity logic is not the same.
+#
+# The daily run (inside `if bpmn_id:`) runs daily. For every Active contract whose Invoice Submission
+# Due Date is today (or End of Month on the month's last day), generates the Sales Invoice(s) for the
+# Invoice Submission Month: the current month, or the previous month when the contract says so.
 # Invoice Frequency, as the old 03:12 job read it: Monthly (or blank) bills on every due date.
 # Quarterly bills only when the full months since the contract Start Date, plus one, divide by 3,
 # and then bills the three months up to the Invoice Submission Month. Yearly is not billed here.
 # A contract is skipped when it already has a Sales Invoice that is not cancelled for the period:
 # one whose From Date falls in it, or one with no From Date posted this month (the Generate Sales
 # Invoice button and this job set no From Date). A contract that fails is logged and the rest run.
-today = frappe.utils.getdate()
-month_start, month_end = frappe.utils.get_first_day(today), frappe.utils.get_last_day(today)
-created, failed, skipped = [], [], []
-contracts = frappe.get_all(
-	"Contracts",
-	filters={"workflow_state": "Active"},
-	fields=["name", "due_date", "month_of_invoice", "invoice_frequency", "start_date"],
-	order_by="name",
-)
-for contract in contracts:
-	due = str(contract.due_date or "").strip()
-	if due.lower() == "end of month":
-		if today != month_end:
-			continue
-	elif due != str(today.day):
-		continue
-	period = today if contract.month_of_invoice == "Current Month" else frappe.utils.add_months(today, -1)
-	months = [period]
-	if contract.invoice_frequency == "Quarterly":
-		if not contract.start_date:
-			continue
-		start = frappe.utils.getdate(contract.start_date)
-		full_months = (today.year - start.year) * 12 + today.month - start.month
-		if frappe.utils.add_months(start, full_months) > today:
-			full_months -= 1
-		if (full_months + 1) % 3:
-			continue
-		months = [frappe.utils.add_months(period, -2), frappe.utils.add_months(period, -1), period]
-	elif contract.invoice_frequency not in (None, "", "Monthly"):
-		continue
-	billed = {"contracts": contract.name, "docstatus": ["<", 2]}
-	for_period = dict(billed, from_date=["between", [frappe.utils.get_first_day(months[0]), frappe.utils.get_last_day(period)]])
-	this_month = dict(billed, from_date=["is", "not set"], posting_date=["between", [month_start, month_end]])
-	if frappe.db.exists("Sales Invoice", for_period) or frappe.db.exists("Sales Invoice", this_month):
-		skipped.append(contract.name)
-		continue
+MONTH_MAP = {
+	"January": 1, "February": 2, "March": 3, "April": 4,
+	"May": 5, "June": 6, "July": 7, "August": 8,
+	"September": 9, "October": 10, "November": 11, "December": 12,
+}
+
+
+def get_post_schedules_for_item(item_code, project, start_date, end_date):
+	# Get post schedules for a given item code, project, and date range.
+	operation_roles = frappe.db.get_list(
+		"Operations Role",
+		filters={
+			"sale_item": item_code,
+			"status": "Active",
+			"project": project
+		},
+		pluck="name"
+	)
+
+	if not operation_roles:
+		return []
+
+	# Get operation post names only
+	operation_post_names = frappe.db.get_list(
+		"Operations Post",
+		filters={
+			"project": project,
+			"post_template": ["in", operation_roles],
+			"status": "Active"
+		},
+		pluck="name"
+	)
+
+	if not operation_post_names:
+		return []
+
+	# Get post schedules for the posts in the date range
+	return frappe.db.get_list(
+		"Post Schedule",
+		filters={
+			"date": ["between", [start_date, end_date]],
+			"project": project,
+			"post": ["in", operation_post_names],
+			"post_status": "Planned"
+		},
+		fields=["name", "project", "site"]
+	)
+
+
+def get_post_name_for_item(item_code, project):
+	# A human-readable post identifier for error messages: the first active Operations Post
+	# linked to this item's Operations Role.
+	operation_roles = frappe.db.get_list(
+		"Operations Role",
+		filters={"sale_item": item_code, "status": "Active", "project": project},
+		pluck="name"
+	)
+	if not operation_roles:
+		return item_code
+
+	post_name = frappe.db.get_value(
+		"Operations Post",
+		filters={"project": project, "post_template": ["in", operation_roles], "status": "Active"},
+		fieldname="name"
+	)
+	return post_name or item_code
+
+
+def get_billable_quantity_for_item(item_code, rate_type, count, post_schedules, project, start_date, end_date, group_by_site=False, attendance_based_on="Attendance Status"):
+	# The billable quantity for an item and date range: a number by default, or a dict of site to
+	# quantity when group_by_site is set. 0 (or {}) when there are no post schedules or sites.
+	if not post_schedules:
+		return {} if group_by_site else 0
+
+	site_names = list(set([
+		post_schedule.get("site")
+		for post_schedule in post_schedules
+		if post_schedule.get("site")
+	]))
+
+	if not site_names:
+		return {} if group_by_site else 0
+
+	# Convert start_date to "October" and "2025" format
+	month, year = start_date.strftime("%B %Y").split(" ")
+	is_hourly = rate_type == "Hourly"
+
+	site_quantities = {}
+
+	for site in site_names:
+		site_quantity = 0
+		existing_attendance_amendment = frappe.db.get_all("Attendance Approval", {"month": month, "year": year, "project": project, "site": site, "attendance_based_on": attendance_based_on, "workflow_state": "Approved"}, pluck="name")
+
+		if existing_attendance_amendment:
+			# Case: Approved Attendance Amendment exists - fetch EXCLUSIVELY from Amendment
+			start_day = start_date.day
+			end_day = end_date.day
+			days_in_range = list(range(start_day, end_day + 1))
+
+			day_fields = [f"day_{i}_hour" for i in range(1, end_day + 1)] if is_hourly else [f"day_{i}" for i in range(1, end_day + 1)]
+
+			basic_attendance_records = frappe.db.get_all(
+				"Attendance Approval Item",
+				filters={
+					"parent": ["IN", existing_attendance_amendment],
+					"sale_item": item_code,
+				},
+				fields=day_fields
+			)
+
+			overtime_attendance_records = frappe.db.get_all(
+				"Attendance Approval OT Item",
+				filters={
+					"parent": ["IN", existing_attendance_amendment],
+					"sale_item": item_code,
+				},
+				fields=day_fields
+			)
+
+			if is_hourly:
+				billable_basic_hours = sum(
+					frappe.utils.flt(record.get(f"day_{day}_hour") or 0)
+					for record in basic_attendance_records
+					for day in days_in_range
+				)
+
+				billable_overtime_hours = sum(
+					frappe.utils.flt(record.get(f"day_{day}_hour") or 0)
+					for record in overtime_attendance_records
+					for day in days_in_range
+				)
+
+				site_quantity += frappe.utils.flt(billable_basic_hours + billable_overtime_hours)
+
+			else:
+				billable_basic_days = sum(
+					1
+					for record in basic_attendance_records
+					for day in days_in_range
+					if record.get(f"day_{day}") == "Present"
+				)
+
+				billable_overtime_days = sum(
+					1
+					for record in overtime_attendance_records
+					for day in days_in_range
+					if record.get(f"day_{day}") == "Present"
+				)
+
+				site_quantity += billable_basic_days + billable_overtime_days
+
+		else:
+			# Case: No Approved Attendance Amendment - query all Operation Posts to sum from Attendance doctype
+			# Verify active Operation Posts exist for this site/item
+			operation_roles = frappe.db.get_list(
+				"Operations Role",
+				filters={"sale_item": item_code, "status": "Active", "project": project},
+				pluck="name"
+			)
+
+			active_posts = frappe.db.count(
+				"Operations Post",
+				filters={
+					"project": project,
+					"site": site,
+					"post_template": ["in", operation_roles],
+					"status": "Active"
+				}
+			)
+
+			if active_posts > 0:
+				attendance_filters = {
+					"attendance_date": ["between", [start_date, end_date]],
+					"project": project,
+					"site": site,
+					"sale_item": item_code,
+					"status": "Present",
+					"docstatus": 1
+				}
+
+				if is_hourly:
+					hourly_attendance = frappe.get_list(
+						"Attendance",
+						filters=attendance_filters,
+						fields=["working_hours", "operations_shift"]
+					)
+
+					if attendance_based_on == "Shift Hours":
+						# Fetch duration from Operations Shift for each attendance record
+						ops_shift_names = list({att.operations_shift for att in hourly_attendance if att.operations_shift})
+						shift_duration_cache = {}
+						if ops_shift_names:
+							ops_shifts = frappe.get_all("Operations Shift",
+								filters={"name": ["in", ops_shift_names]},
+								fields=["name", "duration"]
+							)
+							shift_duration_cache = {s.name: frappe.utils.flt(s.duration) for s in ops_shifts}
+						site_quantity += sum(shift_duration_cache.get(att.operations_shift, 0) for att in hourly_attendance)
+					else:
+						# Working Hours - use actual working hours from Attendance
+						site_quantity += sum(frappe.utils.flt(att.get("working_hours") or 0) for att in hourly_attendance)
+				else:
+					site_quantity += frappe.db.count("Attendance", attendance_filters)
+
+		# For Monthly rate type: Required Days = count of Planned Post Schedule rows for this site.
+		# The attendance-based site_quantity is only used for Daily/Hourly.
+		if rate_type == "Monthly":
+			site_quantity = len([ps for ps in post_schedules if ps.get("site") == site])
+
+		site_quantities[site] = site_quantity
+
+	if group_by_site:
+		return site_quantities
+
+	return sum(site_quantities.values())
+
+
+def generate_sales_invoice(contract, month, year, attendance_based_on="Attendance Status"):
+	# Generate a Sales Invoice for the contract (a Contracts document) for a month and year. Returns
+	# the created Sales Invoice, or a list of them when the contract bills one invoice per item or
+	# per site. Throws when there is nothing to bill.
 	try:
-		for month in months:
-			invoices = frappe.get_doc("Contracts", contract.name).generate_sales_invoice(month.month, month.year)
-			if not isinstance(invoices, list):
-				invoices = [invoices]
-			created += [d.name for d in invoices if d]
-	except Exception:
-		failed.append(contract.name)
-		frappe.log_error(title="Contracts Invoice: " + contract.name, message=frappe.get_traceback())
-result["created"] = created
-result["failed"] = failed
-result["skipped"] = skipped
+		# Create date string for the first day of selected month/year
+		month = frappe.utils.cint(month)
+		year = frappe.utils.cint(year)
+		selected_period_start_date = frappe.utils.getdate(f"{year}-{month:02d}-01")
+		selected_period_end_date = frappe.utils.get_last_day(selected_period_start_date)
+
+		mode = contract.create_sales_invoice_as or "Single Invoice"
+
+		if mode == "Single Invoice":
+			sales_invoice_doc = frappe.new_doc("Sales Invoice")
+			sales_invoice_doc.customer = contract.client
+			sales_invoice_doc.due_date = frappe.utils.add_to_date(frappe.utils.getdate(), days=1)
+			sales_invoice_doc.project = contract.project
+			sales_invoice_doc.contracts = contract.name
+			sales_invoice_doc.currency = contract.currency_ or "KWD"
+
+			if contract.price_list:
+				pl_currency = frappe.db.get_value("Price List", contract.price_list, "currency")
+				if pl_currency and pl_currency != sales_invoice_doc.currency:
+					frappe.msgprint(
+						frappe._("Warning: Contract currency ({0}) does not match Price List currency ({1}). Please verify exchange rates.")
+						.format(sales_invoice_doc.currency, pl_currency),
+						indicator="orange",
+						alert=True
+					)
+
+			for item in contract.items:
+				if item.item_type == "Service":
+					post_schedules = get_post_schedules_for_item(item.item_code, contract.project, selected_period_start_date, selected_period_end_date)
+
+					if item.rate_type == "Monthly" and len(post_schedules) == 0:
+						post_name = get_post_name_for_item(item.item_code, contract.project)
+						frappe.throw(frappe._(f"Post Schedule missing for {post_name}"))
+
+					quantity = get_billable_quantity_for_item(item.item_code, item.rate_type, item.count, post_schedules, contract.project,
+															   selected_period_start_date, selected_period_end_date, attendance_based_on=attendance_based_on)
+
+					if item.rate_type == "Monthly" and quantity > item.count:
+						frappe.msgprint(
+							frappe._(f"Warning: Calculated Qty ({quantity}) exceeds the Contract Item Count ({item.count}) for {item.item_code}."),
+							indicator="orange",
+							alert=True
+						)
+						frappe.throw(
+							frappe._(f"Cannot create Sales Invoice: Calculated Qty ({quantity}) for '{item.item_code}' exceeds the contracted count of {item.count}."),
+							title=frappe._("Invoice Quantity Exceeded")
+						)
+
+					if post_schedules:
+						sales_invoice_doc.append("items", {
+							"item_code": item.item_code,
+							"item_name": item.item_code,
+							"description": item.item_name or item.item_code or "",
+							"qty": quantity,
+							"uom": item.uom,
+							"rate": item.rate,
+							"amount": quantity * item.rate,
+							"custom_contract": contract.name,
+							"custom_contract_item": item.name,
+						})
+
+				elif item.item_type == "Items":
+					item_rate = frappe.utils.flt(item.amount) if item.is_fixed_fee else frappe.utils.flt(item.rate)
+					sales_invoice_doc.append("items", {
+						"item_code": item.item_code,
+						"item_name": item.item_code,
+						"description": item.item_name or item.item_code or "",
+						"qty": 1,
+						"uom": item.uom,
+						"rate": item_rate,
+						"amount": item_rate,
+						"custom_contract": contract.name,
+						"custom_contract_item": item.name,
+					})
+
+			if not sales_invoice_doc.items:
+				frappe.throw("No billable items found for the selected period.")
+
+			sales_invoice_doc.insert()
+
+			return sales_invoice_doc
+
+		elif mode == "Separate Item Line for Each Site":
+			invoices_created = []
+
+			for item in contract.items:
+				if item.item_type == "Service":
+					post_schedules = get_post_schedules_for_item(item.item_code, contract.project, selected_period_start_date, selected_period_end_date)
+
+					if item.rate_type == "Monthly" and len(post_schedules) == 0:
+						post_name = get_post_name_for_item(item.item_code, contract.project)
+						frappe.throw(frappe._(f"Post Schedule missing for {post_name}"))
+
+					quantity = get_billable_quantity_for_item(item.item_code, item.rate_type, item.count, post_schedules, contract.project,
+															   selected_period_start_date, selected_period_end_date, attendance_based_on=attendance_based_on)
+
+					if item.rate_type == "Monthly" and quantity > item.count:
+						frappe.msgprint(
+							frappe._(f"Warning: Calculated Qty ({quantity}) exceeds the Contract Item Count ({item.count}) for {item.item_code}."),
+							indicator="orange",
+							alert=True
+						)
+						frappe.throw(
+							frappe._(f"Cannot create Sales Invoice: Calculated Qty ({quantity}) for '{item.item_code}' exceeds the contracted count of {item.count}."),
+							title=frappe._("Invoice Quantity Exceeded")
+						)
+
+					if post_schedules and quantity > 0:
+						sales_invoice_doc = frappe.new_doc("Sales Invoice")
+						sales_invoice_doc.customer = contract.client
+						sales_invoice_doc.due_date = frappe.utils.add_to_date(frappe.utils.getdate(), days=1)
+						sales_invoice_doc.project = contract.project
+						sales_invoice_doc.contracts = contract.name
+
+						sales_invoice_doc.append("items", {
+							"item_code": item.item_code,
+							"item_name": item.item_code,
+							"description": item.item_name or item.item_code or "",
+							"qty": quantity,
+							"uom": item.uom,
+							"rate": item.rate,
+							"amount": quantity * item.rate,
+							"custom_contract": contract.name,
+							"custom_contract_item": item.name,
+						})
+
+						if sales_invoice_doc.items:
+							sales_invoice_doc.insert()
+							invoices_created.append(sales_invoice_doc)
+
+				elif item.item_type == "Items":
+					item_rate = frappe.utils.flt(item.amount) if item.is_fixed_fee else frappe.utils.flt(item.rate)
+					sales_invoice_doc = frappe.new_doc("Sales Invoice")
+					sales_invoice_doc.customer = contract.client
+					sales_invoice_doc.due_date = frappe.utils.add_to_date(frappe.utils.getdate(), days=1)
+					sales_invoice_doc.project = contract.project
+					sales_invoice_doc.contracts = contract.name
+
+					sales_invoice_doc.append("items", {
+						"item_code": item.item_code,
+						"item_name": item.item_code,
+						"description": item.item_name or item.item_code or "",
+						"qty": 1,
+						"uom": item.uom,
+						"rate": item_rate,
+						"amount": item_rate,
+						"custom_contract": contract.name,
+						"custom_contract_item": item.name,
+					})
+
+					sales_invoice_doc.insert()
+					invoices_created.append(sales_invoice_doc)
+
+			if not invoices_created:
+				frappe.throw("No billable items found for the selected period.")
+
+			return invoices_created[0] if len(invoices_created) == 1 else invoices_created
+
+		elif mode == "Separate Invoice for Each Site":
+			site_invoices_data = {}
+			# Collect item-type rows outside of site grouping (they get added to every invoice)
+			flat_item_rows = []
+
+			for item in contract.items:
+				if item.item_type == "Service":
+					post_schedules = get_post_schedules_for_item(item.item_code, contract.project, selected_period_start_date, selected_period_end_date)
+
+					if item.rate_type == "Monthly" and len(post_schedules) == 0:
+						post_name = get_post_name_for_item(item.item_code, contract.project)
+						frappe.throw(frappe._(f"Post Schedule missing for {post_name}"))
+
+					site_quantities = get_billable_quantity_for_item(item.item_code, item.rate_type, item.count, post_schedules, contract.project,
+															   selected_period_start_date, selected_period_end_date, group_by_site=True, attendance_based_on=attendance_based_on)
+
+					if item.rate_type == "Monthly" and sum(site_quantities.values()) > item.count:
+						frappe.throw(
+							frappe._("Total billed quantity across all sites for {0} cannot exceed the contract count of {1}.").format(
+								item.item_code, item.count
+							)
+						)
+					for site, quantity in site_quantities.items():
+						if quantity > 0:
+							if site not in site_invoices_data:
+								site_invoices_data[site] = []
+
+							site_invoices_data[site].append({
+								"item_code": item.item_code,
+								"item_name": item.item_code,
+								"description": item.item_name or item.item_code or "",
+								"qty": quantity,
+								"uom": item.uom,
+								"rate": item.rate,
+								"amount": quantity * item.rate,
+								"custom_contract": contract.name,
+								"custom_contract_item": item.name,
+							})
+
+				elif item.item_type == "Items":
+					item_rate = frappe.utils.flt(item.amount) if item.is_fixed_fee else frappe.utils.flt(item.rate)
+					flat_item_rows.append({
+						"item_code": item.item_code,
+						"item_name": item.item_code,
+						"description": item.item_name or item.item_code or "",
+						"qty": 1,
+						"uom": item.uom,
+						"rate": item_rate,
+						"amount": item_rate,
+						"custom_contract": contract.name,
+						"custom_contract_item": item.name,
+					})
+
+			invoices_created = []
+
+			for site, invoice_items in site_invoices_data.items():
+				combined_items = invoice_items + flat_item_rows
+				if combined_items:
+					# Validate the Customer and Project linked to those sites match the Contract
+					project_for_site = frappe.db.get_value("Operations Site", site, "project")
+					if project_for_site != contract.project:
+						frappe.throw(f"Project for Site {site} does not match Contract Project")
+
+					customer_for_project = frappe.db.get_value("Project", project_for_site, "customer")
+					if customer_for_project != contract.client:
+						frappe.throw(f"Customer for Project linked to Site {site} does not match Contract Client")
+
+					sales_invoice_doc = frappe.new_doc("Sales Invoice")
+					sales_invoice_doc.customer = contract.client
+					sales_invoice_doc.due_date = frappe.utils.add_to_date(frappe.utils.getdate(), days=1)
+					sales_invoice_doc.project = contract.project
+					sales_invoice_doc.contracts = contract.name
+
+					for ext_item in combined_items:
+						sales_invoice_doc.append("items", ext_item)
+
+					if sales_invoice_doc.items:
+						sales_invoice_doc.insert()
+						invoices_created.append(sales_invoice_doc)
+
+			# If there were only flat_item_rows (no service items with sites), create a single invoice
+			if not site_invoices_data and flat_item_rows:
+				sales_invoice_doc = frappe.new_doc("Sales Invoice")
+				sales_invoice_doc.customer = contract.client
+				sales_invoice_doc.due_date = frappe.utils.add_to_date(frappe.utils.getdate(), days=1)
+				sales_invoice_doc.project = contract.project
+				sales_invoice_doc.contracts = contract.name
+
+				for ext_item in flat_item_rows:
+					sales_invoice_doc.append("items", ext_item)
+
+				sales_invoice_doc.insert()
+				invoices_created.append(sales_invoice_doc)
+
+			if not invoices_created:
+				frappe.throw("No billable items found for the selected period.")
+
+			return invoices_created[0] if len(invoices_created) == 1 else invoices_created
+
+	except Exception as error:
+		frappe.throw(frappe._(str(error)))
+
+
+def get_contract_invoice_items(contract, month, year, attendance_based_on="Attendance Status"):
+	# The rule behind Sales Invoice "Get Items From > Contracts". Returns
+	# {"items": [...], "project": "...", "site": "...", "currency": "..."}.
+	# Its quantity logic is its own and is not shared with generate_sales_invoice.
+	contract_doc = frappe.get_doc("Contracts", contract)
+
+	month_num = MONTH_MAP.get(month)
+	if not month_num:
+		frappe.throw(frappe._("Invalid month selected"))
+
+	start_date = frappe.utils.getdate(f"{year}-{month_num:02d}-01")
+	end_date = frappe.utils.get_last_day(start_date)
+
+	# 1. Check for Approved Attendance Amendment matching the selected basis
+	amendments = frappe.get_all("Attendance Approval", filters={
+		"contract": contract,
+		"month": month,
+		"year": year,
+		"attendance_based_on": attendance_based_on,
+		"workflow_state": "Approved"
+	}, pluck="name")
+
+	# sale_item -> site -> { actual_days, total_hours }
+	item_data = {}
+
+	if amendments:
+		amend_doc = frappe.get_doc("Attendance Approval", amendments[0])
+
+		emp_names = list({row.employee for row in (amend_doc.get("attendance_details", []) + amend_doc.get("overtime_details", [])) if row.employee})
+		employee_sites = {}
+		if emp_names:
+			rows = frappe.get_all("Employee", filters={"name": ["in", emp_names]}, fields=["name", "site"])
+			employee_sites = {r.name: r.site for r in rows}
+
+		is_hourly = attendance_based_on in ("Shift Hours", "Working Hours")
+
+		def _accumulate(rows, use_hours=False):
+			for row in rows:
+				if not row.sale_item: continue
+				site = getattr(row, "site", None) or employee_sites.get(row.employee) or amend_doc.site or ""
+				item_data.setdefault(row.sale_item, {}).setdefault(site, {"actual_days": 0.0, "total_hours": 0.0})
+				item_data[row.sale_item][site]["actual_days"] += frappe.utils.flt(row.working_days)
+				if use_hours:
+					total_hrs = sum(frappe.utils.flt(row.get(f"day_{i}_hour")) for i in range(1, 32))
+					item_data[row.sale_item][site]["total_hours"] += total_hrs
+
+		_accumulate(amend_doc.get("attendance_details", []), use_hours=is_hourly)
+		_accumulate(amend_doc.get("overtime_details", []), use_hours=True)
+
+	else:
+		# Fallback to Frappe HR Attendance - query directly using sale_item on Attendance
+		c_items = [i for i in contract_doc.get("items") if i.item_type == "Service"]
+		sale_items = [i.item_code for i in c_items]
+
+		if sale_items:
+			attendances = frappe.get_all("Attendance", filters={
+				"attendance_date": ["between", [start_date, end_date]],
+				"project": contract_doc.project,
+				"sale_item": ["in", sale_items],
+				"status": "Present",
+				"docstatus": 1
+			}, fields=["sale_item", "site", "working_hours", "operations_shift"])
+
+			# Build set of valid sites per sale_item from Post Schedules
+			valid_sites_per_item = {}
+			for si in sale_items:
+				roles = frappe.get_all("Operations Role",
+					filters={"sale_item": si, "status": "Active", "project": contract_doc.project},
+					pluck="name"
+				)
+				if not roles:
+					continue
+				posts = frappe.get_all("Operations Post",
+					filters={"project": contract_doc.project, "post_template": ["in", roles], "status": "Active"},
+					pluck="name"
+				)
+				if not posts:
+					continue
+				ps_sites = frappe.get_all("Post Schedule",
+					filters={
+						"post": ["in", posts],
+						"date": ["between", [start_date, end_date]],
+						"post_status": "Planned"
+					},
+					pluck="site"
+				)
+				valid_sites_per_item[si] = set(ps_sites)
+
+			# For Shift Hours, fetch duration from Operations Shift
+			shift_duration_cache = {}
+			if attendance_based_on == "Shift Hours":
+				ops_shift_names = list({a.operations_shift for a in attendances if a.operations_shift})
+				if ops_shift_names:
+					ops_shifts = frappe.get_all("Operations Shift",
+						filters={"name": ["in", ops_shift_names]},
+						fields=["name", "duration"]
+					)
+					shift_duration_cache = {s.name: frappe.utils.flt(s.duration) for s in ops_shifts}
+
+			for att in attendances:
+				sale_item = att.sale_item
+				site = att.site or ""
+
+				# Skip attendance for sites without post schedules
+				if sale_item not in valid_sites_per_item:
+					continue
+				if site not in valid_sites_per_item[sale_item]:
+					continue
+
+				item_data.setdefault(sale_item, {}).setdefault(site, {"actual_days": 0.0, "total_hours": 0.0})
+				item_data[sale_item][site]["actual_days"] += 1.0
+				if attendance_based_on == "Shift Hours":
+					item_data[sale_item][site]["total_hours"] += shift_duration_cache.get(att.operations_shift, 0)
+				elif attendance_based_on == "Working Hours":
+					item_data[sale_item][site]["total_hours"] += frappe.utils.flt(att.working_hours)
+
+	# 2. Calculate quantities and build items list
+	si_items = []
+	for c_item in contract_doc.get("items"):
+		if c_item.item_type != "Service":
+			continue
+
+		item_code = c_item.item_code
+		ops_roles = frappe.get_all("Operations Role", filters={"project": contract_doc.project, "sale_item": item_code, "status": "Active"}, pluck="name")
+		if not ops_roles:
+			continue
+
+		# Get operation post names only
+		operation_post_names = frappe.get_all(
+			"Operations Post",
+			filters={
+				"project": contract_doc.project,
+				"post_template": ["in", ops_roles],
+				"status": "Active"
+			},
+			pluck="name"
+		)
+
+		if not operation_post_names:
+			continue
+
+		site_map = item_data.get(item_code, {})
+		mode = contract_doc.create_sales_invoice_as or "Single Invoice"
+
+		def _add_item_for_site(site_filter_val, actual_days, total_hours):
+			ps_filters = {
+				"project": contract_doc.project,
+				"post": ["in", operation_post_names],
+				"date": ["between", [start_date, end_date]],
+				"post_status": "Planned",
+			}
+			if site_filter_val:
+				ps_filters["site"] = site_filter_val
+
+			post_schedules = frappe.get_all("Post Schedule", filters=ps_filters)
+			required_days = len(post_schedules)
+
+			rate_type = c_item.rate_type
+			qty = 0.0
+
+			if rate_type == "Monthly":
+				if required_days == 0:
+					frappe.throw(frappe._("Post Schedule missing for Operations Role associated with Contract Item {0}.").format(item_code))
+				qty = (actual_days / required_days) * frappe.utils.flt(c_item.count)
+				if qty > frappe.utils.flt(c_item.count):
+					frappe.throw(
+						frappe._("Calculated Qty ({0}) for Item {1} exceeds the Contract Item Count ({2}).").format(
+							round(qty, 4), item_code, c_item.count
+						), title=frappe._("Quantity Exceeded")
+					)
+
+			elif rate_type == "Daily":
+				qty = actual_days
+
+			elif rate_type == "Hourly":
+				qty = total_hours
+
+			if qty > 0:
+				company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value("Global Defaults", "default_company")
+
+				item_defaults = frappe.db.get_value("Item Default", {"parent": item_code, "company": company},
+					["income_account", "expense_account"], as_dict=True)
+
+				if not item_defaults:
+					item_group = frappe.db.get_value("Item", item_code, "item_group")
+					item_defaults = frappe.db.get_value("Item Default", {"parent": item_group, "company": company},
+						["income_account", "expense_account"], as_dict=True) or {}
+
+				income_account = item_defaults.get("income_account") or frappe.db.get_value("Company", company, "default_income_account")
+				cost_center = frappe.db.get_value("Company", company, "cost_center")
+				expense_account = item_defaults.get("expense_account") or frappe.db.get_value("Company", company, "default_expense_account")
+
+				si_items.append({
+					"item_code": item_code,
+					"item_name": item_code,
+					"description": c_item.item_description or c_item.item_name or item_code,
+					"qty": qty,
+					"uom": c_item.uom,
+					"rate": c_item.rate or c_item.item_price,
+					"amount": qty * frappe.utils.flt(c_item.rate or c_item.item_price),
+					"custom_contract": contract,
+					"custom_contract_item": c_item.name,
+					"income_account": income_account,
+					"cost_center": cost_center,
+					"expense_account": expense_account,
+					"site": site_filter_val or ""
+				})
+
+		if mode in ["Separate Invoice for Each Site", "Separate Item Line for Each Site"]:
+			for site, v in site_map.items():
+				if site:
+					_add_item_for_site(site, v["actual_days"], v["total_hours"])
+		else:
+			total_actual = sum(v["actual_days"] for v in site_map.values())
+			total_hrs = sum(v["total_hours"] for v in site_map.values())
+			_add_item_for_site(None, total_actual, total_hrs)
+
+	# Site handling logic
+	mode = contract_doc.create_sales_invoice_as or "Single Invoice"
+	site_to_return = ""
+
+	if mode == "Single Invoice":
+		project_sites = frappe.get_all("Operations Site", filters={"project": contract_doc.project}, pluck="name")
+		if len(project_sites) == 1:
+			site_to_return = project_sites[0]
+
+		for d in si_items:
+			d["site"] = site_to_return # Assign site to item rows as well
+
+	# "Get Items From" pulls into a single invoice, so "Separate Invoice for Each Site" returns all
+	# the aggregate site items without a header site. The user can manage sites manually.
+
+	return {
+		"items": si_items,
+		"project": contract_doc.project,
+		"site": site_to_return,
+		"currency": contract_doc.currency_ or "KWD"
+	}
+
+
+def bill_due_contracts(result):
+	today = frappe.utils.getdate()
+	month_start, month_end = frappe.utils.get_first_day(today), frappe.utils.get_last_day(today)
+	created, failed, skipped = [], [], []
+	contracts = frappe.get_all(
+		"Contracts",
+		filters={"workflow_state": "Active"},
+		fields=["name", "due_date", "month_of_invoice", "invoice_frequency", "start_date"],
+		order_by="name",
+	)
+	for contract in contracts:
+		due = str(contract.due_date or "").strip()
+		if due.lower() == "end of month":
+			if today != month_end:
+				continue
+		elif due != str(today.day):
+			continue
+		period = today if contract.month_of_invoice == "Current Month" else frappe.utils.add_months(today, -1)
+		months = [period]
+		if contract.invoice_frequency == "Quarterly":
+			if not contract.start_date:
+				continue
+			start = frappe.utils.getdate(contract.start_date)
+			full_months = (today.year - start.year) * 12 + today.month - start.month
+			if frappe.utils.add_months(start, full_months) > today:
+				full_months -= 1
+			if (full_months + 1) % 3:
+				continue
+			months = [frappe.utils.add_months(period, -2), frappe.utils.add_months(period, -1), period]
+		elif contract.invoice_frequency not in (None, "", "Monthly"):
+			continue
+		billed = {"contracts": contract.name, "docstatus": ["<", 2]}
+		for_period = dict(billed, from_date=["between", [frappe.utils.get_first_day(months[0]), frappe.utils.get_last_day(period)]])
+		this_month = dict(billed, from_date=["is", "not set"], posting_date=["between", [month_start, month_end]])
+		if frappe.db.exists("Sales Invoice", for_period) or frappe.db.exists("Sales Invoice", this_month):
+			skipped.append(contract.name)
+			continue
+		try:
+			for month in months:
+				invoices = generate_sales_invoice(frappe.get_doc("Contracts", contract.name), month.month, month.year)
+				if not isinstance(invoices, list):
+					invoices = [invoices]
+				created += [d.name for d in invoices if d]
+		except Exception:
+			failed.append(contract.name)
+			frappe.log_error(title="Contracts Invoice: " + contract.name, message=frappe.get_traceback())
+	result["created"] = created
+	result["failed"] = failed
+	result["skipped"] = skipped
+
+
+if bpmn_id:
+	bill_due_contracts(result)
 """,
 }
+
+
+def load(script_name):
+	\"\"\"The functions the script defines, loaded the way processa_rules.site_rules does: no map step.\"\"\"
+	namespace = {"frappe": frappe, "doc": frappe._dict(), "task_data": {}, "result": {}, "bpmn_id": ""}
+	exec(SCRIPTS[script_name], namespace)
+	return namespace
 
 
 def run(script_name, doc, **task_data):
@@ -100,6 +842,9 @@ class TestSiteScripts(FrappeTestCase):
 				continue
 			self.assertEqual(saved.strip(), body.strip(), name)
 
+	def test_the_script_never_asks_the_validator_for_ignore_permissions(self):
+		self.assertNotIn("ignore_permissions", SCRIPTS["Generate Due Contract Invoices"])
+
 
 from frappe.utils import getdate
 
@@ -110,11 +855,12 @@ class FakeContract:
 	def __init__(self, name, fail=False):
 		self.name, self.fail = name, fail
 
-	def generate_sales_invoice(self, month, year):
-		FakeContract.calls.append((self.name, month, year))
-		if self.fail:
-			raise frappe.ValidationError("Post Schedule missing")
-		return frappe._dict(name="SINV-" + self.name)
+
+def fake_generate_sales_invoice(contract, month, year, attendance_based_on="Attendance Status"):
+	FakeContract.calls.append((contract.name, month, year))
+	if contract.fail:
+		raise frappe.ValidationError("Post Schedule missing")
+	return frappe._dict(name="SINV-" + contract.name)
 
 
 class TestGenerateDueContractInvoices(FrappeTestCase):
@@ -131,10 +877,13 @@ class TestGenerateDueContractInvoices(FrappeTestCase):
 			exists_calls.append(filters)
 			return filters["contracts"] in billed
 
+		namespace = load("Generate Due Contract Invoices")
+		namespace["generate_sales_invoice"] = fake_generate_sales_invoice
+		result = {}
 		with patch("frappe.utils.getdate", side_effect=lambda d=None: getdate(d) if d else getdate(today)), \
 				patch("frappe.get_all", return_value=rows), patch("frappe.db.exists", side_effect=exists), \
 				patch("frappe.get_doc", side_effect=lambda dt, n: FakeContract(n, n in failing)), patch("frappe.log_error") as log:
-			result = run("Generate Due Contract Invoices", frappe._dict(name=None))
+			namespace["bill_due_contracts"](result)
 		self.exists_calls = exists_calls
 		return result, FakeContract.calls, log
 
@@ -196,6 +945,103 @@ class TestGenerateDueContractInvoices(FrappeTestCase):
 		for_period, this_month = self.exists_calls
 		self.assertEqual(for_period, {"contracts": "B", "docstatus": ["<", 2], "from_date": ["between", [getdate("2026-10-01"), getdate("2026-10-31")]]})
 		self.assertEqual(this_month, {"contracts": "B", "docstatus": ["<", 2], "from_date": ["is", "not set"], "posting_date": ["between", [getdate("2026-11-01"), getdate("2026-11-30")]]})
+
+	def test_the_script_defines_the_ported_rules_but_runs_nothing_outside_the_map(self):
+		with patch("frappe.get_all") as get_all:
+			namespace = load("Generate Due Contract Invoices")
+		get_all.assert_not_called()
+		for name in ("generate_sales_invoice", "get_contract_invoice_items", "get_billable_quantity_for_item",
+				"get_post_schedules_for_item", "get_post_name_for_item"):
+			self.assertTrue(callable(namespace[name]), name)
+
+
+class TestPortedBillingRules(FrappeTestCase):
+	def test_no_post_schedules_means_no_quantity(self):
+		rule = load("Generate Due Contract Invoices")["get_billable_quantity_for_item"]
+		self.assertEqual(rule("I", "Monthly", 1, [], "P", getdate("2026-11-01"), getdate("2026-11-30")), 0)
+		self.assertEqual(rule("I", "Monthly", 1, [], "P", getdate("2026-11-01"), getdate("2026-11-30"), group_by_site=True), {})
+
+	def test_monthly_quantity_is_the_planned_post_schedules_of_the_site(self):
+		rule = load("Generate Due Contract Invoices")["get_billable_quantity_for_item"]
+		schedules = [frappe._dict(site="S1"), frappe._dict(site="S1"), frappe._dict(site="S2")]
+		with patch("frappe.db.get_all", return_value=[]), patch("frappe.db.get_list", return_value=["R"]), \
+				patch("frappe.db.count", return_value=0):
+			quantities = rule("I", "Monthly", 3, schedules, "P", getdate("2026-11-01"), getdate("2026-11-30"), group_by_site=True)
+		self.assertEqual(quantities, {"S1": 2, "S2": 1})
+
+	def test_a_contract_with_nothing_to_bill_stops_loudly(self):
+		rule = load("Generate Due Contract Invoices")["generate_sales_invoice"]
+		contract = frappe._dict(create_sales_invoice_as="Single Invoice", client="C", project="P", name="K", currency_=None, price_list=None, items=[])
+		with patch("frappe.new_doc", return_value=frappe._dict(items=[])):
+			with self.assertRaises(frappe.ValidationError):
+				rule(contract, 11, 2026)
+
+	def test_get_contract_invoice_items_rejects_an_unknown_month(self):
+		rule = load("Generate Due Contract Invoices")["get_contract_invoice_items"]
+		with patch("frappe.get_doc", return_value=frappe._dict()):
+			with self.assertRaises(frappe.ValidationError):
+				rule("K", "Smarch", 2026)
+
+
+class TestControllersAreThinTriggers(FrappeTestCase):
+	def test_generate_sales_invoice_calls_the_site_function(self):
+		from one_fm.operations.doctype.contracts.contracts import Contracts
+
+		function = MagicMock(return_value="SINV")
+		contract = MagicMock()
+		with patch("one_fm.one_fm.processa_rules.site_rules", return_value={"generate_sales_invoice": function}) as rules, \
+				patch("frappe.has_permission", return_value=True) as permitted:
+			result = Contracts.generate_sales_invoice(contract, 11, 2026, "Shift Hours")
+		rules.assert_called_once_with("Generate Due Contract Invoices")
+		permitted.assert_called_once_with("Sales Invoice", "create", throw=True)
+		function.assert_called_once_with(contract, 11, 2026, "Shift Hours")
+		self.assertEqual(result, "SINV")
+
+	def test_generate_sales_invoice_stops_loudly_when_the_script_is_missing(self):
+		from one_fm.operations.doctype.contracts.contracts import Contracts
+
+		with patch("one_fm.one_fm.processa_rules.site_rules", return_value=None), patch("frappe.has_permission", return_value=True):
+			with self.assertRaises(frappe.ValidationError):
+				Contracts.generate_sales_invoice(MagicMock(), 11, 2026)
+
+	def test_generate_sales_invoice_checks_permission_before_anything(self):
+		from one_fm.operations.doctype.contracts.contracts import Contracts
+
+		with patch("frappe.has_permission", side_effect=frappe.PermissionError), \
+				patch("one_fm.one_fm.processa_rules.site_rules") as rules:
+			with self.assertRaises(frappe.PermissionError):
+				Contracts.generate_sales_invoice(MagicMock(), 11, 2026)
+		rules.assert_not_called()
+
+	def test_get_contract_invoice_items_calls_the_site_function(self):
+		from one_fm.overrides.get_items_from_contracts import get_contract_invoice_items
+
+		function = MagicMock(return_value={"items": []})
+		with patch("one_fm.one_fm.processa_rules.site_rules", return_value={"get_contract_invoice_items": function}), \
+				patch("frappe.has_permission", return_value=True) as permitted:
+			result = get_contract_invoice_items("K", "November", 2026, "Working Hours")
+		permitted.assert_called_once_with("Contracts", "read", throw=True)
+		function.assert_called_once_with("K", "November", 2026, "Working Hours")
+		self.assertEqual(result, {"items": []})
+
+	def test_get_contract_invoice_items_stops_loudly_when_the_script_is_missing(self):
+		from one_fm.overrides.get_items_from_contracts import get_contract_invoice_items
+
+		with patch("one_fm.one_fm.processa_rules.site_rules", return_value=None), patch("frappe.has_permission", return_value=True):
+			with self.assertRaises(frappe.ValidationError):
+				get_contract_invoice_items("K", "November", 2026)
+
+	def test_active_contracts_for_customer_needs_read_permission(self):
+		from one_fm.overrides.get_items_from_contracts import get_active_contracts_for_customer
+
+		with patch("frappe.has_permission", side_effect=frappe.PermissionError):
+			with self.assertRaises(frappe.PermissionError):
+				get_active_contracts_for_customer("C")
+
+	def test_get_si_contracts_items_is_gone(self):
+		from one_fm.operations.doctype.contracts import contracts
+
+		self.assertFalse(hasattr(contracts, "get_si_contracts_items"))
 
 
 class TestGeneratorSavesOnce(FrappeTestCase):
