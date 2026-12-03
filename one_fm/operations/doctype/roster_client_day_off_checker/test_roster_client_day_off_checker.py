@@ -35,7 +35,7 @@ RULE_NAMES = (
 
 
 class TestMoveAssignmentToProcessa(FrappeTestCase):
-	"""WI-004947: the Processa map assigns the checker, so the two Assignment Rules go."""
+	"""The Processa map assigns the checker, so the two Assignment Rules go."""
 
 	def _create_rule(self, name, field):
 		frappe.get_doc(

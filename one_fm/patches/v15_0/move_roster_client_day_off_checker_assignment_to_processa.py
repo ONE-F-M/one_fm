@@ -2,7 +2,6 @@ import frappe
 
 
 def execute():
-	# The Processa map Roster Client Day Off Checker Lifecycle assigns the checker.
 	# ToDos already assigned by the rules stay.
 	for rule in (
 		"Roster Client Day Off Checker - Site Supervisor",
