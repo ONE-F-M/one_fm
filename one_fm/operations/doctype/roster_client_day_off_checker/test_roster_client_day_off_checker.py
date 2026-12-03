@@ -7,7 +7,10 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.operations.doctype.roster_client_day_off_checker.roster_client_day_off_checker import (
+	CHECKER_PROCESS,
+	generate_client_day_off_checker,
 	get_take_action_data,
+	start_checker_process,
 )
 
 MODULE = "one_fm.operations.doctype.roster_client_day_off_checker.roster_client_day_off_checker"
@@ -201,3 +204,62 @@ class TestTakeActionData(FrappeTestCase):
 		today = frappe.utils.getdate(frappe.utils.nowdate())
 		self.assertEqual(params["year"], str(today.year))
 		self.assertEqual(params["month"], str(today.month))
+
+
+class TestGenerateClientDayOffChecker(FrappeTestCase):
+	"""The list view button starts the Processa map instead of running the old scheduled job."""
+
+	def test_enqueues_the_start_with_the_active_model(self):
+		with patch(f"{MODULE}.frappe.db.exists", return_value=True):
+			with patch(f"{MODULE}.frappe.db.get_value", return_value="Model A") as get_value:
+				with patch(f"{MODULE}.frappe.enqueue") as enqueue:
+					generate_client_day_off_checker()
+
+		get_value.assert_called_once_with(
+			"BPMN Process Model", {"process_name": CHECKER_PROCESS, "is_active": 1}
+		)
+		enqueue.assert_called_once_with(
+			start_checker_process, queue="long", timeout=4000, model_name="Model A"
+		)
+
+	def test_throws_when_the_process_is_not_active(self):
+		# exists is patched too: it calls get_value, so the role check would fail first.
+		with patch(f"{MODULE}.frappe.db.exists", return_value=True):
+			with patch(f"{MODULE}.frappe.db.get_value", return_value=None):
+				with patch(f"{MODULE}.frappe.enqueue") as enqueue:
+					with self.assertRaises(frappe.ValidationError):
+						generate_client_day_off_checker()
+
+		enqueue.assert_not_called()
+
+	def test_user_without_a_role_is_refused(self):
+		with patch(f"{MODULE}.frappe.db.exists", return_value=None):
+			with patch(f"{MODULE}.frappe.enqueue") as enqueue:
+				with self.assertRaises(frappe.PermissionError):
+					generate_client_day_off_checker()
+
+		enqueue.assert_not_called()
+
+	def test_only_a_post_request_can_start_the_run(self):
+		self.assertEqual(
+			frappe.allowed_http_methods_for_whitelisted_func[generate_client_day_off_checker], ["POST"]
+		)
+
+
+class TestStartCheckerProcess(FrappeTestCase):
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def test_starts_the_map_as_administrator(self):
+		frappe.set_user("Guest")
+		seen_user = []
+
+		with patch(
+			"processa.api.instances.start_process",
+			side_effect=lambda *args, **kwargs: seen_user.append(frappe.session.user),
+		) as start_process:
+			start_checker_process("Some Model")
+
+		start_process.assert_called_once_with("Some Model")
+		self.assertEqual(seen_user, ["Administrator"])
+		self.assertEqual(frappe.session.user, "Administrator")
