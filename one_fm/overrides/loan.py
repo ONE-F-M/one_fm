@@ -13,7 +13,7 @@ class LoanOverride(Loan):
 
 
 @frappe.whitelist()
-def create_additional_repayment(parent_doc, date, repayment_account, paid_amount):
+def create_additional_repayment(parent_doc: str, date: str, repayment_account: str, paid_amount: float | str):
     try:
         if not all([parent_doc, date, repayment_account, paid_amount]):
             frappe.throw(_("All fields are required"))
