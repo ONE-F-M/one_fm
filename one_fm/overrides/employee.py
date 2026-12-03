@@ -26,6 +26,7 @@ from one_fm.one_fm.doctype.demand_letter.demand_letter import get_demand_letter,
 # exactly as the Select option is, because a comparison against any other casing
 # silently never matches and the blocker it guards quietly stops working.
 NOT_RETURNED_FROM_LEAVE = "Not Returned from Leave"
+POST_SCHEDULER_CHECKER_PROCESS_ID = "initiate_post_scheduler_checker_scheduler_5dbd39a0"
 
 
 class EmployeeOverride(EmployeeMaster):
@@ -1045,14 +1046,18 @@ def clear_schedules_for_non_return(employee, from_date):
     if not projects:
         return
 
-    # Imported here rather than at module scope: post_scheduler_checker imports from the
-    # operations tree, and Employee is loaded early enough that a top-level import of it
-    # closes a cycle.
-    from one_fm.operations.doctype.post_scheduler_checker.post_scheduler_checker import (
-        schedule_roster_checker,
+    model = frappe.db.get_value(
+        "BPMN Process Model", {"process_id": POST_SCHEDULER_CHECKER_PROCESS_ID, "is_active": 1}, "name"
     )
+    if not model:
+        return
 
-    schedule_roster_checker(projects=projects)
+    from processa.processa_engine.instances.starting import start_process
+    from processa.utils.session import as_user
+
+    # Only System Manager may write a Post Scheduler Checker, and this job runs as whoever saved the employee.
+    with as_user("Administrator"):
+        start_process(model, initial_data=frappe.as_json({"projects": projects}))
 
 
 def delete_employee_schedules_from(employee, from_date):

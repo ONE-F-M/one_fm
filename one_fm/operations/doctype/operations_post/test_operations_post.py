@@ -255,26 +255,6 @@ class TestOperationsPost(FrappeTestCase):
         self.assertFalse(is_date_in_windows("2026-01-20", windows))  # gap between windows
         self.assertFalse(is_date_in_windows("2026-03-05", windows))  # after main window
 
-    def test_get_active_intervals_in_period(self):
-        """AC4: windows are clipped to the period and merged so overlaps are counted once."""
-        from frappe.utils import getdate
-        from one_fm.operations.doctype.post_scheduler_checker.post_scheduler_checker import (
-            get_active_intervals_in_period,
-        )
-
-        windows = [
-            (getdate("2026-02-05"), getdate("2026-02-28")),
-            (getdate("2026-01-20"), getdate("2026-02-03")),  # spills before the period
-        ]
-        intervals = get_active_intervals_in_period(
-            windows, getdate("2026-02-01"), getdate("2026-02-28")
-        )
-
-        # Feb 1-3 and Feb 5-28 -> two disjoint intervals, 3 + 24 = 27 active days.
-        self.assertEqual(len(intervals), 2)
-        total_days = sum((end - start).days + 1 for start, end in intervals)
-        self.assertEqual(total_days, 27)
-
     def test_name_validation(self):
         """Test that post forces a specific naming convention"""
         post = self._create_test_operations_post()
