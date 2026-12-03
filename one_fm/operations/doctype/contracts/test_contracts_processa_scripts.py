@@ -811,7 +811,7 @@ if bpmn_id:
 
 
 def load(script_name):
-	\"\"\"The functions the script defines, loaded the way processa_rules.site_rules does: no map step.\"\"\"
+	"""The functions the script defines, loaded the way processa_rules.site_rules does: no map step."""
 	namespace = {"frappe": frappe, "doc": frappe._dict(), "task_data": {}, "result": {}, "bpmn_id": ""}
 	exec(SCRIPTS[script_name], namespace)
 	return namespace
