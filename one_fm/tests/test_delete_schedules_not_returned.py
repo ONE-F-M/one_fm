@@ -42,6 +42,22 @@ def _an_active_employee():
 	return name
 
 
+def _get_value_with_model(model):
+	"""A frappe.db.get_value stand-in that answers only the process model lookup.
+
+	Every other lookup goes to the real method, because frappe.db.exists and the document
+	layer call get_value themselves and would otherwise be answered with the model name.
+	"""
+	real = frappe.db.get_value
+
+	def get_value(doctype, *args, **kwargs):
+		if doctype == "BPMN Process Model":
+			return model
+		return real(doctype, *args, **kwargs)
+
+	return get_value
+
+
 class TestDeleteSchedulesNotReturned(FrappeTestCase):
 	def setUp(self):
 		self.employee = _an_active_employee()
@@ -159,7 +175,9 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 		with patch(
 			"processa.processa_engine.instances.starting.start_process",
 			side_effect=fake_start_process,
-		), patch.object(frappe.db, "get_value", return_value="A Process Model") as get_value:
+		), patch.object(
+			frappe.db, "get_value", side_effect=_get_value_with_model("A Process Model")
+		) as get_value:
 			clear_schedules_for_non_return(self.employee, self.resumption_date)
 
 		self.assertFalse(self._exists(self.on))
@@ -181,7 +199,9 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 	def test_nothing_deleted_means_no_checker_run(self):
 		with patch(
 			"processa.processa_engine.instances.starting.start_process"
-		) as start_process, patch.object(frappe.db, "get_value", return_value="A Process Model"):
+		) as start_process, patch.object(
+			frappe.db, "get_value", side_effect=_get_value_with_model("A Process Model")
+		):
 			clear_schedules_for_non_return(self.employee, self.resumption_date)
 
 		start_process.assert_not_called()
@@ -192,7 +212,9 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 
 		with patch(
 			"processa.processa_engine.instances.starting.start_process"
-		) as start_process, patch.object(frappe.db, "get_value", return_value=None):
+		) as start_process, patch.object(
+			frappe.db, "get_value", side_effect=_get_value_with_model(None)
+		):
 			clear_schedules_for_non_return(self.employee, self.resumption_date)
 
 		self.assertFalse(self._exists(self.on))
