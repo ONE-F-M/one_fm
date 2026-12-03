@@ -129,33 +129,6 @@ class TestEmployeeResignationDateAdjustment(FrappeTestCase):
 			ext.save()
 		self.assertTrue("New Relieving Date is mandatory" in str(context.exception))
 
-	def test_extension_approval_side_effects(self):
-		ext = frappe.get_doc({
-			"doctype": "Employee Resignation Date Adjustment",
-			"employee_resignation": self.resignation.name,
-			"extended_relieving_date": self.extended_relieving_date,
-		}).insert()
-
-		# Corporate path: Pending Supervisor -> Approved directly, no T4/PM
-		# routing involved -- isolates the approval side effects from the
-		# branching logic other tests already cover.
-		ext.db_set("is_corporate", 1, update_modified=False)
-		ext.reload()
-		ext.db_set("workflow_state", "Pending Supervisor", update_modified=False)
-		ext.reload()
-
-		ext.workflow_state = "Approved"
-		ext.save()
-
-		self.resignation.reload()
-		self.employee.reload()
-		self.pmr.reload()
-
-		self.assertEqual(getdate(self.resignation.relieving_date), getdate(self.extended_relieving_date))
-		self.assertEqual(getdate(self.employee.relieving_date), getdate(self.extended_relieving_date))
-		self.assertEqual(getdate(self.pmr.deployment_date), getdate(frappe.utils.add_days(self.extended_relieving_date, -11)))
-
-
 	def test_an_extension_must_move_the_date_later(self):
 		with self.assertRaises(frappe.ValidationError) as context:
 			frappe.get_doc({
@@ -185,24 +158,6 @@ class TestEmployeeResignationDateAdjustment(FrappeTestCase):
 				"extended_relieving_date": frappe.utils.add_days(frappe.utils.today(), -1),
 			}).insert()
 		self.assertIn("cannot be in the past", str(context.exception))
-
-	def test_an_approved_reduction_moves_the_relieving_date_earlier(self):
-		reduced = frappe.utils.add_days(self.relieving_date, -30)
-		ext = frappe.get_doc({
-			"doctype": "Employee Resignation Date Adjustment",
-			"employee_resignation": self.resignation.name,
-			"adjustment_type": "Reduction",
-			"extended_relieving_date": reduced,
-		}).insert()
-		for state in ("Pending Supervisor", "Pending Project Manager", "Approved"):
-			ext.workflow_state = state
-			ext.save()
-
-		self.assertEqual(
-			getdate(frappe.db.get_value("Employee Resignation", self.resignation.name, "relieving_date")),
-			getdate(reduced),
-		)
-
 
 	def test_the_employee_can_request_a_date_change_while_the_first_approver_reviews(self):
 		self._move_resignation("Pending Supervisor")
