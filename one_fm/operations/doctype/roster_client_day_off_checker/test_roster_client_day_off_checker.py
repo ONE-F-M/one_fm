@@ -240,6 +240,11 @@ class TestGenerateClientDayOffChecker(FrappeTestCase):
 
 		enqueue.assert_not_called()
 
+	def test_only_a_post_request_can_start_the_run(self):
+		self.assertEqual(
+			frappe.allowed_http_methods_for_whitelisted_func[generate_client_day_off_checker], ["POST"]
+		)
+
 
 class TestStartCheckerProcess(FrappeTestCase):
 	def tearDown(self):

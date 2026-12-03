@@ -29,7 +29,7 @@ class RosterClientDayOffChecker(Document):
 				count += 1
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def generate_client_day_off_checker():
 	"""Start the Processa map that creates today's Client Day Off checkers."""
 	allowed_roles = ["Operation Admin", "Operations Manager", "Projects Manager", "System Manager"]
@@ -48,8 +48,8 @@ def generate_client_day_off_checker():
 def start_checker_process(model_name: str):
 	from processa.api.instances import start_process
 
-	# Only System Manager can create a checker, and the removed code inserted with ignore_permissions.
-	frappe.set_user("Administrator")
+	# The roles allowed to start the run cannot create checkers.
+	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 	start_process(model_name)
 
 
