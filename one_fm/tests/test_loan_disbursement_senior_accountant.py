@@ -1,6 +1,8 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+import one_fm.overrides.loan as loan_override
+
 from one_fm.custom.custom_field.loan_disbursement import get_loan_disbursement_custom_fields
 from one_fm.patches.v15_0.move_loan_disbursement_assignment_to_processa import execute
 from one_fm.setup.custom_field import get_custom_fields
@@ -31,6 +33,10 @@ def make_rule():
 
 
 class TestLoanDisbursementSeniorAccountant(FrappeTestCase):
+	def test_loan_override_has_no_duplicated_loan_update_functions(self):
+		self.assertFalse(hasattr(loan_override, "update_loan_outstanding_amount"))
+		self.assertFalse(hasattr(loan_override, "update_loan_repayment_schedule"))
+
 	def test_the_field_definition(self):
 		fields = get_loan_disbursement_custom_fields()["Loan Disbursement"]
 		self.assertEqual(len(fields), 1)
