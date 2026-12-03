@@ -105,6 +105,7 @@ class TestLoanApplicationLifecycleMove(FrappeTestCase):
 		make_workflow()
 		action = make_workflow_action()
 		process_task = frappe.db.exists("Process Task", PROCESS_TASK)
+		self.assertEqual(get_workflow_name("Loan Application"), WORKFLOW)
 
 		execute()
 

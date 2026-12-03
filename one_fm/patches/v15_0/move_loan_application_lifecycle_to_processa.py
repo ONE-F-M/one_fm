@@ -14,6 +14,7 @@ def execute():
 		ignore_permissions=True,
 	)
 	frappe.delete_doc("Workflow", "Loan Application", ignore_missing=True, ignore_permissions=True)
+	frappe.clear_cache(doctype="Loan Application")
 
 	actions = frappe.get_all(
 		"Workflow Action", filters={"reference_doctype": "Loan Application"}, pluck="name"
