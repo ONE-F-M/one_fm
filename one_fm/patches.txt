@@ -339,7 +339,6 @@ one_fm.patches.v15_0.check_po_kwd_rates
 one_fm.patches.v15_0.add_hr_settings_custom_fields #1-2
 one_fm.patches.v15_0.populate_abbreviation_data #1-2
 one_fm.patches.v15_0.rename_accommodation_hierarchy #1-2
-one_fm.patches.v15_0.add_roster_client_day_off_checker_assignment_rules
 one_fm.patches.v15_0.add_hd_ticket_doctype_related_fields #2
 one_fm.patches.v15_0.populate_site_transport_stop_location_name
 one_fm.patches.v15_0.delete_attendance_checks_mar18_2026 #2
@@ -730,3 +729,4 @@ one_fm.patches.v15_0.remove_contract_compliance_checker_assignment_rule #2026-12
 one_fm.patches.v15_0.move_loan_disbursement_assignment_to_processa
 one_fm.patches.v15_0.move_loan_booking_assignment_to_processa
 one_fm.patches.v15_0.move_loan_application_lifecycle_to_processa
+one_fm.patches.v15_0.move_roster_client_day_off_checker_assignment_to_processa

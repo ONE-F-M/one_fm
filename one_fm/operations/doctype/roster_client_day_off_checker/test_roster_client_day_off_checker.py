@@ -28,6 +28,78 @@ class TestRosterClientDayOffChecker(FrappeTestCase):
 	pass
 
 
+RULE_NAMES = (
+	"Roster Client Day Off Checker - Site Supervisor",
+	"Roster Client Day Off Checker - Project Manager",
+)
+
+
+class TestMoveAssignmentToProcessa(FrappeTestCase):
+	"""The Processa map assigns the checker, so the two Assignment Rules go."""
+
+	def _create_rule(self, name, field):
+		frappe.get_doc(
+			{
+				"doctype": "Assignment Rule",
+				"name": name,
+				"document_type": "Roster Client Day Off Checker",
+				"priority": 1,
+				"disabled": 0,
+				"description": "Test rule",
+				"assign_condition": 'status in ("Pending", "Overdue")',
+				"unassign_condition": 'status == "Cancelled"',
+				"close_condition": 'status == "Completed"',
+				"rule": "Based on Field",
+				"field": field,
+				"assignment_days": [
+					{"day": day}
+					for day in (
+						"Sunday",
+						"Monday",
+						"Tuesday",
+						"Wednesday",
+						"Thursday",
+						"Friday",
+						"Saturday",
+					)
+				],
+			}
+		).insert(ignore_permissions=True)
+
+	def _run_patch(self):
+		from one_fm.patches.v15_0.move_roster_client_day_off_checker_assignment_to_processa import (
+			execute,
+		)
+
+		execute()
+
+	def test_patch_removes_both_assignment_rules(self):
+		for name in RULE_NAMES:
+			frappe.delete_doc("Assignment Rule", name, ignore_missing=True, ignore_permissions=True)
+		self._create_rule(RULE_NAMES[0], "site_supervisor_user")
+		self._create_rule(RULE_NAMES[1], "project_manager_user")
+		for name in RULE_NAMES:
+			self.assertTrue(frappe.db.exists("Assignment Rule", name))
+
+		self._run_patch()
+
+		for name in RULE_NAMES:
+			self.assertFalse(frappe.db.exists("Assignment Rule", name))
+		self.assertFalse(
+			frappe.db.exists("Assignment Rule", {"document_type": "Roster Client Day Off Checker"})
+		)
+
+	def test_patch_does_not_raise_when_rules_are_already_gone(self):
+		for name in RULE_NAMES:
+			frappe.delete_doc("Assignment Rule", name, ignore_missing=True, ignore_permissions=True)
+
+		self._run_patch()
+		self._run_patch()
+
+		for name in RULE_NAMES:
+			self.assertFalse(frappe.db.exists("Assignment Rule", name))
+
+
 class TestTakeActionData(FrappeTestCase):
 	"""
 	WI-001690: Take Action opens the roster pre-filtered by employee, project, site, shift
