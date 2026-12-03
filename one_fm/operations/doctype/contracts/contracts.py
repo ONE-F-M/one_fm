@@ -1048,13 +1048,6 @@ class Contracts(Document):
 
 
 @frappe.whitelist()
-def get_si_contracts_items(doctype, txt, searchfield, start, page_len, filters):
-    result_set = frappe.db.sql("Select distinct item_code from `tabContract Item` where parent = '{}' ".format(filters.get('contracts')))
-    return result_set
-
-
-
-@frappe.whitelist()
 def get_contracts_asset_items(contracts):
     contracts_item_list = frappe.db.sql("""
         SELECT ca.item_code, ca.count as qty, ca.uom
@@ -2410,13 +2403,6 @@ def is_contracts_process_task_user() -> bool:
     )
 
     return frappe.session.user in designated_users
-
-
-@frappe.whitelist()
-def get_si_contracts_items(doctype, txt, searchfield, start, page_len, filters):
-    result_set = frappe.db.sql("Select distinct item_code from `tabContract Item` where parent = '{}' ".format(filters.get('contracts')))
-    return result_set
-
 
 
 @frappe.whitelist()
