@@ -47,11 +47,5 @@ def execute():
             "report_frequency": "",
             "doctype": "Process Task"
         }).insert(ignore_permissions=True)
-        
-        if process_task and process_task.name:
-            from one_fm.custom.assignment_rule.assignment_rule import create_assignment_rule, get_assignment_rule_json_file
-            assignment_rule = get_assignment_rule_json_file("action_loan_booking_senior_accountant.json")
-            if assignment_rule:
-                create_assignment_rule(assignment_rule, process_task.name)
     else:
         print(f"Process Task for {process_name} already exists")

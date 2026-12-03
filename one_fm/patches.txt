@@ -730,3 +730,4 @@ one_fm.patches.v15_0.retire_initiate_end_leave_python_jobs
 one_fm.patches.v15_0.remove_accommodation_patrolling #2026-11-30 deletes the records; cannot be reversed
 one_fm.patches.v15_0.remove_contract_compliance_checker_assignment_rule #2026-12-02 the Processa map Contract Compliance Checker Lifecycle - v1 assigns the checker
 one_fm.patches.v15_0.move_loan_disbursement_assignment_to_processa
+one_fm.patches.v15_0.move_loan_booking_assignment_to_processa
