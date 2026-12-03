@@ -47,5 +47,6 @@ def execute():
             "report_frequency": "",
             "doctype": "Process Task"
         }).insert(ignore_permissions=True)
+        
     else:
         print(f"Process Task for {process_name} already exists")
