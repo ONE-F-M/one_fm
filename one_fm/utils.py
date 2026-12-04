@@ -1727,41 +1727,6 @@ def validate_iban_is_filled(doc, method):
     if not doc.iban and doc.workflow_state == 'Active Account':
         frappe.throw(_("Please Set IBAN before you Mark Open the Bank Account"))
 
-# Assigns Draft Bank Accounts; its ToDo is cancelled here, not by the rule (see below).
-BANK_ACCOUNT_DRAFT_RULE = "Action Draft - HR User"
-
-
-def bank_account_on_update(doc, method):
-    update_onboarding_doc_for_bank_account(doc)
-    if doc.workflow_state != "Draft":
-        close_bank_account_draft_todos(doc)
-    if doc.workflow_state == "Open Request":
-        notify_payroll_officer(doc)
-
-
-def close_bank_account_draft_todos(doc):
-    """Cancel the draft rule's own ToDo once the account leaves Draft.
-
-    The rule's unassign/close conditions would cancel every ToDo on the account,
-    including the Payroll Officer's added on Open Request. Cancelled, not Closed:
-    assignment_rule.apply reopens Closed ToDos when no close_condition matches.
-    """
-    for todo in frappe.get_all(
-        "ToDo",
-        filters={
-            "reference_type": doc.doctype,
-            "reference_name": doc.name,
-            "assignment_rule": BANK_ACCOUNT_DRAFT_RULE,
-            "status": "Open",
-        },
-        fields=["name", "allocated_to"],
-    ):
-        assign_to.set_status(
-            doc.doctype, doc.name, todo=todo.name, assign_to=todo.allocated_to,
-            status="Cancelled", ignore_permissions=True,
-        )
-
-
 def bank_account_on_trash(doc, method):
     if doc.onboard_employee:
         oe = frappe.get_doc('Onboard Employee', doc.onboard_employee)
@@ -1772,93 +1737,6 @@ def bank_account_on_trash(doc, method):
         oe.account_name = doc.account_name
         oe.bank = doc.bank
         oe.save(ignore_permissions=True)
-
-def update_onboarding_doc_for_bank_account(doc):
-    """Sync the Bank Account state onto its Onboard Employee.
-
-    Skipped entirely once the Onboard Employee has moved past the "Bank Account"
-    stage of its workflow (or is cancelled), and skipped when nothing would
-    actually change, so a Bank Account save does not needlessly re-save (and
-    re-validate) the Onboard Employee.
-    """
-    if not doc.onboard_employee:
-        return
-
-    # Onboard Employee workflow states at/after which the bank account step is done
-    ONBOARDING_STATES_PAST_BANK_ACCOUNT = ("Mobile App Enrolment", "Completed", "Cancelled")
-
-    progress_wf_list = {
-        "Draft": 0,
-        "Open Request": 30,
-        "Processing Bank Account Opening": 70,
-        "Rejected by Accounts": 100,
-        "Active Account": 100,
-        "Inactive Account": 100,
-    }
-
-    # Single lightweight read instead of loading the full Onboard Employee document
-    oe_values = frappe.db.get_value(
-        "Onboard Employee",
-        doc.onboard_employee,
-        [
-            "workflow_state",
-            "bank_account",
-            "bank_account_progress",
-            "bank_account_docstatus",
-            "bank_account_status",
-            "account_name",
-            "bank",
-            "salary_mode",
-        ],
-        as_dict=True,
-    )
-
-    if not oe_values:
-        return
-
-    # Onboarding already passed/completed the Bank Account stage, nothing to update
-    if oe_values.workflow_state in ONBOARDING_STATES_PAST_BANK_ACCOUNT:
-        return
-
-    new_values = {
-        "bank_account": doc.name,
-        "bank_account_progress": progress_wf_list.get(doc.workflow_state, oe_values.bank_account_progress),
-        "bank_account_docstatus": 2 if doc.workflow_state == "Rejected by Accounts" else 1,
-        "bank_account_status": doc.workflow_state,
-        "account_name": doc.account_name,
-        "bank": doc.bank,
-    }
-
-    advance = oe_values.workflow_state == "Duty Commencement" and oe_values.salary_mode == "Bank"
-
-    # Nothing changed, avoid an unnecessary document load, save and version entry
-    if not advance and all(oe_values.get(field) == value for field, value in new_values.items()):
-        return
-
-    oe = frappe.get_doc("Onboard Employee", doc.onboard_employee)
-    oe.update(new_values)
-    oe.save(ignore_permissions=True)
-
-    # db_set, not a workflow save: "Open Bank Account" is allowed to Onboarding Officer
-    # only, and this runs as whoever saved the Bank Account (e.g. a GR Operator via PACI).
-    if advance:
-        oe.db_set("workflow_state", "Bank Account")
-
-def notify_payroll_officer(doc):
-    try:
-        payroll_officer = frappe.db.get_single_value("HR and Payroll Additional Settings", 'payroll_officer')
-        if payroll_officer:
-            add_assignment({
-                    'doctype': doc.doctype,
-                    'name': doc.name,
-                    'assign_to': [payroll_officer],
-                    'description': (_("The Following Bank Acccount needs to be processed. Kindly, proceed with the action. ").format(doc.name))
-                })
-        else:
-            frappe.throw("Please add Payroll Officer in the HR and Payroll Additional Settings")
-    except:
-        frappe.log_error(message=frappe.get_traceback(), title="Error while sending notification of local transfer")
-
 
 def send_roster_report():
     # Enqueue roster report generation to background
