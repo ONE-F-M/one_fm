@@ -196,27 +196,46 @@ class TestEmployeeResignationWithdrawal(FrappeTestCase):
 
 		task = {"instance_name": "instance-1", "task_id": "submit_for_review"}
 		with patch.object(resignation_api, "ensure_own_employee"), patch.object(
-			resignation_api, "get_waiting_withdrawal_task", return_value=task
-		) as waiting, patch.object(resignation_api, "complete_withdrawal_task") as complete:
+			resignation_api, "get_waiting_task", side_effect=[task, None]
+		) as waiting, patch.object(resignation_api, "complete_waiting_task") as complete:
 			response = resignation_api.withdraw_resignation(
 				employee_id=self.employee.name, reason="Changed my mind"
 			)
 
 		self.assertEqual(response["status"], "success")
-		waiting.assert_called_once_with(response["name"], "Submit for Review")
+		waiting.assert_called_with("Employee Resignation Withdrawal", response["name"], "Submit for Review")
 		complete.assert_called_once_with(task, "Submit for Review")
 
 	def test_withdraw_resignation_refuses_when_the_task_cannot_be_found(self):
 		from one_fm.api.v1 import resignation as resignation_api
 
 		with patch.object(resignation_api, "ensure_own_employee"), patch.object(
-			resignation_api, "get_waiting_withdrawal_task", return_value=None
-		), patch.object(resignation_api, "complete_withdrawal_task") as complete:
+			resignation_api, "get_waiting_task", return_value=None
+		), patch.object(resignation_api, "complete_waiting_task") as complete:
 			with self.assertRaises(frappe.ValidationError) as context:
 				resignation_api.withdraw_resignation(employee_id=self.employee.name, reason="Changed my mind")
 
 		self.assertIn("could not be submitted for review", str(context.exception))
 		complete.assert_not_called()
+
+	def test_withdraw_resignation_shows_the_gate_message_when_the_task_comes_back(self):
+		from one_fm.api.v1 import resignation as resignation_api
+
+		task = {"instance_name": "instance-1", "task_id": "submit_for_review"}
+
+		def gate_sends_it_back(task, action):
+			name = frappe.db.get_value("Employee Resignation Withdrawal", {"employee": self.employee.name})
+			frappe.get_doc("Employee Resignation Withdrawal", name).add_comment(
+				"Comment", "This withdrawal needs fixing before it can move on:<br>- Select the Employee Resignation to withdraw."
+			)
+
+		with patch.object(resignation_api, "ensure_own_employee"), patch.object(
+			resignation_api, "get_waiting_task", return_value=task
+		), patch.object(resignation_api, "complete_waiting_task", side_effect=gate_sends_it_back):
+			with self.assertRaises(frappe.ValidationError) as context:
+				resignation_api.withdraw_resignation(employee_id=self.employee.name, reason="Changed my mind")
+
+		self.assertIn("Select the Employee Resignation to withdraw.", str(context.exception))
 
 
 def _make_user(email):

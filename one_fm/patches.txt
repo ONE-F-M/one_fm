@@ -616,7 +616,7 @@ one_fm.patches.v15_0.add_employee_occupational_sector #2026-09-27b WI-002745
 one_fm.patches.v15_0.backfill_employee_occupational_sector #2026-09-27b WI-002745
 one_fm.patches.v15_0.seed_quota_types #2026-09-23 WI-002775
 one_fm.patches.v15_0.recount_pam_licences_by_file_link #2026-10-27 WI-003407 count Pending By MOI onward
-one_fm.patches.v15_0.retire_employee_resignation_withdrawal_workflow #2026-12-03 WI-004965
+one_fm.patches.v15_0.retire_employee_resignation_withdrawal_workflow #2026-12-03
 one_fm.patches.v15_0.remove_client_interview_shortlist_assignment_rules #2026-10-05 WI-003086
 one_fm.patches.v15_0.remove_absence_case_hr_officer_assignment_rule #2026-10-05 WI-003076
 one_fm.patches.v15_0.remove_accommodation_leave_movement_assignment_rules #2026-10-05 WI-002762

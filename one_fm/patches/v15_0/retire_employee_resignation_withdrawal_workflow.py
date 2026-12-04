@@ -4,7 +4,7 @@ DOCTYPE = "Employee Resignation Withdrawal"
 
 
 def execute():
-	"""WI-004965: the Employee Resignation Withdrawal process now runs in Processa.
+	"""The Employee Resignation Withdrawal process now runs in Processa.
 
 	Switch off the Frappe workflow and the assignment rules it drove, and close the ToDos they left open.
 	"""
