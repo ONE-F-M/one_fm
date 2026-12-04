@@ -16,15 +16,23 @@ BANK_ACCOUNT_PROCESS = "Bank Account Lifecycle - v1"
 
 
 def start_bank_account_instances():
-	"""Start the Bank Account Lifecycle for every Employee account with no live instance.
+	"""Start the Bank Account Lifecycle for every open Employee account with no live instance.
 
 	Run once after the map is deployed: bench execute one_fm.api.doc_methods.bank_account.start_bank_account_instances
-	Safe to rerun. Active and Inactive accounts park on their waiting task; the rest take the Set Draft path.
+	Safe to rerun. Active, Inactive and rejected accounts are left out: their waiting task has a fixed
+	assignee, so each would put a ToDo on that user for good.
 	"""
 	from processa.processa_engine.instances.starting import start_process
 
 	started = 0
-	accounts = frappe.get_all("Bank Account", filters={"party_type": "Employee"}, pluck="name")
+	accounts = frappe.get_all(
+		"Bank Account",
+		filters={
+			"party_type": "Employee",
+			"workflow_state": ["not in", ["Active Account", "Inactive Account", "Rejected by Accounts"]],
+		},
+		pluck="name",
+	)
 	for name in accounts:
 		if frappe.db.exists(
 			"BPMN Process Instance",
