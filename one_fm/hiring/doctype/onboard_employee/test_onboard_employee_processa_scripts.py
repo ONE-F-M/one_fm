@@ -353,13 +353,13 @@ class TestCreateOnboardingRecordRules(FrappeTestCase):
 
 class TestInsertHelpers(FrappeTestCase):
 	def test_officer_check(self):
-		with patch("frappe.get_roles", return_value=["Onboarding Officer", "HR User"]), patch.object(frappe.session, "user", "officer@example.com"):
+		with patch("frappe.get_roles", return_value=["Onboarding Officer", "HR User"]), patch.dict(frappe.session, {"user": "officer@example.com"}):
 			utils.check_onboarding_officer()
-		with patch("frappe.get_roles", return_value=["HR User"]), patch.object(frappe.session, "user", "hr@example.com"):
+		with patch("frappe.get_roles", return_value=["HR User"]), patch.dict(frappe.session, {"user": "hr@example.com"}):
 			self.assertRaises(frappe.PermissionError, utils.check_onboarding_officer)
 
 	def test_helpers_refuse_a_user_without_the_role(self):
-		with patch("frappe.get_roles", return_value=["Employee"]), patch.object(frappe.session, "user", "someone@example.com"):
+		with patch("frappe.get_roles", return_value=["Employee"]), patch.dict(frappe.session, {"user": "someone@example.com"}):
 			self.assertRaises(frappe.PermissionError, utils.insert_onboarding_user, "A", "a@example.com", None, "a")
 			self.assertRaises(frappe.PermissionError, utils.insert_joining_day_shift_assignment, {})
 			self.assertRaises(frappe.PermissionError, utils.insert_joining_day_checkin, {})
@@ -367,7 +367,7 @@ class TestInsertHelpers(FrappeTestCase):
 	def test_user_is_inserted_for_an_officer_without_user_rights(self):
 		email = "onboarding-helper-test@example.com"
 		frappe.delete_doc_if_exists("User", email)
-		with patch("frappe.get_roles", return_value=["Onboarding Officer"]), patch.object(frappe.session, "user", "officer@example.com"):
+		with patch("frappe.get_roles", return_value=["Onboarding Officer"]), patch.dict(frappe.session, {"user": "officer@example.com"}):
 			name = utils.insert_onboarding_user("Helper", email, None, None)
 		self.assertEqual(name, email)
 		self.assertTrue(frappe.db.exists("User", email))
