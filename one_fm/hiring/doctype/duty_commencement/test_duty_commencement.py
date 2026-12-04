@@ -10,7 +10,7 @@ from one_fm.hiring.doctype.duty_commencement.duty_commencement import DutyCommen
 
 class TestDutyCommencement(unittest.TestCase):
 	def test_lifecycle_hooks_moved_to_the_process_map_are_gone(self):
-		# WI-005148: these now live in the Duty Commencement Lifecycle process map.
+		# The Duty Commencement Lifecycle map runs these now.
 		for name in ("after_insert", "on_update", "validate_submit", "validate_workflow", "on_cancel"):
 			self.assertNotIn(name, vars(DutyCommencement), name)
 
@@ -26,5 +26,5 @@ class TestDutyCommencement(unittest.TestCase):
 			self.assertIn(name, vars(DutyCommencement), name)
 
 	def test_auto_checkin_candidate_stays_until_its_caller_is_removed(self):
-		# onboard_employee.update_duty_commencement still calls it; WI-005146 removes that call.
+		# onboard_employee.update_duty_commencement still calls it.
 		self.assertIn("auto_checkin_candidate", vars(DutyCommencement))
