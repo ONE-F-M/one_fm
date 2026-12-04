@@ -66,6 +66,10 @@ if bpmn_id:
 		route = ""
 		errors.append("Resignation {0} has no Shift Category (Operations or T4). Ask HR to set it, then submit again.".format(doc.employee_resignation))
 
+	# The next task (Line Manager Approval or Supervisor Review) is assigned to the supervisor field.
+	if not doc.supervisor:
+		errors.append("Employee {0} has no supervisor (Reports To). Ask HR to set it, then submit again.".format(doc.employee))
+
 	result["route"] = route
 	result["valid"] = not errors
 	if errors:
@@ -132,6 +136,7 @@ class TestCheckSubmitGate(FrappeTestCase):
 		doc = frappe._dict(
 			name="HR-ERE-1", employee_resignation="HR-RES-1", adjustment_type="Extension",
 			extended_relieving_date=add_days(today(), 40), is_corporate=0, shift_category="Operations",
+			employee="HR-EMP-1", supervisor="sup@example.com",
 		)
 		doc.update(fields)
 		doc.add_comment = lambda *args: None
@@ -148,3 +153,6 @@ class TestCheckSubmitGate(FrappeTestCase):
 		self.assertFalse(self.gate(extended_relieving_date=None)["valid"])
 		self.assertFalse(self.gate(extended_relieving_date=add_days(today(), 20))["valid"])
 		self.assertFalse(self.gate(shift_category=None)["valid"])
+
+	def test_missing_supervisor_is_sent_back(self):
+		self.assertFalse(self.gate(supervisor=None)["valid"])
