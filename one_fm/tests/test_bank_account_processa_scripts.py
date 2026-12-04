@@ -54,40 +54,6 @@ if doc.onboard_employee:
 		if any(str(onboarding.get(field) or "") != str(value or "") for field, value in new_values.items()):
 			frappe.db.set_value("Onboard Employee", doc.onboard_employee, new_values)
 """,
-	"Assign Bank Account Step": """# Picks the assignee of the next Bank Account task from the state.
-# - Draft, new account: the user of the active Process Task "Assigning Bank Account Creation Task"
-#   (was the Assignment Rule "Action Draft - HR User", Based on Process Task).
-# - Draft (existing account), Open Request, Processing: the Payroll Officer in
-#   HR and Payroll Additional Settings (was one_fm.utils.notify_payroll_officer).
-# - Active and Inactive: every Payroll Operator, with no ToDo, because the account waits there for good.
-doc.reload()
-result["assigned_user"] = ""
-result["assigned_role"] = ""
-state = doc.workflow_state
-
-if state == "Draft" and doc.new_account:
-	user = frappe.db.get_value(
-		"Process Task",
-		{"erp_document": "Bank Account", "task": "Assigning Bank Account Creation Task", "is_active": 1},
-		"employee_user",
-	)
-	if user:
-		result["assigned_user"] = user
-	else:
-		result["assigned_role"] = "Onboarding Officer"
-elif state in ("Draft", "Open Request", "Processing Bank Account Opening"):
-	officer = frappe.db.get_single_value("HR and Payroll Additional Settings", "payroll_officer")
-	if officer:
-		result["assigned_user"] = officer
-	else:
-		frappe.log_error(
-			title="Bank Account: no Payroll Officer",
-			message="Set the Payroll Officer in HR and Payroll Additional Settings. {0} was opened to every Payroll Operator.".format(doc.name),
-		)
-		result["assigned_role"] = "Payroll Operator"
-else:
-	result["assigned_role"] = "Payroll Operator"
-""",
 }
 
 
@@ -168,39 +134,3 @@ class TestSyncBankAccountState(FrappeTestCase):
 		for state in ("Mobile App Enrolment", "Completed", "Cancelled"):
 			onboarding = frappe._dict(workflow_state=state)
 			self.assertEqual(self.sync(account(workflow_state="Open Request", onboard_employee="OE-1"), onboarding), [])
-
-
-class TestAssignBankAccountStep(FrappeTestCase):
-	def assign(self, doc, process_task_user=None, payroll_officer=None):
-		with patch("frappe.db.get_value", return_value=process_task_user), patch(
-			"frappe.db.get_single_value", return_value=payroll_officer
-		), patch("frappe.log_error") as log_error:
-			result = run("Assign Bank Account Step", doc)
-		return result, log_error
-
-	def test_new_draft_goes_to_process_task_user(self):
-		result, _ = self.assign(account(new_account=1), process_task_user="hr@example.com")
-		self.assertEqual((result["assigned_user"], result["assigned_role"]), ("hr@example.com", ""))
-
-	def test_new_draft_without_process_task_goes_to_onboarding_officer_role(self):
-		result, _ = self.assign(account(new_account=1))
-		self.assertEqual((result["assigned_user"], result["assigned_role"]), ("", "Onboarding Officer"))
-
-	def test_payroll_steps_go_to_payroll_officer(self):
-		for doc in (
-			account(new_account=0),
-			account(workflow_state="Open Request", new_account=1),
-			account(workflow_state="Processing Bank Account Opening", new_account=1),
-		):
-			result, _ = self.assign(doc, payroll_officer="payroll@example.com")
-			self.assertEqual((result["assigned_user"], result["assigned_role"]), ("payroll@example.com", ""))
-
-	def test_no_payroll_officer_falls_back_to_role_and_logs(self):
-		result, log_error = self.assign(account(workflow_state="Open Request"))
-		self.assertEqual((result["assigned_user"], result["assigned_role"]), ("", "Payroll Operator"))
-		log_error.assert_called_once()
-
-	def test_active_and_inactive_are_role_only(self):
-		for state in ("Active Account", "Inactive Account"):
-			result, _ = self.assign(account(workflow_state=state), payroll_officer="payroll@example.com")
-			self.assertEqual((result["assigned_user"], result["assigned_role"]), ("", "Payroll Operator"))
