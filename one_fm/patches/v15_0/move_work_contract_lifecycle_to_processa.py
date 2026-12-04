@@ -47,9 +47,9 @@ def backfill():
 			{"context_doctype": DOCTYPE, "context_docname": name, "status": ["!=", "Cancelled"]},
 		):
 			continue
-		frappe.db.savepoint("work_contract_backfill")
+		frappe.db.commit()  # processa commits when it halts an instance, so a savepoint does not survive  # nosemgrep
 		try:
 			start_process(MODEL, DOCTYPE, name)
 		except Exception:
-			frappe.db.rollback(save_point="work_contract_backfill")
+			frappe.db.rollback()
 			frappe.log_error(title=f"Work Contract backfill failed for {name}", message=frappe.get_traceback())
