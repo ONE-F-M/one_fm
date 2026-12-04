@@ -86,6 +86,46 @@ def make_employee_from_job_offer(source_name, target_doc=None):
 	}, target_doc, set_missing_values)
 	return doc
 
+ONBOARDING_OFFICER = "Onboarding Officer"
+
+
+def check_onboarding_officer():
+	"""Refuse anyone who is not an Onboarding Officer; the insert helpers below skip permissions."""
+	if frappe.session.user != "Administrator" and ONBOARDING_OFFICER not in frappe.get_roles():
+		frappe.throw(_("Only an Onboarding Officer can do this."), frappe.PermissionError)
+
+
+def insert_onboarding_user(first_name, email, role_profile, username):
+	"""Insert the new employee's User for the map script Create Onboarding Record; returns the name."""
+	check_onboarding_officer()
+	user = frappe.new_doc("User")
+	user.first_name = first_name
+	user.email = email
+	user.role_profile_name = role_profile
+	user.username = username
+	user.save(ignore_permissions=True)
+	return user.name
+
+
+def insert_joining_day_shift_assignment(values):
+	"""Insert and submit the joining-day Shift Assignment for Create Onboarding Record; returns the name."""
+	check_onboarding_officer()
+	shift_assignment = frappe.new_doc("Shift Assignment")
+	shift_assignment.update(values)
+	shift_assignment.save(ignore_permissions=True)
+	shift_assignment.submit()
+	return shift_assignment.name
+
+
+def insert_joining_day_checkin(values):
+	"""Insert the joining-day Employee Checkin for Create Onboarding Record; returns the name."""
+	check_onboarding_officer()
+	checkin = frappe.new_doc("Employee Checkin")
+	checkin.update(values)
+	checkin.save(ignore_permissions=True)
+	return checkin.name
+
+
 def set_map_job_applicant_details(target, job_applicant_id, job_applicant=False):
 	if not job_applicant:
 		job_applicant = frappe.get_doc('Job Applicant', job_applicant_id)
@@ -683,15 +723,7 @@ def create_onboarding_from_job_offer(job_offer):
 				o_employee.tools_needed_for_work = tools_needed_for_work
 
 			o_employee.save(ignore_permissions=True)
-
-			# Create an assignment to this Onboard Employee document for the Onboarding Officer selected in the Job Offer
-			args = {
-				'assign_to': [job_offer.onboarding_officer],
-				'doctype': o_employee.doctype,
-				'name': o_employee.name,
-				'description': _('Employee Onboarding'),
-			}
-			assign_to.add(args)
+			# The Onboard Employee Lifecycle process assigns the Onboarding Officer.
 			assign_to.close_all_assignments(job_offer.doctype, job_offer.name)
 
 @frappe.whitelist()
@@ -793,22 +825,6 @@ def create_leave_policy(leave_policy_assignments):
 		except Exception as e:
 			frappe.log_error(message=frappe.get_traceback(), title="Error while creating leave policy assignment")
 			continue
-
-def update_onboarding_doc_workflow_sate(doc):
-	onboard_employee_id = False
-	if doc.doctype == 'Employee':
-		onboard_employee_id = frappe.db.exists('Onboard Employee', {'employee': doc.name, 'docstatus': 1})
-	elif frappe.get_meta(doc.doctype).has_field("onboard_employee") and doc.onboard_employee:
-		onboard_employee_id = doc.onboard_employee
-	if onboard_employee_id:
-		onboard_employee = frappe.get_doc('Onboard Employee', onboard_employee_id)
-		if doc.doctype == 'Work Contract':
-			onboard_employee.workflow_state = 'Work Contract'
-		if doc.doctype == 'Duty Commencement':
-			onboard_employee.workflow_state = 'Duty Commencement'
-		if doc.doctype == 'Employee' and onboard_employee.workflow_state == 'Bank Account' and doc.enrolled:
-			onboard_employee.workflow_state = 'Mobile App Enrolment'
-		onboard_employee.save(ignore_permissions=True)
 
 @frappe.whitelist()
 def get_interview_question_set(interview_round):
