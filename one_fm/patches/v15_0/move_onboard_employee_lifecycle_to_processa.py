@@ -51,20 +51,32 @@ def start_open_onboardings():
 			"docstatus": ["<", 2],
 			"creation": [">=", STARTED_SINCE],
 		},
-		pluck="name",
+		fields=["name", "job_offer"],
+	)
+	# A cancelled Job Offer link fails every save of the onboarding, so the map cannot move it.
+	cancelled = set(
+		frappe.get_all(
+			"Job Offer",
+			filters={"name": ["in", [d.job_offer for d in names if d.job_offer] or [""]], "docstatus": 2},
+			pluck="name",
+		)
 	)
 	started = 0
-	for name in names:
+	for d in names:
+		name = d.name
+		if d.job_offer in cancelled:
+			print(f"Skipped {name}: its Job Offer {d.job_offer} is cancelled.")
+			continue
 		if frappe.db.exists(
 			"BPMN Process Instance",
 			{"context_doctype": DOCTYPE, "context_docname": name, "status": ["!=", "Cancelled"]},
 		):
 			continue
-		frappe.db.savepoint("onboarding_start")
+		frappe.db.commit()  # processa commits when it halts an instance, so a savepoint does not survive  # nosemgrep
 		try:
 			start_process(MODEL, DOCTYPE, name)
 			started += 1
 		except Exception:
-			frappe.db.rollback(save_point="onboarding_start")
+			frappe.db.rollback()
 			frappe.log_error(title=f"Onboard Employee start failed for {name}", message=frappe.get_traceback())
 	print(f"Started {started} of {len(names)} open onboardings.")
