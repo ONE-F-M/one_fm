@@ -301,9 +301,13 @@ def withdraw_resignation(
 
             handle_attachment_internal(withdrawal, withdrawal, att_data, "resignation_withdrawal_letter")
 
-        # Advance from Draft to Pending Supervisor now that the letter is attached
+        # The Employee Resignation Withdrawal process opened a Draft task for the owner on insert;
+        # completing it with Submit for Review moves the withdrawal on to the approvers.
         withdrawal.reload()
-        apply_workflow(withdrawal, "Submit for Review")
+        task = get_waiting_withdrawal_task(withdrawal.name, "Submit for Review")
+        if not task:
+            frappe.throw(_("Withdrawal {0} was saved as a draft but could not be submitted for review.").format(withdrawal.name))
+        complete_withdrawal_task(task, "Submit for Review")
 
         # Notify offboarding officer
         try:
@@ -324,6 +328,25 @@ def withdraw_resignation(
     except Exception as e:
         frappe.log_error("Withdrawal Error", frappe.get_traceback())
         frappe.throw(str(e), frappe.ValidationError)
+
+
+def get_waiting_withdrawal_task(withdrawal_id: str, action: str):
+    """The Processa task of a withdrawal the session user can action with `action`, or None."""
+    from processa.api.instances import get_active_bpmn_tasks
+
+    return next(
+        (
+            task for task in get_active_bpmn_tasks("Employee Resignation Withdrawal", withdrawal_id)
+            if task.get("can_action") and any(d.get("action") == action for d in task.get("task_actions_detail") or [])
+        ),
+        None,
+    )
+
+
+def complete_withdrawal_task(task: dict, action: str):
+    from processa.api.instances import complete_task
+
+    return complete_task(task["instance_name"], task["task_id"], frappe.as_json({"action": action}))
 
 
 @frappe.whitelist()
