@@ -21,7 +21,9 @@ SCRIPTS = {
 # run both reach it. get_contract_invoice_items is the Sales Invoice "Get Items From > Contracts" rule.
 # The two are kept apart on purpose: their quantity logic is not the same.
 #
-# The daily run (inside `if bpmn_id:`) runs daily. For every Active contract whose Invoice Submission
+# The daily run starts at the map's timer. The timer sweep stops after 5 minutes, so the map pass only
+# queues this same script on the long queue; the queued pass has in_background set and bills.
+# For every Active contract whose Invoice Submission
 # Due Date is today (or End of Month on the month's last day), generates the Sales Invoice(s) for the
 # Invoice Submission Month: the current month, or the previous month when the contract says so.
 # Invoice Frequency, as the old 03:12 job read it: Monthly (or blank) bills on every due date.
@@ -790,22 +792,38 @@ def bill_due_contracts(result):
 		if frappe.db.exists("Sales Invoice", for_period) or frappe.db.exists("Sales Invoice", this_month):
 			skipped.append(contract.name)
 			continue
+		# Commit per contract, so a contract that fails halfway (one quarter month) leaves no invoice.
 		try:
+			names = []
 			for month in months:
 				invoices = generate_sales_invoice(frappe.get_doc("Contracts", contract.name), month.month, month.year)
 				if not isinstance(invoices, list):
 					invoices = [invoices]
-				created += [d.name for d in invoices if d]
+				names += [d.name for d in invoices if d]
+			frappe.db.commit()
+			created += names
 		except Exception:
+			frappe.db.rollback()
 			failed.append(contract.name)
 			frappe.log_error(title="Contracts Invoice: " + contract.name, message=frappe.get_traceback())
+			frappe.db.commit()
 	result["created"] = created
 	result["failed"] = failed
 	result["skipped"] = skipped
 
 
-if bpmn_id:
+if task_data.get("in_background"):
 	bill_due_contracts(result)
+elif bpmn_id:
+	frappe.enqueue(
+		"one_fm.grd.processa.run_server_script_in_background",
+		queue="long",
+		timeout=3600,
+		job_id="Generate Due Contract Invoices",
+		deduplicate=True,
+		script_name="Generate Due Contract Invoices",
+	)
+	result["queued"] = True
 """,
 }
 
@@ -815,23 +833,6 @@ def load(script_name):
 	namespace = {"frappe": frappe, "doc": frappe._dict(), "task_data": {}, "result": {}, "bpmn_id": ""}
 	exec(SCRIPTS[script_name], namespace)
 	return namespace
-
-
-def run(script_name, doc, **task_data):
-	"""Run a script the way the Processa engine does and return its result."""
-	result = {}
-	namespace = {
-		"frappe": frappe,
-		"doc": doc,
-		"task_data": task_data,
-		"result": result,
-		"context_doctype": "Contracts",
-		"context_docname": doc.name,
-		"bpmn_id": "test",
-	}
-	with patch("frappe.msgprint"):
-		exec(SCRIPTS[script_name], namespace)
-	return result
 
 
 class TestSiteScripts(FrappeTestCase):
@@ -882,9 +883,11 @@ class TestGenerateDueContractInvoices(FrappeTestCase):
 		result = {}
 		with patch("frappe.utils.getdate", side_effect=lambda d=None: getdate(d) if d else getdate(today)), \
 				patch("frappe.get_all", return_value=rows), patch("frappe.db.exists", side_effect=exists), \
-				patch("frappe.get_doc", side_effect=lambda dt, n: FakeContract(n, n in failing)), patch("frappe.log_error") as log:
+				patch("frappe.get_doc", side_effect=lambda dt, n: FakeContract(n, n in failing)), patch("frappe.log_error") as log, \
+				patch("frappe.db.commit") as commit, patch("frappe.db.rollback") as rollback:
 			namespace["bill_due_contracts"](result)
 		self.exists_calls = exists_calls
+		self.commit, self.rollback = commit, rollback
 		return result, FakeContract.calls, log
 
 	def test_bills_contracts_due_today_for_their_month(self):
@@ -908,6 +911,44 @@ class TestGenerateDueContractInvoices(FrappeTestCase):
 		self.assertEqual(result["failed"], ["A"])
 		self.assertEqual(result["created"], ["SINV-B"])
 		self.assertEqual(log.call_count, 1)
+		self.assertEqual(self.rollback.call_count, 1)
+
+	def test_a_quarter_that_fails_halfway_keeps_no_invoice(self):
+		def second_month_fails(contract, month, year, attendance_based_on="Attendance Status"):
+			if month == 2:
+				raise frappe.ValidationError("Post Schedule missing")
+			return frappe._dict(name=f"SINV-{month}")
+
+		FakeContract.calls = []
+		namespace = load("Generate Due Contract Invoices")
+		namespace["generate_sales_invoice"] = second_month_fails
+		result = {}
+		row = frappe._dict(name="Q", due_date="10", month_of_invoice="Current Month", invoice_frequency="Quarterly", start_date=getdate("2026-01-10"))
+		with patch("frappe.utils.getdate", side_effect=lambda d=None: getdate(d) if d else getdate("2026-03-10")), \
+				patch("frappe.get_all", return_value=[row]), patch("frappe.db.exists", return_value=False), \
+				patch("frappe.get_doc", side_effect=lambda dt, n: FakeContract(n)), patch("frappe.log_error"), \
+				patch("frappe.db.commit"), patch("frappe.db.rollback") as rollback:
+			namespace["bill_due_contracts"](result)
+		rollback.assert_called_once()
+		self.assertEqual(result["created"], [])
+		self.assertEqual(result["failed"], ["Q"])
+
+	def test_the_map_pass_only_queues_the_run(self):
+		namespace = {"frappe": frappe, "doc": frappe._dict(), "task_data": {}, "result": {}, "bpmn_id": "generate"}
+		with patch("frappe.enqueue") as enqueue, patch("frappe.get_all") as get_all:
+			exec(SCRIPTS["Generate Due Contract Invoices"], namespace)
+		get_all.assert_not_called()
+		self.assertEqual(enqueue.call_args.kwargs["script_name"], "Generate Due Contract Invoices")
+		self.assertTrue(namespace["result"]["queued"])
+
+	def test_the_queued_pass_bills_without_a_bpmn_id(self):
+		# run_server_script_in_background passes no bpmn_id; the script must not read it there.
+		namespace = {"frappe": frappe, "doc": frappe._dict(), "task_data": {"in_background": True}, "result": {}}
+		with patch("frappe.get_all", return_value=[]) as get_all, patch("frappe.enqueue") as enqueue:
+			exec(SCRIPTS["Generate Due Contract Invoices"], namespace)
+		get_all.assert_called_once()
+		enqueue.assert_not_called()
+		self.assertEqual(namespace["result"]["created"], [])
 
 	def test_monthly_and_blank_frequency_bill_every_due_date_yearly_does_not(self):
 		_r, calls, _l = self.generate("2026-11-05", [("A", "5", "Current Month", "Monthly"), ("B", "5", "Current Month", ""), ("C", "5", "Current Month", "Yearly")])
@@ -1020,7 +1061,7 @@ class TestControllersAreThinTriggers(FrappeTestCase):
 		with patch("one_fm.one_fm.processa_rules.site_rules", return_value={"get_contract_invoice_items": function}), \
 				patch("frappe.has_permission", return_value=True) as permitted:
 			result = get_contract_invoice_items("K", "November", 2026, "Working Hours")
-		permitted.assert_called_once_with("Contracts", "read", throw=True)
+		permitted.assert_called_once_with("Contracts", "read", doc="K", throw=True)
 		function.assert_called_once_with("K", "November", 2026, "Working Hours")
 		self.assertEqual(result, {"items": []})
 
@@ -1042,6 +1083,12 @@ class TestControllersAreThinTriggers(FrappeTestCase):
 		from one_fm.operations.doctype.contracts import contracts
 
 		self.assertFalse(hasattr(contracts, "get_si_contracts_items"))
+
+	def test_the_moved_billing_helpers_are_gone_from_python(self):
+		from one_fm.operations.doctype.contracts import contracts
+
+		for name in ("get_billable_quantity_for_item", "get_post_schedules_for_item", "get_post_name_for_item"):
+			self.assertFalse(hasattr(contracts, name), name)
 
 
 class TestGeneratorSavesOnce(FrappeTestCase):
