@@ -1,7 +1,7 @@
 // Copyright (c) 2026, ONE FM and contributors
 // For license information, please see license.txt
 
-// Mirrors NOTICE_PERIOD_DAYS in employee_resignation.py
+// Preview only; the save sets the dates from the "Resignation — Rules" Server Script.
 const NOTICE_PERIOD_DAYS = 90;
 
 // Mirrors REVIEW_STATES in employee_resignation.py
@@ -25,10 +25,6 @@ const STAGE_REMARKS_SECTION_LABELS = {
 	"Pending Project Manager": "Project Manager Remarks",
 };
 
-function _has_step_remarks(frm) {
-	return !!(frm.doc.negotiation_remarks && frm.doc.performance_remarks && frm.doc.complaints_remarks);
-}
-
 // Section Break labels are baked into the DOM once at render time -- Frappe's
 // own set_df_property/refresh_field never re-render a section's heading text,
 // so update the section-head element directly.
@@ -49,7 +45,7 @@ frappe.ui.form.on("Employee Resignation", {
 		load_resignation_autocomplete_options(frm);
 		frm.trigger('update_operational_impact_visibility');
 
-		// Shown before the first save; the server sets both dates from NOTICE_PERIOD_DAYS.
+		// Shown before the first save; the save sets both dates from "Resignation — Rules".
 		if (frm.doc.__islocal) {
 			frm.set_value("resignation_initiation_date", frappe.datetime.get_today());
 			frm.set_value("relieving_date", frappe.datetime.add_days(frappe.datetime.get_today(), NOTICE_PERIOD_DAYS));
