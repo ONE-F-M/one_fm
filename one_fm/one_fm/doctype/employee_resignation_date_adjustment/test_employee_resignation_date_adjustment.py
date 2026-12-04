@@ -258,7 +258,7 @@ class TestEmployeeResignationDateAdjustment(FrappeTestCase):
 			response = resignation_api.extend_resignation(
 				employee_id=self.employee.name,
 				resignation_id=self.resignation.name,
-				extended_date=self.extended_relieving_date,
+				extended_date=str(self.extended_relieving_date),
 			)
 
 		self.assertEqual(response["status"], "success")
