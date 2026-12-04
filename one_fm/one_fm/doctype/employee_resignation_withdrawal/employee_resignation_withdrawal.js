@@ -42,16 +42,6 @@ frappe.ui.form.on("Employee Resignation Withdrawal", {
 				});
 		}
 
-		// Bring the standard workflow button to the front
-		setTimeout(() => {
-			if (frm.page.custom_buttons) {
-				let btn = frm.page.custom_buttons['Submit to Supervisor'];
-				if (btn) {
-					frm.page.change_custom_button_type('Submit to Supervisor', null, 'primary');
-				}
-			}
-		}, 200);
-
 		if (!frm.doc.__islocal && frm.doc.employee) {
 			frm.remove_custom_button(__('Employee Exit Tab'), __('Employee Profiles'));
 			frm.add_custom_button(__('Employee Exit Tab'), function() {
@@ -91,7 +81,11 @@ frappe.ui.form.on("Employee Resignation Withdrawal", {
 			frappe.db.get_value('Employee Resignation', frm.doc.employee_resignation, 'shift_working')
 			.then(r => {
 				let is_shift_worker = r.message ? cint(r.message.shift_working) : 0;
-				frm.set_value('is_corporate', is_shift_worker ? 0 : 1);
+				// Only on a new doc: setting it on every refresh dirties the form
+				// and hides the Processa buttons.
+				if (frm.is_new()) {
+					frm.set_value('is_corporate', is_shift_worker ? 0 : 1);
+				}
 				// Corporate hires have no Project Manager step -- their "Supervisor"
 				// is really their Line Manager, the sole final approver.
 				frm.set_df_property('supervisor', 'label', is_shift_worker ? __('Supervisor') : __('Line Manager'));
@@ -110,53 +104,5 @@ frappe.ui.form.on("Employee Resignation Withdrawal", {
 	        });
 	        frappe.validated = false;
 	    }
-	},
-
-	before_workflow_action: function(frm) {
-		if (!frm.doc.reason || !frm.doc.resignation_withdrawal_letter) {
-			frappe.msgprint({
-				title: __('Missing Elements'),
-				message: __('You must provide both a Reason and a Withdrawal Letter to formally proceed.'),
-				indicator: 'red'
-			});
-
-			// Absolute guarantee to unlock the Frappe UI freeze right after Promise rejection
-			setTimeout(() => {
-				frappe.dom.unfreeze();
-			}, 100);
-
-			return Promise.reject("Missing Elements");
-		}
-
-		// Reason for Rejection is only displayed once the doc is already Rejected,
-		// so ask for it here -- apply_workflow saves the doc we send, reason included.
-		if (frm.selected_workflow_action === "Reject" && !frm.doc.reason_for_rejection) {
-			return new Promise((resolve, reject) => {
-				let submitted = false;
-				let dialog = new frappe.ui.Dialog({
-					title: __("Reject Withdrawal"),
-					fields: [{
-						fieldname: "reason_for_rejection",
-						fieldtype: "Small Text",
-						label: __("Reason for Rejection"),
-						reqd: 1
-					}],
-					primary_action_label: __("Reject"),
-					primary_action: (values) => {
-						submitted = true;
-						frm.doc.reason_for_rejection = values.reason_for_rejection;
-						dialog.hide();
-						resolve();
-					}
-				});
-				dialog.onhide = () => {
-					if (!submitted) {
-						frappe.dom.unfreeze();
-						reject("Rejection Cancelled");
-					}
-				};
-				dialog.show();
-			});
-		}
 	}
 });

@@ -8,11 +8,24 @@ from unittest.mock import patch
 from frappe.model.document import Document
 from frappe.tests.utils import FrappeTestCase
 
+from one_fm.one_fm.doctype.employee_resignation_withdrawal.test_employee_resignation_withdrawal_processa_scripts import (
+	CHECK_SUBMIT,
+	ensure_server_script,
+)
+
+
 class TestEmployeeResignationWithdrawal(FrappeTestCase):
 	def setUp(self):
 		emp_name = _make_employee("test_erw_employee@example.com", "Test ERW Employee")
 		self.employee = frappe.get_doc("Employee", emp_name)
-		
+
+		# The replacement-PMR rule is read from the process map's Server Script, so the site needs it.
+		# Its approval is a deployment step of the process import, not what these tests cover.
+		approval = patch("processa.processa_engine.engine._check_script_permissions")
+		approval.start()
+		self.addCleanup(approval.stop)
+		ensure_server_script()
+
 		# Create an Employee Resignation
 		self.resignation = frappe.get_doc({
 			"doctype": "Employee Resignation",
@@ -23,43 +36,39 @@ class TestEmployeeResignationWithdrawal(FrappeTestCase):
 			"status": "Pending",
 			"relieving_date": frappe.utils.add_days(frappe.utils.today(), 30)
 		}).insert()
-		
+
 	def tearDown(self):
 		frappe.db.rollback()
 
-	def test_validate_rejection_reason_missing(self):
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Test",
-			"resignation_withdrawal_letter": "/files/test.txt"
-		}).insert()
-		_submit_for_review(erw)
-
-		# Change state without giving reason
-		erw.workflow_state = "Rejected"
+	def test_a_save_without_the_check_submit_script_is_refused(self):
+		frappe.delete_doc("Server Script", CHECK_SUBMIT, force=True)
 
 		with self.assertRaises(frappe.ValidationError) as context:
-			erw.save()
+			frappe.get_doc({
+				"doctype": "Employee Resignation Withdrawal",
+				"employee_resignation": self.resignation.name,
+				"reason": "Changed my mind",
+			}).insert()
 
-		self.assertTrue("Please provide Reason for Rejection" in str(context.exception))
+		self.assertIn(
+			"Server Script Resignation Withdrawal — Check Submit is missing. "
+			"Import the Employee resignation withdrawal process configuration.",
+			str(context.exception),
+		)
 
-	def test_validate_rejection_reason_provided(self):
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Test",
-			"resignation_withdrawal_letter": "/files/test.txt"
-		}).insert()
-		_submit_for_review(erw)
+	def test_a_completed_replacement_pmr_blocks_the_withdrawal(self):
+		with patch(
+			"one_fm.one_fm.processa_rules.site_rules",
+			return_value={"blocking_pmr": lambda resignation: "PMR-0001"},
+		):
+			with self.assertRaises(frappe.ValidationError) as context:
+				frappe.get_doc({
+					"doctype": "Employee Resignation Withdrawal",
+					"employee_resignation": self.resignation.name,
+					"reason": "Changed my mind",
+				}).insert()
 
-		# Change state and provide reason
-		erw.workflow_state = "Rejected"
-		erw.reason_for_rejection = "Not a valid reason"
-
-		# Should not raise any error
-		erw.save()
-		self.assertEqual(erw.workflow_state, "Rejected")
+		self.assertIn("Cannot withdraw resignation because the replacement Project Manpower Request (PMR-0001)", str(context.exception))
 
 	def test_a_supervisor_cannot_raise_a_withdrawal_for_their_employee(self):
 		# Supervisors hold "Employee", which the DocType grants create.
@@ -126,207 +135,6 @@ class TestEmployeeResignationWithdrawal(FrappeTestCase):
 				finally:
 					frappe.session.user = original
 
-	def test_process_withdrawal_approval(self):
-		# Create a PMR tied to the resignation if the doctype exists
-		pmr = None
-		if frappe.db.exists("DocType", "Project Manpower Request"):
-			pmr = frappe.get_doc({
-				"doctype": "Project Manpower Request",
-				"employee_resignation": self.resignation.name,
-				"project": _get_or_create_project("Test ERW Project", self.employee.company),
-				"title": "Test PMR"
-			}).insert(ignore_mandatory=True)
-
-		# Set an initial relieving date on the employee to verify it gets cleared
-		frappe.db.set_value("Employee", self.employee.name, "relieving_date", frappe.utils.today())
-
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Changed my mind",
-			"resignation_withdrawal_letter": "/files/test.txt"
-		}).insert()
-		_submit_for_review(erw)
-
-		# Operations branch: Supervisor forwards straight to Project Manager, no
-		# separate "Accepted by Supervisor" state anymore.
-		erw.workflow_state = "Pending Project Manager"
-		erw.save()
-
-		# Trigger withdrawal approval
-		erw.workflow_state = "Approved"
-		erw.save()
-
-		# Assertions
-		self.employee.reload()
-		self.resignation.reload()
-
-		self.assertEqual(self.resignation.status, "Withdrawn")
-		if frappe.db.has_column("Employee Resignation", "workflow_state"):
-			self.assertEqual(self.resignation.workflow_state, "Withdrawn")
-		
-		self.assertIsNone(self.employee.relieving_date)
-		
-		if pmr:
-			pmr.reload()
-			self.assertEqual(pmr.status, "Withdrawn")
-			if frappe.db.has_column("Project Manpower Request", "workflow_state"):
-				self.assertEqual(pmr.workflow_state, "Withdrawn")
-
-	def test_withdrawing_a_resignation_still_under_review_closes_its_tasks(self):
-		from frappe.desk.form.assign_to import add as add_assignment
-
-		reviewer = _make_user("test_erw_pending_reviewer@example.com")
-		add_assignment(
-			{"assign_to": [reviewer], "doctype": "Employee Resignation", "name": self.resignation.name}
-		)
-
-		erw = frappe.get_doc(
-			{
-				"doctype": "Employee Resignation Withdrawal",
-				"employee_resignation": self.resignation.name,
-				"reason": "Changed my mind before approval",
-				"resignation_withdrawal_letter": "/files/test.txt",
-			}
-		).insert()
-		_submit_for_review(erw)
-		erw.workflow_state = "Pending Project Manager"
-		erw.save()
-		erw.workflow_state = "Approved"
-		erw.save()
-
-		self.assertEqual(frappe.db.get_value("Employee Resignation", self.resignation.name, "workflow_state"), "Withdrawn")
-		self.assertFalse(
-			frappe.db.exists(
-				"ToDo",
-				{"reference_type": "Employee Resignation", "reference_name": self.resignation.name, "status": "Open"},
-			)
-		)
-
-	def test_approval_withdraws_pmr_waiting_for_recruiter(self):
-		pmr = frappe.get_doc({
-			"doctype": "Project Manpower Request",
-			"employee_resignation": self.resignation.name,
-			"reason": "Exit",
-			"count": 1,
-			"project_allocation": self.employee.project,
-			"designation": self.employee.designation,
-			"title": "Test PMR Awaiting Recruiter",
-		}).insert()
-		pmr.workflow_state = "Awaiting Recruiter Approval"
-		pmr.save()
-		frappe.db.set_value("Employee", self.employee.name, "relieving_date", frappe.utils.today())
-
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Changed my mind",
-			"resignation_withdrawal_letter": "/files/test.txt",
-		}).insert()
-		_submit_for_review(erw)
-		erw.workflow_state = "Pending Project Manager"
-		erw.save()
-		erw.workflow_state = "Approved"
-		erw.save()
-
-		pmr.reload()
-		self.assertEqual(pmr.workflow_state, "Withdrawn")
-		withdrawn_qty = sum(row.qty for row in pmr.fulfillment_actions if row.action_type == "Resignation Withdrawal")
-		self.assertEqual(withdrawn_qty, 1)
-		self.assertEqual(frappe.db.get_value("Employee Resignation", self.resignation.name, "workflow_state"), "Withdrawn")
-		self.assertIsNone(frappe.db.get_value("Employee", self.employee.name, "relieving_date"))
-
-	def test_withdrawal_blocked_when_pmr_completed(self):
-		if frappe.db.exists("DocType", "Project Manpower Request"):
-			pmr = frappe.get_doc({
-				"doctype": "Project Manpower Request",
-				"employee_resignation": self.resignation.name,
-				"project": _get_or_create_project("Test ERW Project", self.employee.company),
-				"title": "Test PMR"
-			}).insert(ignore_mandatory=True)
-			# Set directly rather than via save(): a new PMR's workflow_state must
-			# start at that workflow's states[0], same constraint as Withdrawal's
-			# own workflow -- bypass to simulate an already-completed PMR.
-			pmr.db_set("workflow_state", "Completed", update_modified=False)
-
-			erw = frappe.get_doc({
-				"doctype": "Employee Resignation Withdrawal",
-				"employee_resignation": self.resignation.name,
-				"reason": "Changed my mind",
-				"resignation_withdrawal_letter": "/files/test.txt",
-			})
-
-			with self.assertRaises(frappe.ValidationError) as context:
-				erw.validate()
-
-			self.assertTrue("Cannot withdraw resignation because the replacement Project Manpower Request" in str(context.exception))
-
-	def test_blocks_second_active_withdrawal(self):
-		frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Changed my mind",
-			"resignation_withdrawal_letter": "/files/test.txt",
-		}).insert()
-
-		second = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Changed my mind again",
-			"resignation_withdrawal_letter": "/files/test2.txt",
-		})
-
-		with self.assertRaises(frappe.ValidationError) as context:
-			second.insert()
-
-		self.assertTrue("still in progress" in str(context.exception))
-
-	def test_allows_new_withdrawal_after_previous_resolved(self):
-		first = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Changed my mind",
-			"resignation_withdrawal_letter": "/files/test.txt",
-		}).insert()
-
-		_submit_for_review(first)
-		first.workflow_state = "Rejected"
-		first.reason_for_rejection = "Not accepted"
-		first.save()
-
-		second = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Trying again",
-			"resignation_withdrawal_letter": "/files/test2.txt",
-		}).insert()
-
-		self.assertEqual(second.employee, self.employee.name)
-
-
-	def test_insert_lands_on_draft_without_reason_or_letter(self):
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-		}).insert()
-
-		self.assertEqual(erw.workflow_state, "Draft")
-		self.assertFalse(erw.reason)
-		self.assertFalse(erw.resignation_withdrawal_letter)
-
-	def test_submit_for_review_requires_reason_and_letter(self):
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-		}).insert()
-
-		erw.workflow_state = "Pending Supervisor"
-		with self.assertRaises(frappe.ValidationError) as context:
-			erw.save()
-
-		self.assertTrue("Reason and a Withdrawal Letter" in str(context.exception))
-
-
 	def test_approvers_follow_the_employee_current_record(self):
 		stale_user = _make_user("test_erw_stale_supervisor@example.com")
 		frappe.db.set_value("Employee Resignation", self.resignation.name, {
@@ -347,35 +155,6 @@ class TestEmployeeResignationWithdrawal(FrappeTestCase):
 
 		self.assertEqual(erw.supervisor, "test_erw_new_supervisor@example.com")
 		self.assertEqual(erw.project_manager, "test_erw_new_pm@example.com")
-
-
-	def test_daily_hand_over_moves_the_pending_step_to_the_current_supervisor(self):
-		from frappe.desk.form.assign_to import add
-		from one_fm.one_fm.doctype.employee_resignation.employee_resignation import hand_over_in_process_approvals
-
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Changed my mind",
-			"resignation_withdrawal_letter": "/files/test.txt",
-		}).insert()
-		_submit_for_review(erw)
-
-		stale_user = _make_user("test_erw_old_supervisor@example.com")
-		erw.db_set("supervisor", stale_user)
-		add({"assign_to": [stale_user], "doctype": erw.doctype, "name": erw.name, "description": "Approve"})
-
-		new_supervisor = _make_employee_with_user("test_erw_moved_supervisor@example.com", "Test ERW Moved Supervisor")
-		frappe.db.set_value("Employee", self.employee.name, "reports_to", new_supervisor)
-
-		hand_over_in_process_approvals()
-
-		self.assertEqual(frappe.db.get_value(erw.doctype, erw.name, "supervisor"), "test_erw_moved_supervisor@example.com")
-		open_todos = frappe.get_all("ToDo", filters={
-			"reference_type": erw.doctype, "reference_name": erw.name, "status": "Open",
-		}, pluck="allocated_to")
-		self.assertIn("test_erw_moved_supervisor@example.com", open_todos)
-		self.assertNotIn(stale_user, open_todos)
 
 	def test_approvers_fall_back_to_the_resignation_when_none_is_current(self):
 		resignation_user = _make_user("test_erw_resignation_approver@example.com")
@@ -412,91 +191,51 @@ class TestEmployeeResignationWithdrawal(FrappeTestCase):
 
 		self.assertEqual(erw.supervisor, approver)
 
-	def test_daily_hand_over_assigns_the_new_supervisor_when_the_old_one_had_no_task(self):
-		from one_fm.one_fm.doctype.employee_resignation.employee_resignation import hand_over_in_process_approvals
+	def test_withdraw_resignation_completes_the_submit_for_review_task(self):
+		from one_fm.api.v1 import resignation as resignation_api
 
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Changed my mind",
-			"resignation_withdrawal_letter": "/files/test.txt",
-		}).insert()
-		_submit_for_review(erw)
-		erw.db_set("supervisor", _make_user("test_erw_old_supervisor@example.com"))
-		frappe.db.set_value(
-			"ToDo", {"reference_type": erw.doctype, "reference_name": erw.name}, "status", "Closed"
-		)
-		new_supervisor = _make_employee_with_user("test_erw_moved_supervisor@example.com", "Test ERW Moved Supervisor")
-		frappe.db.set_value("Employee", self.employee.name, "reports_to", new_supervisor)
+		task = {"instance_name": "instance-1", "task_id": "submit_for_review"}
+		with patch.object(resignation_api, "ensure_own_employee"), patch.object(
+			resignation_api, "get_waiting_task", side_effect=[task, None]
+		) as waiting, patch.object(resignation_api, "complete_waiting_task") as complete:
+			response = resignation_api.withdraw_resignation(
+				employee_id=self.employee.name, reason="Changed my mind"
+			)
 
-		hand_over_in_process_approvals()
+		self.assertEqual(response["status"], "success")
+		waiting.assert_called_with("Employee Resignation Withdrawal", response["name"], "Submit for Review")
+		complete.assert_called_once_with(task, "Submit for Review")
 
-		self.assertTrue(frappe.db.exists("ToDo", {
-			"reference_type": erw.doctype, "reference_name": erw.name,
-			"allocated_to": "test_erw_moved_supervisor@example.com", "status": "Open",
-		}))
+	def test_withdraw_resignation_refuses_when_the_task_cannot_be_found(self):
+		from one_fm.api.v1 import resignation as resignation_api
 
-	def test_daily_hand_over_continues_past_a_record_that_fails(self):
-		from unittest.mock import patch
+		with patch.object(resignation_api, "ensure_own_employee"), patch.object(
+			resignation_api, "get_waiting_task", return_value=None
+		), patch.object(resignation_api, "complete_waiting_task") as complete:
+			with self.assertRaises(frappe.ValidationError) as context:
+				resignation_api.withdraw_resignation(employee_id=self.employee.name, reason="Changed my mind")
 
-		from one_fm.one_fm.doctype.employee_resignation import employee_resignation
+		self.assertIn("could not be submitted for review", str(context.exception))
+		complete.assert_not_called()
 
-		other_employee = _make_employee("test_erw_other_employee@example.com", "Test ERW Other Employee")
-		other_resignation = frappe.get_doc({
-			"doctype": "Employee Resignation",
-			"employee": other_employee,
-			"resignation_initiation_date": frappe.utils.today(),
-			"reason_for_exit": "Better opportunity",
-			"resignation_letter": "/files/resignation_letter.txt",
-			"relieving_date": frappe.utils.add_days(frappe.utils.today(), 30),
-		}).insert()
-		withdrawals = []
-		for resignation in (self.resignation.name, other_resignation.name):
-			erw = frappe.get_doc({
-				"doctype": "Employee Resignation Withdrawal",
-				"employee_resignation": resignation,
-				"reason": "Changed my mind",
-				"resignation_withdrawal_letter": "/files/test.txt",
-			}).insert()
-			_submit_for_review(erw)
-			erw.db_set("supervisor", _make_user("test_erw_old_supervisor@example.com"))
-			withdrawals.append(erw)
-		broken, working = withdrawals
-		new_supervisor = _make_employee_with_user("test_erw_moved_supervisor@example.com", "Test ERW Moved Supervisor")
-		for employee in (self.employee.name, other_employee):
-			frappe.db.set_value("Employee", employee, "reports_to", new_supervisor)
+	def test_withdraw_resignation_shows_the_gate_message_when_the_task_comes_back(self):
+		from one_fm.api.v1 import resignation as resignation_api
 
-		real_hand_over = employee_resignation.hand_over_approval
+		task = {"instance_name": "instance-1", "task_id": "submit_for_review"}
 
-		def fail_on_broken(doc):
-			if doc.name == broken.name:
-				doc.db_set("supervisor", "test_erw_moved_supervisor@example.com")
-				raise frappe.PermissionError("Missing Permission")
-			real_hand_over(doc)
+		def gate_sends_it_back(task, action):
+			name = frappe.db.get_value("Employee Resignation Withdrawal", {"employee": self.employee.name})
+			frappe.get_doc("Employee Resignation Withdrawal", name).add_comment(
+				"Comment", "This withdrawal needs fixing before it can move on:<br>- Select the Employee Resignation to withdraw."
+			)
 
-		with patch.object(employee_resignation, "hand_over_approval", side_effect=fail_on_broken):
-			employee_resignation.hand_over_in_process_approvals()
+		with patch.object(resignation_api, "ensure_own_employee"), patch.object(
+			resignation_api, "get_waiting_task", return_value=task
+		), patch.object(resignation_api, "complete_waiting_task", side_effect=gate_sends_it_back):
+			with self.assertRaises(frappe.ValidationError) as context:
+				resignation_api.withdraw_resignation(employee_id=self.employee.name, reason="Changed my mind")
 
-		self.assertEqual(frappe.db.get_value(broken.doctype, broken.name, "supervisor"), "test_erw_old_supervisor@example.com")
-		self.assertEqual(frappe.db.get_value(working.doctype, working.name, "supervisor"), "test_erw_moved_supervisor@example.com")
-		self.assertTrue(frappe.db.exists("Error Log", {"reference_name": broken.name}))
-
-	def test_daily_hand_over_skips_withdrawals_not_in_process(self):
-		from one_fm.one_fm.doctype.employee_resignation.employee_resignation import hand_over_in_process_approvals
-
-		erw = frappe.get_doc({
-			"doctype": "Employee Resignation Withdrawal",
-			"employee_resignation": self.resignation.name,
-			"reason": "Changed my mind",
-		}).insert()
-		stale_user = _make_user("test_erw_old_supervisor@example.com")
-		erw.db_set("supervisor", stale_user)
-		new_supervisor = _make_employee_with_user("test_erw_moved_supervisor@example.com", "Test ERW Moved Supervisor")
-		frappe.db.set_value("Employee", self.employee.name, "reports_to", new_supervisor)
-
-		hand_over_in_process_approvals()
-
-		self.assertEqual(frappe.db.get_value(erw.doctype, erw.name, "supervisor"), stale_user)
+		self.assertIn("Select the Employee Resignation to withdraw.", str(context.exception))
 
 
 def _make_user(email):
@@ -509,13 +248,6 @@ def _make_employee_with_user(email, employee_name):
 	emp_name = _make_employee(email, employee_name)
 	frappe.db.set_value("Employee", emp_name, "user_id", _make_user(email))
 	return emp_name
-
-
-def _submit_for_review(erw):
-	# Test employees are all non-corporate / Operations-branch, so the entry
-	# state Draft resolves to is always "Pending Supervisor".
-	erw.workflow_state = "Pending Supervisor"
-	erw.save()
 
 
 def _make_employee(employee_id, employee_name):
@@ -565,7 +297,7 @@ def _get_or_create_department(department_name, company):
 	# To make it simple, let's just create a unique one or get it if exists
 	company_abbr = frappe.get_cached_value('Company', company, 'abbr') or company
 	full_dept_name = f"{department_name} - {company_abbr}"
-	
+
 	if not frappe.db.exists("Department", full_dept_name):
 		frappe.get_doc({
 			"doctype": "Department",
