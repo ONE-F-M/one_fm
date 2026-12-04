@@ -69,6 +69,10 @@ if bpmn_id:
 		route = ""
 		errors.append("Resignation {0} has no Shift Category (Operations or T4). Ask HR to set it, then submit again.".format(doc.employee_resignation))
 
+	# The Line Manager and Supervisor reviews are assigned to the supervisor field.
+	if route in ("Line Manager", "Supervisor") and not doc.supervisor:
+		errors.append("Employee {0} has no supervisor (Reports To). Ask HR to set it, then submit again.".format(doc.employee))
+
 	result["route"] = route
 	result["valid"] = not errors
 	if errors:
@@ -130,6 +134,7 @@ class TestCheckSubmitGate(FrappeTestCase):
 		doc = frappe._dict(
 			name="HR-ERW-1", employee="EMP-1", employee_resignation="HR-RES-1", reason="Changed my mind",
 			resignation_withdrawal_letter="/files/letter.pdf", is_corporate=0, shift_category="Operations",
+			supervisor="sup@example.com",
 		)
 		doc.update(fields)
 		doc.add_comment = lambda *args: None
@@ -145,6 +150,11 @@ class TestCheckSubmitGate(FrappeTestCase):
 	def test_missing_letter_or_shift_category_is_sent_back(self):
 		self.assertFalse(self.gate(resignation_withdrawal_letter=None)["valid"])
 		self.assertFalse(self.gate(shift_category=None)["valid"])
+
+	def test_missing_supervisor_is_sent_back_unless_t4(self):
+		self.assertFalse(self.gate(supervisor=None)["valid"])
+		self.assertFalse(self.gate(supervisor=None, is_corporate=1)["valid"])
+		self.assertTrue(self.gate(supervisor=None, shift_category="T4")["valid"])
 
 
 class TestControllerTrigger(FrappeTestCase):
