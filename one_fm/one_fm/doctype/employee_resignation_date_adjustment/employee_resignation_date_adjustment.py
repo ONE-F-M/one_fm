@@ -1,12 +1,19 @@
 import frappe
 from frappe.model.document import Document
 from frappe import _
-from frappe.utils import formatdate, getdate, today
 
-# The employee may ask for a date change only while the resignation waits for its first approver.
-FIRST_REVIEW_STATES = ("Pending Line Manager", "Pending Supervisor", "Pending T4 Admin")
-# After that, only these roles may raise one.
-DATE_CHANGE_ROLES = ("HR Manager", "HR User", "System Manager")
+from one_fm.one_fm import processa_rules
+
+CHECK_SUBMIT_SCRIPT = "Resignation Date Adjustment — Check Submit"
+
+
+def date_rules():
+    """The date rules of the process map's Check Submit script; the owner edits them there."""
+    rules = processa_rules.site_rules(CHECK_SUBMIT_SCRIPT)
+    if rules is None:
+        frappe.throw(_("Server Script Resignation Date Adjustment — Check Submit is missing. Import the Employee Resignation Date Adjustment process configuration."))
+    return rules
+
 
 class EmployeeResignationDateAdjustment(Document):
     def validate(self):
@@ -28,11 +35,7 @@ class EmployeeResignationDateAdjustment(Document):
             )
 
     def validate_date_change_allowed(self):
-        if not self.employee_resignation or set(DATE_CHANGE_ROLES) & set(frappe.get_roles()):
-            return
-
-        state = frappe.db.get_value("Employee Resignation", self.employee_resignation, "workflow_state")
-        if state not in FIRST_REVIEW_STATES:
+        if not date_rules()["date_change_allowed"](self.employee_resignation, frappe.get_roles()):
             frappe.throw(
                 _("A date change can only be requested while the resignation is waiting for its first approval. Please ask HR to change the date."),
                 frappe.PermissionError,
@@ -53,21 +56,10 @@ class EmployeeResignationDateAdjustment(Document):
         ):
             return
 
-        current = getdate(frappe.db.get_value("Employee Resignation", self.employee_resignation, "relieving_date"))
-        new = getdate(self.extended_relieving_date)
-        if self.adjustment_type == "Reduction":
-            if new >= current:
-                frappe.throw(
-                    _("For a Reduction, the New Relieving Date must be before the current Relieving Date ({0}).").format(formatdate(current)),
-                    title=_("Invalid New Relieving Date"),
-                )
-            if new < getdate(today()):
-                frappe.throw(_("The New Relieving Date cannot be in the past."), title=_("Invalid New Relieving Date"))
-        elif new <= current:
-            frappe.throw(
-                _("For an Extension, the New Relieving Date must be after the current Relieving Date ({0}).").format(formatdate(current)),
-                title=_("Invalid New Relieving Date"),
-            )
+        current = frappe.db.get_value("Employee Resignation", self.employee_resignation, "relieving_date")
+        errors = date_rules()["date_errors"](self.adjustment_type, self.extended_relieving_date, current)
+        if errors:
+            frappe.throw(errors[0], title=_("Invalid New Relieving Date"))
 
     def set_approver(self):
         if not self.employee and self.employee_resignation:

@@ -9,11 +9,23 @@ from frappe.model.document import Document
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import getdate
 
+from one_fm.one_fm.doctype.employee_resignation_date_adjustment.test_employee_resignation_date_adjustment_processa_scripts import (
+	CHECK_SUBMIT,
+	ensure_server_script,
+)
+
 
 class TestEmployeeResignationDateAdjustment(FrappeTestCase):
 	def setUp(self):
 		emp_name = _make_employee("test_erda_employee@example.com", "Test ERDA Employee")
 		self.employee = frappe.get_doc("Employee", emp_name)
+
+		# The date rules are read from the process map's Server Script, so the site needs it.
+		# Its approval is a deployment step of the process import, not what these tests cover.
+		approval = patch("processa.processa_engine.engine._check_script_permissions")
+		approval.start()
+		self.addCleanup(approval.stop)
+		ensure_server_script()
 
 		self.resignation = frappe.get_doc({
 			"doctype": "Employee Resignation",
@@ -37,6 +49,22 @@ class TestEmployeeResignationDateAdjustment(FrappeTestCase):
 
 	def tearDown(self):
 		frappe.db.rollback()
+
+	def test_a_save_without_the_check_submit_script_is_refused(self):
+		frappe.delete_doc("Server Script", CHECK_SUBMIT, force=True)
+
+		with self.assertRaises(frappe.ValidationError) as context:
+			frappe.get_doc({
+				"doctype": "Employee Resignation Date Adjustment",
+				"employee_resignation": self.resignation.name,
+				"extended_relieving_date": self.extended_relieving_date,
+			}).insert()
+
+		self.assertIn(
+			"Server Script Resignation Date Adjustment — Check Submit is missing. "
+			"Import the Employee Resignation Date Adjustment process configuration.",
+			str(context.exception),
+		)
 
 	def test_project_manager_follows_the_employee_current_project(self):
 		stale_user = "test_erda_stale_pm@example.com"
@@ -219,6 +247,23 @@ class TestEmployeeResignationDateAdjustment(FrappeTestCase):
 					yield
 				finally:
 					frappe.session.user = original
+
+	def test_extend_resignation_completes_the_submit_for_review_task(self):
+		from one_fm.api.v1 import resignation as resignation_api
+
+		task = {"instance_name": "instance-1", "task_id": "submit_for_review"}
+		with patch.object(resignation_api, "ensure_own_employee"), patch.object(
+			resignation_api, "get_waiting_task", side_effect=[task, None]
+		) as waiting, patch.object(resignation_api, "complete_waiting_task") as complete:
+			response = resignation_api.extend_resignation(
+				employee_id=self.employee.name,
+				resignation_id=self.resignation.name,
+				extended_date=self.extended_relieving_date,
+			)
+
+		self.assertEqual(response["status"], "success")
+		waiting.assert_called_with("Employee Resignation Date Adjustment", response["name"], "Submit for Review")
+		complete.assert_called_once_with(task, "Submit for Review")
 
 
 def _make_employee(employee_id, employee_name):
