@@ -74,16 +74,6 @@ frappe.ui.form.on("Employee Resignation", {
 			};
 		});
 
-		// Bring the standard workflow button to the front
-		setTimeout(() => {
-			if (frm.page.custom_buttons) {
-				let btn = frm.page.custom_buttons['Submit to Supervisor'];
-				if (btn) {
-					frm.page.change_custom_button_type('Submit to Supervisor', null, 'primary');
-				}
-			}
-		}, 200);
-
 		if (!frm.doc.__islocal && frm.doc.docstatus < 2) {
 			// Check if any withdrawal already exists
 			frappe.db.count("Employee Resignation Withdrawal", {
@@ -198,105 +188,6 @@ frappe.ui.form.on("Employee Resignation", {
 
 	after_save: function(frm) {
 	    // No longer automatic; user prefers clicking the button themselves
-	},
-
-	before_workflow_action: function(frm) {
-		if (frm.selected_workflow_action === "Submit to Supervisor") {
-			return new Promise((resolve, reject) => {
-				if (!frm.doc.resignation_letter) {
-					frappe.msgprint({
-						title: __('Missing Attachments'),
-						message: __('Missing Resignation Letter. Please attach the file before submitting.'),
-						indicator: 'red'
-					});
-					frappe.dom.unfreeze();
-					reject();
-				} else {
-					resolve();
-				}
-			});
-		}
-
-		// Every review stage (Line Manager, Supervisor, T4 Admin, Cleaning Head
-		// Supervisor, Security Manager, Project Manager) must have its Negotiation /
-		// Performance / Complaints remarks filled in before the document is allowed
-		// to leave that stage. Mirrors validate_step_remarks() server-side -- this
-		// is just the friendlier inline warning.
-		if (REVIEW_STATES.includes(frm.doc.workflow_state) && !_has_step_remarks(frm)) {
-			frappe.msgprint({
-				title: __('Missing Remarks'),
-				message: __('Please record Negotiation, Performance, and Complaints remarks for this stage before proceeding.'),
-				indicator: 'red'
-			});
-			setTimeout(() => {
-				frappe.dom.unfreeze();
-			}, 100);
-			return Promise.reject("Missing Step Remarks");
-		}
-
-		if (frm.selected_workflow_action === "Approve" && frm.doc.workflow_state === "Pending Project Manager") {
-			if (!frm.doc.replacement_required) {
-				frappe.msgprint({
-					title: __('Missing Replacement Decision'),
-					message: __('You must explicitly select <b>Yes</b> or <b>No</b> for "Is a Replacement Required?" before approving this resignation.'),
-					indicator: 'red'
-				});
-				setTimeout(() => {
-					frappe.dom.unfreeze();
-				}, 100);
-				return Promise.reject("Missing Replacement Decision");
-			}
-		}
-	},
-
-	after_workflow_action: function(frm) {
-		if (frm.doc.replacement_required === "Yes" && frm.doc.docstatus === 1) {
-			// Find the newly created PR and jump to it
-			frappe.call({
-				method: 'frappe.client.get_value',
-				args: {
-					doctype: 'Project Manpower Request',
-					filters: { employee_resignation: frm.doc.name },
-					fieldname: 'name'
-				},
-				callback: function(r) {
-					if (r.message && r.message.name) {
-						frappe.show_alert({
-							message: __('Auto-redirecting to Project Manpower Request...'),
-							indicator: 'green'
-						});
-						setTimeout(() => {
-							frappe.set_route('Form', 'Project Manpower Request', r.message.name);
-						}, 2000);
-					}
-				}
-			});
-		}
-	},
-
-	on_submit: function(frm) {
-		if (frm.doc.replacement_required === "Yes") {
-			// Find the newly created PR and jump to it
-			frappe.call({
-				method: 'frappe.client.get_value',
-				args: {
-					doctype: 'Project Manpower Request',
-					filters: { employee_resignation: frm.doc.name },
-					fieldname: 'name'
-				},
-				callback: function(r) {
-					if (r.message && r.message.name) {
-						frappe.show_alert({
-							message: __('Auto-redirecting to Project Manpower Request...'),
-							indicator: 'green'
-						});
-						setTimeout(() => {
-							frappe.set_route('Form', 'Project Manpower Request', r.message.name);
-						}, 2000);
-					}
-				}
-			});
-		}
 	},
 
 	employee: function (frm) {
