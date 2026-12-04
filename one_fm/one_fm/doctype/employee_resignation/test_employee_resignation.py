@@ -70,6 +70,7 @@ class TestEmployeeResignation(FrappeTestCase):
 				frappe.get_doc({
 					"doctype": "Department",
 					"department_name": "Test Department",
+					"department_code": "TSTRSGN",
 					"company": company
 				}).insert()
 
