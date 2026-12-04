@@ -2,7 +2,6 @@ import frappe
 import json
 from frappe import _
 from frappe.utils.file_manager import save_file
-from frappe.model.workflow import apply_workflow
 from one_fm.api.mobile_utils import get_param, get_all_params
 from one_fm.api.v1.utils import check_own_employee, handle_attachment_internal
 from one_fm.one_fm.doctype.employee_resignation.employee_resignation import get_hr_visit_date
@@ -209,9 +208,8 @@ def extend_resignation(
 
             handle_attachment_internal(ext, ext, att_data, "extension_letter")
 
-        # Advance from Draft to Pending Supervisor now that the letter is attached
-        ext.reload()
-        apply_workflow(ext, "Submit for Review")
+        # The process map opened a Draft task for the owner on insert; completing it moves the request on.
+        submit_for_review("Employee Resignation Date Adjustment", ext.name)
 
         return {
             "status": "success",
