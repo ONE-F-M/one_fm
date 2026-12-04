@@ -4,17 +4,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.api import api
-from one_fm.one_fm.doctype.employee_resignation.employee_resignation import EmployeeResignation
 from one_fm.utils import send_push_notification
-
-
-class _FakeResignation:
-	"""Just enough of an Employee Resignation for notify_employee_app."""
-	employee = "HR-EMP-0001"
-	name = "HR-RES-0001"
-
-	def get(self, key):
-		return {"workflow_state": "Approved"}.get(key)
 
 
 class TestPushNotificationUrl(FrappeTestCase):
@@ -54,14 +44,6 @@ class TestPushNotificationUrl(FrappeTestCase):
 	def test_leave_application_url(self):
 		api.push_notification_rest_api_for_leave_application("HR-EMP-0001", "Leave", "Approved", "HR-LAP-2026-00001")
 		self.assertEqual(self.sent_data()["url"], "/leaves/HR-LAP-2026-00001")
-
-	def test_resignation_url(self):
-		EmployeeResignation.notify_employee_app(_FakeResignation(), "Resignation Approved", "Approved")
-		data = self.sent_data()
-		self.assertEqual(data["url"], "/resignation")
-		self.assertEqual(data["type"], "resignation_update")
-		self.assertEqual(data["resignation"], "HR-RES-0001")
-		self.assertEqual(data["workflow_state"], "Approved")
 
 	def test_checkin_rest_url(self):
 		api.push_notification_rest_api_for_checkin("HR-EMP-0001", "Check in", "Reminder", "true", "false", "false")

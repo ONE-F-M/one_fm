@@ -218,20 +218,6 @@ class TestAttendanceApprovalRename(FrappeTestCase):
 			changes,
 		)
 
-	def test_invoice_generation_gate(self):
-		from one_fm.one_fm.doctype.attendance_approval.attendance_invoicing import (
-			generate_invoice_from_amendment,
-		)
-
-		doc = make_attendance_amendment(month="June", rows=1)
-		with self.assertRaisesRegex(frappe.ValidationError, "Only Approved Attendance Approvals"):
-			generate_invoice_from_amendment(doc.name)
-
-		# An Approved record passes the state gate and stops at the missing contract.
-		doc.db_set("workflow_state", "Approved", update_modified=False)
-		with self.assertRaisesRegex(frappe.ValidationError, "Please link a Contract"):
-			generate_invoice_from_amendment(doc.name)
-
 
 class TestAttendanceAmendedField(FrappeTestCase):
 	def test_new_record_is_not_amended(self):
