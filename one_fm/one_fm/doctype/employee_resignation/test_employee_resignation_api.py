@@ -200,7 +200,7 @@ class TestResignationOnProcessa(FrappeTestCase):
     def test_create_resignation_does_not_call_the_frappe_workflow(self):
         with self.set_user(self.user), \
                 patch("one_fm.api.v1.resignation.handle_attachment_internal"), \
-                patch("one_fm.api.v1.resignation.apply_workflow") as apply_workflow:
+                patch("frappe.model.workflow.apply_workflow") as apply_workflow:
             result = create_resignation(
                 employee_id=self.employee,
                 resignation_initiation_date=frappe.utils.today(),
