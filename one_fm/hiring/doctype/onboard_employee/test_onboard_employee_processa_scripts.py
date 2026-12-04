@@ -366,8 +366,12 @@ class TestInsertHelpers(FrappeTestCase):
 
 	def test_user_is_inserted_for_an_officer_without_user_rights(self):
 		email = "onboarding-helper-test@example.com"
+		officer = "onboarding-officer-test@example.com"
 		frappe.delete_doc_if_exists("User", email)
-		with patch("frappe.get_roles", return_value=["Onboarding Officer"]), patch.dict(frappe.session, {"user": "officer@example.com"}):
+		# The new User links its creator, so the officer must exist.
+		if not frappe.db.exists("User", officer):
+			frappe.get_doc({"doctype": "User", "email": officer, "first_name": "Officer", "send_welcome_email": 0}).insert(ignore_permissions=True)
+		with patch("frappe.get_roles", return_value=["Onboarding Officer"]), patch.dict(frappe.session, {"user": officer}):
 			name = utils.insert_onboarding_user("Helper", email, None, None)
 		self.assertEqual(name, email)
 		self.assertTrue(frappe.db.exists("User", email))
