@@ -114,7 +114,6 @@
   "applicant_agree_to_pay_the_amount",
   "down_payment_amount",
   "g2g_residency_mop",
-  "update_document_and_create_payment_request",
   "payment_request",
   "payment_entry_reference",
   "payment_receipt_attach",
@@ -126,7 +125,6 @@
   "monthly_repayment_amount",
   "repayment_start_date",
   "loan_application_form",
-  "btn_create_loan",
   "loan_application",
   "loan",
   "orientation_section",
@@ -168,7 +166,6 @@
   "iban",
   "new_bank_account_needed",
   "attach_bank_form",
-  "btn_create_bank_account",
   "column_break_139",
   "bank_account_name",
   "bank_account",
@@ -181,7 +178,6 @@
   "user_created",
   "column_break_107",
   "role_profile",
-  "btn_create_erpnext_user",
   "enrol_face_recognition_section",
   "inform_and_send_enrolment_details_to_employee",
   "enrolled",
@@ -1143,18 +1139,6 @@
    "fieldtype": "Column Break"
   },
   {
-   "depends_on": "eval:!doc.bank_account",
-   "fieldname": "btn_create_bank_account",
-   "fieldtype": "Button",
-   "label": "Create Bank Account"
-  },
-  {
-   "depends_on": "eval:!doc.user_created && doc.employee",
-   "fieldname": "btn_create_erpnext_user",
-   "fieldtype": "Button",
-   "label": "Create ERPNext User"
-  },
-  {
    "allow_on_submit": 1,
    "fieldname": "applicant_attended_orientation",
    "fieldtype": "Datetime",
@@ -1398,12 +1382,6 @@
    "label": "Payment Receipt Attach"
   },
   {
-   "depends_on": "eval: doc.down_payment_amount > 0 && !doc.payment_request",
-   "fieldname": "update_document_and_create_payment_request",
-   "fieldtype": "Button",
-   "label": "Update Document and Create Payment Request"
-  },
-  {
    "allow_on_submit": 1,
    "fieldname": "payment_request",
    "fieldtype": "Link",
@@ -1424,12 +1402,6 @@
    "fieldtype": "Link",
    "label": "Loan Type",
    "options": "Loan Product"
-  },
-  {
-   "depends_on": "eval:doc.net_loan_amount>0 && !doc.loan",
-   "fieldname": "btn_create_loan",
-   "fieldtype": "Button",
-   "label": "Create Loan"
   },
   {
    "allow_on_submit": 1,
@@ -1622,7 +1594,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-21 10:30:00.000000",
+ "modified": "2026-12-04 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Hiring",
  "name": "Onboard Employee",
