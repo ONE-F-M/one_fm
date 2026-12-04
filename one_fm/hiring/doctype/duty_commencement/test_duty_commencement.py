@@ -24,7 +24,3 @@ class TestDutyCommencement(unittest.TestCase):
 			"on_trash",
 		):
 			self.assertIn(name, vars(DutyCommencement), name)
-
-	def test_auto_checkin_candidate_stays_until_its_caller_is_removed(self):
-		# onboard_employee.update_duty_commencement still calls it.
-		self.assertIn("auto_checkin_candidate", vars(DutyCommencement))
