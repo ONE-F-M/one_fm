@@ -14,6 +14,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from one_fm.one_fm.doctype.employee_resignation import employee_resignation
 from one_fm.one_fm.doctype.employee_resignation.employee_resignation import RESIGNATION_RULES
+from one_fm.one_fm.processa_rules import site_rules as real_site_rules
 
 SCRIPTS = {
 	"Resignation — Rules": '''# Resignation rules the process owner may change. Every save runs them through the controller
@@ -179,6 +180,8 @@ result["approval_notified"] = 1
 
 def mirror_rules(script_name):
 	"""site_rules for the mirrored scripts: their functions and constants, without the map step."""
+	if script_name not in SCRIPTS:
+		return real_site_rules(script_name)
 	namespace = {"frappe": frappe, "doc": frappe._dict(), "task_data": {}, "result": {}, "bpmn_id": ""}
 	exec(SCRIPTS[script_name], namespace)
 	return namespace
