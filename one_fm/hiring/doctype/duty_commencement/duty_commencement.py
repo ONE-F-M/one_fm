@@ -5,7 +5,7 @@
 from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
-from one_fm.hiring.utils import update_onboarding_doc, make_employee_from_job_offer, update_onboarding_doc_workflow_sate
+from one_fm.hiring.utils import update_onboarding_doc
 from frappe.utils import today, getdate, cstr
 from frappe import _
 
@@ -55,20 +55,6 @@ class DutyCommencement(Document):
 		self.set_progress()
 		self.update_salary_details_from_job_offer()
 
-	def validate_workflow(self):
-		if self.workflow_state == "Applicant Signed and Uploaded" and not self.employee:
-			msg = """
-				No Employee created for {employee_name}. Please create employee from Onboard Employee
-				<a href='{url}'>{onboard_employee}</a>.
-			"""
-			from frappe.utils.data import get_absolute_url
-			frappe.msgprint(_(msg.format(
-				employee_name = self.employee_name,
-				url = get_absolute_url('Onboard Employee', self.onboard_employee),
-				onboard_employee = self.onboard_employee
-				)
-			))
-
 	def update_salary_details_from_job_offer(self):
 		if not self.salary_details and self.job_offer:
 			job_offer = frappe.get_doc('Job Offer', self.job_offer)
@@ -94,27 +80,6 @@ class DutyCommencement(Document):
 			'Applicant Not Signed': 40, 'Cancelled': 0}
 		if self.workflow_state in progress_wf_list:
 			self.progress = progress_wf_list[self.workflow_state]
-
-	def after_insert(self):
-		update_onboarding_doc(self)
-		update_onboarding_doc_workflow_sate(self)
-
-	def on_update(self):
-		self.set_progress()
-		self.validate_submit()
-		self.validate_workflow()
-		update_onboarding_doc(self)
-
-	def validate_submit(self):
-		if self.workflow_state == 'Applicant Signed and Uploaded':
-			if not self.attach_duty_commencement:
-				frappe.throw(_("Attach Signed Duty Commencement!"))
-
-	def on_cancel(self):
-		if self.workflow_state == 'Cancelled':
-			update_onboarding_doc(self, cancel_oe = True)
-		else:
-			update_onboarding_doc(self, True)
 
 	def on_trash(self):
 		if self.docstatus == 0:
