@@ -5,10 +5,10 @@ RULES = "Generate Due Contract Invoices"
 
 
 @frappe.whitelist()
-def get_active_contracts_for_customer(customer):
+def get_active_contracts_for_customer(customer: str):
     """Return active contracts for a customer."""
     frappe.has_permission("Contracts", "read", throw=True)
-    contracts = frappe.get_all("Contracts", filters={
+    contracts = frappe.get_list("Contracts", filters={
         "client": customer,
         "workflow_state": "Active"
     }, fields=["name", "project", "currency_"])
@@ -16,7 +16,7 @@ def get_active_contracts_for_customer(customer):
 
 
 @frappe.whitelist()
-def get_contract_invoice_items(contract, month, year, attendance_based_on="Attendance Status"):
+def get_contract_invoice_items(contract: str, month: str, year: str | int, attendance_based_on: str = "Attendance Status"):
     """
     Core function for 'Get Items From -> Contracts' in Sales Invoice.
     The rule lives in the Server Script "Generate Due Contract Invoices" of the Contract Service
@@ -24,7 +24,7 @@ def get_contract_invoice_items(contract, month, year, attendance_based_on="Atten
     Returns:
        { "items": [...], "project": "...", "site": "...", "currency": "..." }
     """
-    frappe.has_permission("Contracts", "read", throw=True)
+    frappe.has_permission("Contracts", "read", doc=contract, throw=True)
 
     from one_fm.one_fm.processa_rules import site_rules
 
