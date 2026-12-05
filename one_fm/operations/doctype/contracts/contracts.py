@@ -3030,8 +3030,6 @@ def notify_deactivation_blocked(contract_name, reason):
 def purge_future_schedules(contract):
 	"""Delete Employee and Post Schedules from tomorrow on for an Inactive contract's project.
 	Today and the past are left untouched."""
-	from one_fm.operations.doctype.employee_schedule.employee_schedule import has_workflow_state_column
-
 	project = frappe.db.get_value("Contracts", contract, "project")
 	if not project:
 		return
@@ -3043,16 +3041,6 @@ def purge_future_schedules(contract):
 		(ES.project == project)
 		| ES.shift.isin(frappe.qb.from_(Shift).select(Shift.name).where(Shift.project == project))
 	)
-
-	# A bulk delete skips on_trash, so close pending approvals first.
-	if has_workflow_state_column():
-		pending = (
-			frappe.qb.from_(ES).select(ES.name)
-			.where(future)
-			.where(ES.workflow_state.isin(["Pending DSOT Approval", "Pending Suspension"]))
-		).run(pluck=True)
-		for name in pending:
-			frappe.get_doc("Employee Schedule", name).clear_suspension_approval_requests()
 
 	frappe.qb.from_(ES).delete().where(future).run()
 

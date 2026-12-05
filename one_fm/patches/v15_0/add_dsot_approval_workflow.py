@@ -1,3 +1,5 @@
+import os
+
 import frappe
 
 from one_fm.custom.workflow.workflow import create_workflow, get_workflow_json_file
@@ -21,6 +23,10 @@ STATE_STYLES = {PENDING_DSOT: "Warning", REJECTED: "Danger"}
 
 def execute():
 	frappe.reload_doc("one_fm", "doctype", "operation_settings")
+
+	# The Employee Schedule Approval map replaced this Workflow and its file.
+	if not os.path.exists(frappe.get_app_path("one_fm", "custom", "workflow", "employee_schedule.json")):
+		return
 
 	ensure_workflow_states()
 	create_workflow(get_workflow_json_file(WORKFLOW_FILE))
