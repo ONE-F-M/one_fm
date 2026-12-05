@@ -1,27 +1,14 @@
 # Copyright (c) 2026, ONE FM and contributors
 # For license information, please see license.txt
-"""DSOT approval emails: urgent same-day requests at once, everything else in a daily batch.
+"""DSOT approval emails, rendered from one shared grid (``dsot_approval_request.html``).
 
-Every Employee Schedule entering ``Pending DSOT Approval`` puts a ToDo in front of the DSOT
-Approver. The per-row Assignment Notification is suppressed (the approver is named as the
-assigner), so the approver is told about waiting requests by the two emails in this module,
-both rendered from one shared grid (``dsot_approval_request.html``):
-
-* **Immediate** - ``flush()`` runs when the request that held the rows commits, and emails
-  only the rows whose schedule date is today, one email per employee, with an "Urgent"
-  subject. Waiting for the next morning would be too late for those shifts. Collecting the
-  names as they are held and flushing on commit also means a rolled-back roster run sends
-  nothing at all.
-* **Batch** - ``send_daily_dsot_digest()`` runs at 00:05 and sends ONE email listing every
-  pending overtime row that was not raised for its own day (``date != DATE(creation)``),
-  every day until the row is decided. Nothing is sent when there are none.
-
-Each row in either email has Approve and Reject buttons, and the header has Approve All and
-Reject All. The buttons open ``confirm_email_action`` - a signed page that changes nothing
-and shows what would be decided - and its Confirm button opens ``apply_email_action``, the
-signed GET endpoint that runs the workflow action. Approve means the workflow's existing
-Active state; Reject means Rejected. The digest's bulk buttons sign a creation cutoff
-rather than a list of names, so rows raised after the email was built are never swept in.
+The Employee Schedule Approval map sends the urgent same-day email (Notify DSOT Approver) and
+the outcome email (Send DSOT Outcome); the DSOT Digest map sends the 00:05 batch. Each row has
+Approve and Reject buttons, and the header has Approve All and Reject All. The buttons open
+``confirm_email_action``, a signed page that changes nothing, and its Confirm button opens
+``apply_email_action``, which completes the row's DSOT Decision task. The digest's bulk buttons
+sign a creation cutoff rather than a list of names, so rows raised after the email was built
+are never swept in.
 """
 
 import json
@@ -35,7 +22,6 @@ from frappe.utils import (
 	get_datetime,
 	get_url,
 	getdate,
-	now_datetime,
 	today,
 )
 from frappe.utils.jinja import get_template
@@ -45,10 +31,6 @@ from pypika import functions as fn
 from one_fm.processor import sendemail
 
 PENDING_DSOT = "Pending DSOT Approval"
-
-# Where the names wait between being held and the commit that announces them.
-FLAG = "dsot_pending_notifications"
-
 
 def continuous_cycles(dates) -> list:
 	"""Split dates into runs of consecutive days.
@@ -71,81 +53,11 @@ def continuous_cycles(dates) -> list:
 	return cycles
 
 
-def queue(names) -> None:
-	"""Remember schedules to announce, and announce them once this request commits.
-
-	The after-commit hook is registered once per request, not once per schedule: eight
-	rows held in one roster run are one email, which is the whole point.
-	"""
-	names = [name for name in (names or []) if name]
-	if not names:
-		return
-
-	pending = frappe.flags.get(FLAG)
-	if pending is None:
-		pending = frappe.flags[FLAG] = set()
-		frappe.db.after_commit.add(flush)
-
-	pending.update(names)
-
-
-def flush() -> None:
-	"""Send one urgent email per employee for the queued rows that are dated today.
-
-	Rows for any other date are not emailed here; they wait for the daily digest.
-
-	Wrapped whole: the schedules are already saved and already blocking their Shift
-	Assignments, so an unreachable mail server must not fail the roster save.
-	"""
-	names = frappe.flags.pop(FLAG, None)
-	if not names:
-		return
-
-	try:
-		approver = frappe.db.get_single_value("Operation Settings", "dsot_approver")
-		if not approver:
-			# Nobody configured: the requests still stand and still block.
-			return
-
-		rows = frappe.get_all(
-			"Employee Schedule",
-			filters={"name": ["in", list(names)], "workflow_state": PENDING_DSOT},
-			fields=[
-				"name",
-				"employee",
-				"employee_name",
-				"date",
-				"shift",
-				"shift_type",
-				"start_datetime",
-				"end_datetime",
-			],
-		)
-		# Immediate means the schedule date is today at hold time; the rest is the
-		# digest's job.
-		rows = [row for row in rows if getdate(row.date) == getdate(today())]
-		if not rows:
-			return
-
-		by_employee = {}
-		for row in rows:
-			by_employee.setdefault((row.employee, row.employee_name), []).append(row)
-
-		# One email per employee, so two people held in one roster run are two emails
-		# rather than one muddled together.
-		for (employee, employee_name), employee_rows in by_employee.items():
-			send_urgent_email(approver, employee, employee_name or employee, employee_rows)
-	except Exception:
-		frappe.log_error(
-			title="DSOT consolidated notification",
-			message=frappe.get_traceback(),
-		)
-
-
 APPROVAL_TEMPLATE = "one_fm/templates/emails/dsot_approval_request.html"
 EMAIL_ACTIONS = ("Approve", "Reject")
 ENDPOINT = "one_fm.operations.doctype.employee_schedule.dsot_notification"
 SAVEPOINT = "dsot_email_action"
+DSOT_DECISION_TASK = "DSOT Decision"
 
 
 def signed_action_url(method, **params) -> str:
@@ -297,37 +209,6 @@ def pending_overtime_rows(cutoff=None) -> list:
 	return [frappe._dict(row) for row in rows]
 
 
-def send_daily_dsot_digest() -> None:
-	"""Email the approver ONE list of every pending overtime request not mailed at once.
-
-	Runs daily at 00:05. A row stays in the list each day until it is decided.
-	"""
-	approver = frappe.db.get_single_value("Operation Settings", "dsot_approver")
-	if not approver:
-		return
-
-	cutoff = str(now_datetime())
-	rows = pending_overtime_rows(cutoff)
-	if not rows:
-		return
-
-	try:
-		subject = _("DSOT Approval Request: {0} Pending Overtime Requests").format(len(rows))
-		intro = _("{0} overtime requests are waiting for your decision.").format(len(rows))
-		message = render_approval_request(approver, rows, intro, digest_cutoff=cutoff)
-
-		sendemail(
-			recipients=[approver],
-			subject=subject,
-			content=message,
-			reference_doctype="Employee Schedule",
-			reference_name=rows[0].name,
-			is_scheduler_email=True,
-		)
-	except Exception:
-		frappe.log_error(title="DSOT daily digest", message=frappe.get_traceback())
-
-
 def selected_schedules(names=None, digest_cutoff=None) -> list:
 	"""The rows a signed link stands for: the digest's cutoff set, or the names it carries."""
 	if digest_cutoff:
@@ -446,8 +327,25 @@ def confirm_email_action(
 	)
 
 
+def waiting_dsot_task(name):
+	"""The DSOT Decision task waiting on this schedule in its approval instance, or None."""
+	tasks = frappe.get_all(
+		"BPMN Active Task",
+		filters={
+			"parenttype": "BPMN Process Instance",
+			"status": "Waiting",
+			"task_name": DSOT_DECISION_TASK,
+			"target_doctype": "Employee Schedule",
+			"target_docname": name,
+		},
+		fields=["parent", "task_id"],
+		limit=1,
+	)
+	return tasks[0] if tasks else None
+
+
 # Guest access is the point: the approver confirms from an email without logging in. The
-# signature is checked first, may_decide_dsot gates the signed user, and a decided row is skipped.
+# signature is checked first; completing the task checks the signed user may decide it.
 @frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 def apply_email_action(
 	action: str | None = None,
@@ -457,17 +355,16 @@ def apply_email_action(
 ):
 	"""Approve or Reject the rows a signed link stands for, as the approver it was signed for.
 
-	Approve is the workflow's own Approve action, so the row lands on Active. Each row has its
-	own savepoint so one failure undoes only itself; everything else is committed once.
+	Each row's DSOT Decision task is completed with the action, so the approval map applies
+	the decision. Each row has its own savepoint so one failure undoes only itself;
+	everything else is committed once.
 	"""
 	if not is_valid_email_action(action, user):
 		return
 
-	from one_fm.operations.doctype.employee_schedule.employee_schedule import may_decide_dsot
-	from one_fm.overrides.workflow import apply_workflow
+	from processa.api.instances import complete_task
 
 	approved = rejected = skipped = 0
-	allowed = True
 
 	# A logged-in browser session is used as-is; only a Guest acts as the signed user.
 	switched = frappe.session.user == "Guest"
@@ -475,53 +372,39 @@ def apply_email_action(
 		# The user is part of the signed parameters, so the link cannot be re-pointed.
 		frappe.set_user(user)  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
 	try:
-		allowed = may_decide_dsot()
-		if allowed:
-			for name in selected_schedules(names, digest_cutoff):
-				state = frappe.db.get_value("Employee Schedule", name, "workflow_state")
-				if state != PENDING_DSOT:
-					# Missing, or already decided by somebody else.
-					skipped += 1
-					continue
+		for name in selected_schedules(names, digest_cutoff):
+			task = waiting_dsot_task(name)
+			if not task:
+				# Missing, already decided, or not yet in an approval instance.
+				skipped += 1
+				continue
 
-				frappe.db.savepoint(SAVEPOINT)
-				messages_before = len(frappe.message_log)
-				try:
-					result = apply_workflow(frappe.get_doc("Employee Schedule", name), action)
-				except Exception:
-					frappe.db.rollback(save_point=SAVEPOINT)
-					frappe.log_error(
-						title=f"DSOT email action failed: {name}", message=frappe.get_traceback()
-					)
-					skipped += 1
-					continue
-				finally:
-					# A refusal is reported on the page below, not as a popup message.
-					del frappe.message_log[messages_before:]
+			frappe.db.savepoint(SAVEPOINT)
+			messages_before = len(frappe.message_log)
+			try:
+				complete_task(task.parent, task.task_id, json.dumps({"action": action}))
+			except Exception:
+				frappe.db.rollback(save_point=SAVEPOINT)
+				frappe.log_error(
+					title=f"DSOT email action failed: {name}", message=frappe.get_traceback()
+				)
+				skipped += 1
+				continue
+			finally:
+				# A refusal is reported on the page below, not as a popup message.
+				del frappe.message_log[messages_before:]
 
-				if isinstance(result, dict):
-					# The workflow said the action is no longer valid for this row.
-					skipped += 1
-				elif action == "Approve":
-					approved += 1
-				else:
-					rejected += 1
+			if action == "Approve":
+				approved += 1
+			else:
+				rejected += 1
 
-			# A GET is never committed by Frappe, and verify_request accepts only a GET. The
-			# email link itself opens confirm_email_action, so a prefetch decides nothing.
-			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit, frappe-semgrep-rules.rules.security.whitelisted-side-effect-on-get
+		# A GET is never committed by Frappe, and verify_request accepts only a GET. The
+		# email link itself opens confirm_email_action, so a prefetch decides nothing.
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit, frappe-semgrep-rules.rules.security.whitelisted-side-effect-on-get
 	finally:
 		if switched:
 			frappe.set_user("Guest")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
-
-	if not allowed:
-		respond_email_action_page(
-			_("Not Allowed"),
-			_("Only the DSOT Approver or the Operation Manager named in Operation Settings can decide this request."),
-			"red",
-			http_status_code=403,
-		)
-		return
 
 	respond_email_action_page(
 		_("DSOT Requests Updated"),
@@ -629,8 +512,6 @@ def send_cycle_email(approver, employee, employee_name, start, end, shifts) -> N
 
 # The approver is told a request is waiting (above); the requestor is told what was
 # decided - and for a range that was decided unevenly, exactly which days went which way.
-OUTCOME_FLAG = "dsot_outcome_notifications"
-
 ACTIVE = "Active"
 REJECTED = "Rejected"
 
@@ -639,83 +520,9 @@ REJECTED = "Rejected"
 # Active schedule is picked up for a Shift Assignment.
 DECIDED_STATES = (ACTIVE, REJECTED)
 
-# Who the email says processed the request when nobody did. reject_expired_dsot_requests
-# closes a request whose shift has already finished, under Administrator, because no
-# approver ever answered it.
+# Who the email says processed the request when nobody did: the DSOT Expiry map rejects a
+# request whose shift has finished, as Administrator, because no approver answered it.
 SYSTEM_PROCESSOR = "Administrator"
-
-
-def queue_outcome(names) -> None:
-	"""Remember decided schedules, and tell their requestors once this request commits.
-
-	Separate from queue(): a roster run can hold new requests and decide old ones in the
-	same transaction, and the two emails go to different people about different shifts.
-	"""
-	names = [name for name in (names or []) if name]
-	if not names:
-		return
-
-	pending = frappe.flags.get(OUTCOME_FLAG)
-	if pending is None:
-		pending = frappe.flags[OUTCOME_FLAG] = set()
-		frappe.db.after_commit.add(flush_outcomes)
-
-	pending.update(names)
-
-
-def flush_outcomes() -> None:
-	"""Send one outcome email per request whose last pending row has now been decided.
-
-	Wrapped whole for the same reason as flush(): the decision has already saved and the
-	shift assignment has already been made, so a mail server that is down must not turn an
-	approval into a traceback on the approver's screen.
-	"""
-	names = frappe.flags.pop(OUTCOME_FLAG, None)
-	if not names:
-		return
-
-	try:
-		decided = frappe.get_all(
-			"Employee Schedule",
-			filters={"name": ["in", list(names)]},
-			fields=["name", "dsot_request"],
-		)
-		# Rows held before dsot_request existed have none, and stand as a request of one.
-		requests = {
-			("dsot_request", row.dsot_request) if row.dsot_request else ("name", row.name)
-			for row in decided
-		}
-
-		for field, value in requests:
-			rows = frappe.get_all(
-				"Employee Schedule",
-				filters={field: value},
-				fields=[
-					"name",
-					"employee",
-					"employee_name",
-					"date",
-					"site",
-					"owner",
-					"workflow_state",
-					"modified_by",
-				],
-			)
-			# ponytail: two approvers committing the last two rows of one request at the
-			# same moment each see the other still pending, and neither sends.
-			if any(row.workflow_state == PENDING_DSOT for row in rows):
-				continue
-
-			outcome = [row for row in rows if row.workflow_state in DECIDED_STATES]
-			if outcome:
-				send_outcome_email(
-					requestor=outcome[0].owner, employee=outcome[0].employee, decided=outcome
-				)
-	except Exception:
-		frappe.log_error(
-			title="DSOT outcome notification",
-			message=frappe.get_traceback(),
-		)
 
 
 def format_cycles(dates) -> str:
