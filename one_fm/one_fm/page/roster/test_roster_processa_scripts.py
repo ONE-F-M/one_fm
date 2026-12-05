@@ -18,22 +18,6 @@ from frappe.utils import add_days, get_first_day, getdate, today
 from one_fm.operations.doctype.operations_shift.operations_shift import resolve_shift_timing
 
 SCRIPTS = {
-	"Employee Schedule - Assign DSOT Approver": r'''# The DSOT Approver named in Operation Settings decides the request. When none is named,
-# the Operation Manager named there decides it; with neither, any Operation Admin.
-settings = frappe.db.get_value(
-	"Operation Settings", "Operation Settings",
-	["dsot_approver", "default_operation_manager"], as_dict=True,
-) or frappe._dict()
-
-approver = settings.get("dsot_approver") or settings.get("default_operation_manager")
-if approver:
-	result["assigned_user"] = approver
-else:
-	result["assigned_role"] = "Operation Admin"
-''',
-	"Employee Schedule - Assign Suspension Approver": r'''# A suspension request waits for any Operations Manager.
-result["assigned_role"] = "Operations Manager"
-''',
 	"Employee Schedule - Create DSOT Shift Assignment": r'''# An approved double shift for today gets its Over-Time Shift Assignment now.
 # Future dates need nothing: the 5-minute overtime_shift_assignment job picks up the
 # Active row on its day. Safe to rerun: an existing Over-Time assignment is kept.
