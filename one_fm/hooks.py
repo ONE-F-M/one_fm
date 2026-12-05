@@ -717,9 +717,6 @@ scheduler_events = {
 		"45 10 * * *": [
 			'one_fm.utils.send_travel_agent_email'
 		],
-		"10 4 * * *": [ #“At 04:10.”
-            'one_fm.operations.doctype.default_shift_checker.default_shift_checker.create_default_shift_checker'
-		],
 		"5 0 * * *": [ # At 12:05 am - one digest email of the pending overtime (DSOT) requests
 			'one_fm.operations.doctype.employee_schedule.dsot_notification.send_daily_dsot_digest'
 		],
