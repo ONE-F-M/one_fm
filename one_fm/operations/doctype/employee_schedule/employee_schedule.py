@@ -551,7 +551,6 @@ class EmployeeSchedule(Document):
 			self.start_datetime = ''
 			self.end_datetime = ''
 
-		# validate_operations_post_overfill({self.date: 1}, self.shift)
 
 	def apply_shift_timing_override(self):
 		"""Take the Shift Type the post resolves to on this row's date (WI-001832).
@@ -603,82 +602,6 @@ class EmployeeSchedule(Document):
 			old_doc = self.get_doc_before_save()
 			if old_doc and old_doc.employee_availability == "On-the-job Training":
 				frappe.throw(_("Cannot change availability to 'Working' while an OJT record is linked. To change to 'Working', please delete this schedule and create a new one through Roster."))
-
-	def validate_offs(self):
-		"""
-		Validate if the employee is has exceeded weekly or monthly off schedule.
-		:return:
-		"""
-		if self.employee_availability in ['Day Off', 'Working']:
-			stopthrow = False
-			offs = self.get_off_category()
-			daterange = self.get_daterange(offs.category, str(self.date))
-			querystring = """
-				SELECT COUNT(name) as cnt FROM `tabEmployee Schedule`
-					WHERE
-				employee='{self.employee}' AND employee_availability='{self.employee_availability}'
-				AND date BETWEEN '{daterange.start}' AND '{daterange.end}'
-			""".format(self=self, daterange=daterange)
-			total_schedule = frappe.db.sql(querystring, as_dict=1)[0].cnt
-			msg = f"{self.employee_name} - {self.employee} has exceeded '{self.employee_availability}' for {offs.category} on {self.date} between {daterange.start} and {daterange.end}. Off days is {offs.days} day(s)."
-			if ((self.employee_availability == 'Day Off') and (total_schedule >= offs.days)):
-				stopthrow = True
-			else:
-				if ((offs.category == 'Monthly') and (total_schedule > (int(daterange.end.split('-')[2])-offs.days))):
-					stopthrow = True
-				elif ((offs.category == 'Weekly') and (total_schedule > (7-offs.days))):
-					stopthrow = True
-			if stopthrow:
-				frappe.enqueue(
-					sendemail,
-					recipients=[frappe.session.user],
-					subject=frappe._('Employee Schedule Error'),
-					message=msg
-				)
-				frappe.throw(_(msg))
-	def get_off_category(self):
-		days_off = frappe.db.get_values("Employee", self.employee, ["day_off_category", "number_of_days_off"])[0]
-		return frappe._dict({'category': days_off[0], 'days':days_off[1]})
-
-	def get_daterange(self, category, datestr):
-		if category == "Monthly":
-			return get_month_start_end(datestr)
-		return get_week_start_end(datestr)
-
-def is_operations_post_overfill(date, operations_shift, new_roster=0):
-	operations_post_overfill = False
-	# Fetch total number of active operations post for the operations shift
-	no_of_posts = frappe.db.count("Operations Post", {'site_shift': operations_shift, 'status': 'Active'})
-
-	# Fetch employee scedules for the operations_shift and date
-	staffs_rostered = frappe.db.count("Employee Schedule",
-		{'date': getdate(date), 'employee_availability': 'Working', 'shift': operations_shift}
-	)
-
-	'''
-		If number of post less than the total of staff rostered and new roster,
-		then the post is overfilled else not
-	'''
-	total_staffs_rostered = staffs_rostered + new_roster
-	if no_of_posts < total_staffs_rostered:
-		operations_post_overfill = True
-	return {"operations_post_overfill": operations_post_overfill, "overfilled_by": total_staffs_rostered-no_of_posts}
-
-def validate_operations_post_overfill(no_of_schedules_on_date, operations_shift):
-	dates = False
-	for datevalue in no_of_schedules_on_date:
-		operations_post_overfill = is_operations_post_overfill(datevalue, operations_shift, no_of_schedules_on_date[datevalue])
-		if operations_post_overfill['operations_post_overfill']:
-			if not dates:
-				dates = str(datevalue)+"({0})".format(operations_post_overfill['overfilled_by'])
-			else:
-				dates += ', '+str(datevalue)+"({0})".format(operations_post_overfill['overfilled_by'])
-	if dates:
-		msg = _(
-			'The Operation post is overfilled by rostering employees for the operations shift {0} on {1}'
-			.format(operations_shift, dates)
-		)
-		frappe.throw(msg)
 
 @frappe.whitelist()
 def get_operations_posts(doctype, txt, searchfield, start, page_len, filters):

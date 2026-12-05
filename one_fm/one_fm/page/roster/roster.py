@@ -843,6 +843,44 @@ def update_roster(key):
 	frappe.publish_realtime(key, "Success")
 
 
+ROSTER_PROCESS = "Employee Schedule Generator - v1"
+
+
+def run_roster_action(request_kind, data):
+	"""Run one Roster write as an instance of the Employee Schedule Generator - v1 map.
+
+	The map routes on request_kind to the Server Script that does the work. The result is read
+	from the last Completed BPMN Activity Log row of this instance only, so another roster
+	run going at the same time cannot answer for this one. A step that fails raises here,
+	and the caller rolls back and reports it.
+	"""
+	from processa.api.instances import start_process
+
+	model = frappe.db.get_value("BPMN Process Model", {"process_name": ROSTER_PROCESS, "is_active": 1})
+	if not model:
+		frappe.throw(_("The {0} process is not active.").format(ROSTER_PROCESS))
+
+	started = start_process(model, initial_data=frappe.as_json({"request_kind": request_kind, "data": data}))
+	instance = started.get("instance_name") or started.get("name") if isinstance(started, dict) else started
+	if not instance:
+		frappe.throw(_("The roster process did not start."))
+
+	log = frappe.get_all(
+		"BPMN Activity Log",
+		filters={"instance_name": instance, "status": "Completed"},
+		fields=["result"],
+		order_by="creation desc",
+		limit=1,
+	)
+	if not log:
+		frappe.throw(_("The roster process finished without a result."))
+
+	outcome = log[0].get("result") or {}
+	if isinstance(outcome, str):
+		outcome = frappe.parse_json(outcome)
+	return frappe._dict(outcome)
+
+
 def extreme_schedule(employees, shift, operations_role, otRoster, start_date, end_date, keep_days_off, day_off_ot,
 	employee_list, selected_reliever=None, keep_days_off_ot=0, day_off_ot_warning=""):
 	if not employees:
