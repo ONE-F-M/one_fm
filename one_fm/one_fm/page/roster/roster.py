@@ -534,7 +534,16 @@ def run_roster_action(request_kind, data):
 	"""
 	from processa.processa_engine.instances.starting import start_process
 
-	started = start_process(ROSTER_GENERATOR_MODEL, initial_data=frappe.as_json({**data, "request_kind": request_kind}))
+	try:
+		started = start_process(ROSTER_GENERATOR_MODEL, initial_data=frappe.as_json({**data, "request_kind": request_kind}))
+	except Exception:
+		# A script re-throws a refusal as a plain ValidationError, which queues the same message twice.
+		seen = set()
+		frappe.local.message_log = [
+			m for m in frappe.local.message_log
+			if not (m.get("message") in seen or seen.add(m.get("message")))
+		]
+		raise
 	log = frappe.get_all(
 		"BPMN Activity Log",
 		filters={"instance": started["instance"], "action": "Completed"},
