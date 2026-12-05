@@ -21,8 +21,10 @@ from frappe.tests.utils import FrappeTestCase
 ROSTER_PY = os.path.join(os.path.dirname(__file__), "roster.py")
 
 # The bulk inserts that write an employee_name column, by the function that builds them.
-# The other bulk inserts in this file (Post Schedule, Day Off) carry only ids and dates.
-EMPLOYEE_NAME_INSERTS = {"extreme_schedule", "update_employee_shift"}
+# The other bulk inserts in this file (Post Schedule) carry only ids and dates. The roster's
+# Employee Schedule INSERTs are Server Scripts of the generator map, bound with parameters
+# (test_roster_processa_scripts covers the apostrophe case).
+EMPLOYEE_NAME_INSERTS = {"update_employee_shift"}
 
 
 def _parse():

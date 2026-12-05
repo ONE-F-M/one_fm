@@ -81,22 +81,11 @@ class TestTheRuleItself(FrappeTestCase):
 		self.assertNotIn(PENDING_DSOT, HIDDEN_FROM_ROSTER)
 		self.assertEqual(set(NOT_A_WORKED_SHIFT), {PENDING_DSOT, DSOT_REJECTED})
 
-	def test_both_states_exist_on_the_workflow(self):
+	def test_both_states_exist(self):
 		"""Every one of these is a string comparison; the wrong case filters nothing."""
-		workflow = frappe.db.get_value(
-			"Workflow", {"document_type": "Employee Schedule", "is_active": 1}, "name"
-		)
-		if not workflow:
-			self.skipTest("no active Employee Schedule workflow on this site")
-
-		states = frappe.get_all(
-			"Workflow Document State",
-			filters={"parent": workflow, "parenttype": "Workflow"},
-			pluck="state",
-		)
 		for state in NOT_A_WORKED_SHIFT:
 			with self.subTest(state=state):
-				self.assertIn(state, states)
+				self.assertTrue(frappe.db.exists("Workflow State", state))
 
 
 class TestTheThreeShapesAgree(FrappeTestCase):

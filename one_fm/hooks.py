@@ -666,8 +666,6 @@ scheduler_events = {
         "one_fm.overrides.attendance.run_attendance_marking_hourly",
 		"one_fm.api.tasks.validate_shift_assignment",
 		'one_fm.overrides.employee_checkin.auto_generate_checkin',
-		# WI-002283: close overtime requests nobody answered before the shift ended.
-		"one_fm.operations.doctype.employee_schedule.employee_schedule.reject_expired_dsot_requests",
 		# Email rejected candidates once 48 hours have passed since their rejection.
 		"one_fm.hiring.rejection_notification.send_due_rejection_emails"
 	],
@@ -716,9 +714,6 @@ scheduler_events = {
 		],
 		"45 10 * * *": [
 			'one_fm.utils.send_travel_agent_email'
-		],
-		"5 0 * * *": [ # At 12:05 am - one digest email of the pending overtime (DSOT) requests
-			'one_fm.operations.doctype.employee_schedule.dsot_notification.send_daily_dsot_digest'
 		],
 		"15 12 * * *": [ #"At 12:15 pm - preponed from 01:30 pm (WI-001704); run after attendance is marked"
 			'one_fm.operations.doctype.roster_day_off_checker.roster_day_off_checker.generate_checker',
@@ -791,9 +786,6 @@ scheduler_events = {
 			"one_fm.api.tasks.notify_approver_about_pending_shift_request",
 			"one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_hourly"
 		],
-        "0 0 1 * *": [
-            "one_fm.one_fm.page.roster.roster.create_employee_schedule"
-        ],
         "* * * * *": [ # Runs every minute
             "one_fm.operations.doctype.process_task.process_task.create_task_on_cron_process_task"
         ],
