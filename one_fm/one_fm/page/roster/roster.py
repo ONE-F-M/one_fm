@@ -843,44 +843,6 @@ def update_roster(key):
 	frappe.publish_realtime(key, "Success")
 
 
-ROSTER_PROCESS = "Employee Schedule Generator - v1"
-
-
-def run_roster_action(request_kind, data):
-	"""Run one Roster write as an instance of the Employee Schedule Generator - v1 map.
-
-	The map routes on request_kind to the Server Script that does the work. The result is read
-	from the last Completed BPMN Activity Log row of this instance only, so another roster
-	run going at the same time cannot answer for this one. A step that fails raises here,
-	and the caller rolls back and reports it.
-	"""
-	from processa.api.instances import start_process
-
-	model = frappe.db.get_value("BPMN Process Model", {"process_name": ROSTER_PROCESS, "is_active": 1})
-	if not model:
-		frappe.throw(_("The {0} process is not active.").format(ROSTER_PROCESS))
-
-	started = start_process(model, initial_data=frappe.as_json({"request_kind": request_kind, "data": data}))
-	instance = started.get("instance_name") or started.get("name") if isinstance(started, dict) else started
-	if not instance:
-		frappe.throw(_("The roster process did not start."))
-
-	log = frappe.get_all(
-		"BPMN Activity Log",
-		filters={"instance_name": instance, "status": "Completed"},
-		fields=["result"],
-		order_by="creation desc",
-		limit=1,
-	)
-	if not log:
-		frappe.throw(_("The roster process finished without a result."))
-
-	outcome = log[0].get("result") or {}
-	if isinstance(outcome, str):
-		outcome = frappe.parse_json(outcome)
-	return frappe._dict(outcome)
-
-
 def extreme_schedule(employees, shift, operations_role, otRoster, start_date, end_date, keep_days_off, day_off_ot,
 	employee_list, selected_reliever=None, keep_days_off_ot=0, day_off_ot_warning=""):
 	if not employees:
@@ -1307,19 +1269,82 @@ def update_employee_shift(employees, shift, owner, creation):
 
 
 @frappe.whitelist()
-def unschedule_staff(employees, roster_type, start_date=None, end_date=None, never_end=0, selected_days_only=0):
+def schedule_leave(employees, leave_type, start_date, end_date):
 	try:
 		employees_list = json.loads(employees)
 		check_employee_roster_permission(employees_list)
-		result = run_roster_action("unschedule_staff", {
-			"employees": employees, "roster_type": roster_type, "start_date": start_date,
-			"end_date": end_date, "never_end": never_end, "selected_days_only": selected_days_only,
-		})
-		update_roster(key="roster_view")
-		response("Success", 200, {"message": result.get("message") or "Staff(s) unscheduled successfully"})
+
+		for employee_item in employees_list:
+			for date_item in pd.date_range(start=start_date, end=end_date):
+				date_str = cstr(date_item.date())
+				if frappe.db.exists("Employee Schedule", {"employee": employee_item["employee"], "date": date_str}):
+					roster = frappe.get_doc("Employee Schedule", {"employee": employee_item["employee"], "date": date_str})
+					roster.shift = None
+					roster.shift_type = None
+					roster.project = None
+					roster.site = None
+				else:
+					roster = frappe.new_doc("Employee Schedule")
+					roster.employee = employee_item["employee"]
+					roster.date = date_str
+				roster.employee_availability = leave_type
+				roster.save(ignore_permissions=True)
+		frappe.db.commit()
 	except Exception as e:
-		frappe.db.rollback()
-		frappe.log_error(message=frappe.get_traceback(), title="Unschedule Staff")
+		frappe.log_error(message=frappe.get_traceback(), title="Schedule Leave Error")
+		response("error", 500, None, str(e))
+
+
+@frappe.whitelist(allow_guest=True)
+def unschedule_staff(employees, roster_type, start_date=None, end_date=None, never_end=0, selected_days_only=0):
+	try:
+		_start_date = getdate(start_date) if start_date else None
+		stop_date = getdate(end_date) if end_date else None
+
+		employees = json.loads(employees)
+		check_employee_roster_permission(employees)
+		employee_list = list({obj["employee"] for obj in employees})
+
+		if not employees:
+			response("Error", 400, None, {"message": "Employees must be selected."})
+
+		if not selected_days_only and not _start_date:
+			frappe.throw("Must provide a start date if selected days are not targetted")
+
+		if _start_date:
+			employees = [i for i in employees if getdate(i["date"])>=_start_date]
+
+		if end_date:
+			end_date_val = getdate(end_date)
+			employees = []
+			list_of_date = date_range(start_date, end_date_val)
+			for obj in employee_list:
+				for day in list_of_date:
+					employees.append({"employee": obj, "date": str(day.date())})
+			end_date = end_date_val
+
+		# If roster type is "Basic" then delete Basic/Over-Time schedules otherwise delete only target roster type schedules
+		roster_type_query = "roster_type in ('Basic', 'Over-Time')" if roster_type == "Basic" else f"roster_type = '{roster_type}'"
+
+		# check if no end date
+		if cint(never_end) == 1:
+			employees_to_delete = []
+			for i in employees:
+				if not i["employee"] in employees_to_delete:
+					employees_to_delete.append(i["employee"])
+			# delete all schedules greater than start date
+			employees_to_delete=str(tuple(employees_to_delete)).replace(",)", ")")
+			frappe.db.sql(f"""
+				DELETE FROM `tabEmployee Schedule` WHERE employee IN {employees_to_delete} and date>="{start_date}" and {roster_type_query}
+			""")
+		else:
+			for i in employees:
+				frappe.db.sql(f"""
+					DELETE FROM `tabEmployee Schedule` WHERE employee="{i["employee"]}" and date="{i["date"]}" and {roster_type_query}
+				""")
+		response("Success", 200, {"message":"Staff(s) unscheduled successfully"})
+	except Exception as e:
+		frappe.throw(str(e))
 		response("Error", 200, None, str(e))
 
 
@@ -3377,4 +3402,4 @@ def get_relievers_query(doctype, txt, searchfield, start, page_len, filters):
 			tag = "Day Off Reliever"
 		final_results.append((res.name, res.employee_name, tag))
 		
-	return final_results
+	return final_results

@@ -428,6 +428,7 @@ def validate_day_of_ot(shift_request):
                     if start_time > end_time:
                         end_date = add_days(end_date, 1)
 
+                    # validate_operations_post_overfill({es.date: 1}, doc.operations_shift)
 
                     frappe.db.set_value('Employee Schedule', es.name, {
                         'shift':shift_request.operations_shift,
