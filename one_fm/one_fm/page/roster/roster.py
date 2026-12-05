@@ -1269,82 +1269,19 @@ def update_employee_shift(employees, shift, owner, creation):
 
 
 @frappe.whitelist()
-def schedule_leave(employees, leave_type, start_date, end_date):
+def unschedule_staff(employees, roster_type, start_date=None, end_date=None, never_end=0, selected_days_only=0):
 	try:
 		employees_list = json.loads(employees)
 		check_employee_roster_permission(employees_list)
-
-		for employee_item in employees_list:
-			for date_item in pd.date_range(start=start_date, end=end_date):
-				date_str = cstr(date_item.date())
-				if frappe.db.exists("Employee Schedule", {"employee": employee_item["employee"], "date": date_str}):
-					roster = frappe.get_doc("Employee Schedule", {"employee": employee_item["employee"], "date": date_str})
-					roster.shift = None
-					roster.shift_type = None
-					roster.project = None
-					roster.site = None
-				else:
-					roster = frappe.new_doc("Employee Schedule")
-					roster.employee = employee_item["employee"]
-					roster.date = date_str
-				roster.employee_availability = leave_type
-				roster.save(ignore_permissions=True)
-		frappe.db.commit()
+		result = run_roster_action("unschedule_staff", {
+			"employees": employees, "roster_type": roster_type, "start_date": start_date,
+			"end_date": end_date, "never_end": never_end, "selected_days_only": selected_days_only,
+		})
+		update_roster(key="roster_view")
+		response("Success", 200, {"message": result.get("message") or "Staff(s) unscheduled successfully"})
 	except Exception as e:
-		frappe.log_error(message=frappe.get_traceback(), title="Schedule Leave Error")
-		response("error", 500, None, str(e))
-
-
-@frappe.whitelist(allow_guest=True)
-def unschedule_staff(employees, roster_type, start_date=None, end_date=None, never_end=0, selected_days_only=0):
-	try:
-		_start_date = getdate(start_date) if start_date else None
-		stop_date = getdate(end_date) if end_date else None
-
-		employees = json.loads(employees)
-		check_employee_roster_permission(employees)
-		employee_list = list({obj["employee"] for obj in employees})
-
-		if not employees:
-			response("Error", 400, None, {"message": "Employees must be selected."})
-
-		if not selected_days_only and not _start_date:
-			frappe.throw("Must provide a start date if selected days are not targetted")
-
-		if _start_date:
-			employees = [i for i in employees if getdate(i["date"])>=_start_date]
-
-		if end_date:
-			end_date_val = getdate(end_date)
-			employees = []
-			list_of_date = date_range(start_date, end_date_val)
-			for obj in employee_list:
-				for day in list_of_date:
-					employees.append({"employee": obj, "date": str(day.date())})
-			end_date = end_date_val
-
-		# If roster type is "Basic" then delete Basic/Over-Time schedules otherwise delete only target roster type schedules
-		roster_type_query = "roster_type in ('Basic', 'Over-Time')" if roster_type == "Basic" else f"roster_type = '{roster_type}'"
-
-		# check if no end date
-		if cint(never_end) == 1:
-			employees_to_delete = []
-			for i in employees:
-				if not i["employee"] in employees_to_delete:
-					employees_to_delete.append(i["employee"])
-			# delete all schedules greater than start date
-			employees_to_delete=str(tuple(employees_to_delete)).replace(",)", ")")
-			frappe.db.sql(f"""
-				DELETE FROM `tabEmployee Schedule` WHERE employee IN {employees_to_delete} and date>="{start_date}" and {roster_type_query}
-			""")
-		else:
-			for i in employees:
-				frappe.db.sql(f"""
-					DELETE FROM `tabEmployee Schedule` WHERE employee="{i["employee"]}" and date="{i["date"]}" and {roster_type_query}
-				""")
-		response("Success", 200, {"message":"Staff(s) unscheduled successfully"})
-	except Exception as e:
-		frappe.throw(str(e))
+		frappe.db.rollback()
+		frappe.log_error(message=frappe.get_traceback(), title="Unschedule Staff")
 		response("Error", 200, None, str(e))
 
 
@@ -3402,4 +3339,4 @@ def get_relievers_query(doctype, txt, searchfield, start, page_len, filters):
 			tag = "Day Off Reliever"
 		final_results.append((res.name, res.employee_name, tag))
 		
-	return final_results
+	return final_results
