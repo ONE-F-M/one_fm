@@ -3,14 +3,14 @@ import json
 from distutils.util import strtobool
 from collections import defaultdict
 from pandas.core.indexes.datetimes import date_range
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta
 from functools import reduce
 from operator import and_
 
 import frappe
 from frappe import _
 from frappe.utils import (
-	nowdate, add_to_date, cstr, cint, getdate, now, today, add_days, add_months,
+	nowdate, add_to_date, cstr, cint, getdate, now, today, add_days,
 	get_first_day, get_last_day, date_diff, get_last_day
 )
 from frappe.query_builder import DocType, Order
@@ -2961,71 +2961,6 @@ def get_employee_detail(employee_pk):
 	return None
 
 
-def create_employee_schedule():
-    """
-    Generate employee schedules for the month after the next.
-    """
-    today_date = getdate(nowdate())
-    target_month_start = get_first_day(add_months(today_date, 1))
-    target_month_end = get_last_day(add_months(today_date, 1))
-    weeks = split_into_weeks_with_sunday_as_first_day(target_month_start, target_month_end)
-
-    shifts_with_auto_roster = frappe.get_all(
-        "Operations Shift",
-        filters={"automate_roster": 1},
-        fields=["name"]
-    )
-    shift_names = [shift["name"] for shift in shifts_with_auto_roster]
-
-    if not shift_names:
-        return
-
-    employees = frappe.get_all(
-        "Employee",
-        filters={
-            "shift": ["in", shift_names],
-            "status": "Active"
-        },
-        fields=[
-            "name", "employee_name", "department", "day_off_category", "number_of_days_off",
-            "custom_operations_role_allocation", "shift", "date_of_joining", "relieving_date"
-        ]
-    )
-
-    leave_dates_by_employee = get_leave_dates_by_employee_during_date_range(target_month_start, target_month_end)
-
-    for emp in employees:
-        if not emp.shift or not emp.custom_operations_role_allocation:
-            frappe.log_error(
-                message=f"Missing shift or operations role for employee {emp.name}",
-                title="Employee Schedule Creation Error"
-            )
-            continue
-
-        try:
-            shift_doc = frappe.get_doc("Operations Shift", emp.shift, ignore_permissions=True)
-            role_doc = frappe.get_doc("Operations Role", emp.custom_operations_role_allocation, ignore_permissions=True)
-        except frappe.DoesNotExistError:
-            frappe.log_error(
-                message=f"Invalid shift or operations role for employee {emp.name}",
-                title="Employee Schedule Creation Error"
-            )
-            continue
-
-        leave_dates = set(map(getdate, leave_dates_by_employee.get(emp.name, [])))
-        day_off_category = emp.day_off_category
-        num_days_off = emp.number_of_days_off or 0
-
-        if day_off_category == "Weekly":
-            for week in weeks:
-                process_schedule_range(emp, week["start"], week["end"], leave_dates, num_days_off, day_off_category, shift_doc, role_doc)
-
-        elif day_off_category == "Monthly":
-            process_schedule_range(emp, target_month_start, target_month_end, leave_dates, num_days_off, day_off_category, shift_doc, role_doc)
-
-    frappe.db.commit()
-
-
 def process_schedule_range(emp, range_start, range_end, leave_dates, num_days_off, day_off_category, shift_doc, role_doc):
     start_date = max(range_start, emp.date_of_joining or date.min)
     end_date = min(range_end, emp.relieving_date or date.max)
@@ -3402,4 +3337,4 @@ def get_relievers_query(doctype, txt, searchfield, start, page_len, filters):
 			tag = "Day Off Reliever"
 		final_results.append((res.name, res.employee_name, tag))
 		
-	return final_results
+	return final_results

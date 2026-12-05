@@ -794,9 +794,6 @@ scheduler_events = {
 			"one_fm.api.tasks.notify_approver_about_pending_shift_request",
 			"one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_hourly"
 		],
-        "0 0 1 * *": [
-            "one_fm.one_fm.page.roster.roster.create_employee_schedule"
-        ],
         "* * * * *": [ # Runs every minute
             "one_fm.operations.doctype.process_task.process_task.create_task_on_cron_process_task"
         ],
