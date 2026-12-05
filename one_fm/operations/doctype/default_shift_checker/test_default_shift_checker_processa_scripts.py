@@ -58,7 +58,7 @@ if updates:
 	except Exception:
 		frappe.log_error(title="Default Shift Checker action failed for " + (doc.name or ""), message=frappe.get_traceback())
 		frappe.msgprint(frappe._("The Employee {0} could not be updated. The error is in the Error Log.").format(doc.employee), indicator="orange")
-\"\"\",
+""",
 }
 
 SCRIPT = "Apply Default Shift Checker Action"
