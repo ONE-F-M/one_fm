@@ -182,6 +182,8 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 		if not latest_resumption_date(self.employee):
 			self.skipTest("This employee has no approved leave carrying a resumption date")
 
+		# WI-005236: never earlier than today, so past records are never touched.
+		expected_from_date = max(getdate(latest_resumption_date(self.employee)), getdate(today()))
 		enqueued = []
 		original = frappe.enqueue
 		frappe.enqueue = lambda method, **kwargs: enqueued.append((method, kwargs))
@@ -194,11 +196,9 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 		method, kwargs = enqueued[0]
 		self.assertIs(method, clear_schedules_for_non_return)
 		self.assertEqual(kwargs["employee"], self.employee)
-		self.assertEqual(
-			getdate(kwargs["from_date"]), getdate(latest_resumption_date(self.employee))
-		)
+		self.assertEqual(getdate(kwargs["from_date"]), expected_from_date)
 
-	def test_no_resumption_date_queues_nothing_and_says_so(self):
+	def test_no_resumption_date_clears_from_today(self):
 		employee_without = frappe.db.sql(
 			"""
 			SELECT e.name FROM `tabEmployee` e
@@ -216,19 +216,18 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 			self.skipTest("Every active employee on this site has a resumption date")
 
 		employee = frappe.get_doc("Employee", employee_without[0].name)
-		before = frappe.db.count("Error Log")
 
 		enqueued = []
 		original = frappe.enqueue
-		frappe.enqueue = lambda method, **kwargs: enqueued.append(method)
+		frappe.enqueue = lambda method, **kwargs: enqueued.append(kwargs)
 		try:
 			employee.clear_schedules_for_non_return()
 		finally:
 			frappe.enqueue = original
 
-		self.assertEqual(enqueued, [])
-		# Silence would look identical to a cleanup that ran, so the reason is recorded.
-		self.assertGreater(frappe.db.count("Error Log"), before)
+		# WI-005236: with no resumption date the clearing still happens, from today.
+		self.assertEqual(len(enqueued), 1)
+		self.assertEqual(getdate(enqueued[0]["from_date"]), getdate(today()))
 
 	def test_the_status_is_spelled_the_way_the_app_defines_it(self):
 		"""The constant matches the option one_fm's own property setter installs.
@@ -260,3 +259,213 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 
 		signature = inspect.signature(schedule_roster_checker)
 		self.assertIsNone(signature.parameters["projects"].default)
+
+
+class TestClearRosterForNonReturn(FrappeTestCase):
+	"""WI-005236: Employee Schedules and Shift Assignments of a non-returning employee."""
+
+	def setUp(self):
+		self.employee = _an_active_employee()
+		self.shift = _an_operations_shift()
+		self.original_status = frappe.db.get_value("Employee", self.employee, "status")
+		self.past = add_days(today(), -3)
+		self.future = add_days(today(), 3)
+		self.far = add_days(today(), 20)
+		self.sa_names = []
+		self.checkin_names = []
+		self._remove_schedules()
+		self.addCleanup(self._restore)
+
+	def _remove_schedules(self):
+		for date in (self.past, self.future, self.far):
+			frappe.db.delete("Employee Schedule", {"employee": self.employee, "date": date})
+
+	def _restore(self):
+		frappe.db.set_value("Employee", self.employee, "status", self.original_status)
+		self._remove_schedules()
+		if self.checkin_names:
+			frappe.db.delete("Employee Checkin", {"name": ["in", self.checkin_names]})
+		if self.sa_names:
+			frappe.db.delete("Shift Assignment", {"name": ["in", self.sa_names]})
+
+	def _schedule(self, date):
+		schedule = frappe.get_doc({
+			"doctype": "Employee Schedule",
+			"employee": self.employee,
+			"date": date,
+			"shift": self.shift.name,
+			"site": self.shift.site,
+			"project": self.shift.project,
+			"employee_availability": "Working",
+			"shift_type": self.shift.shift_type,
+			"roster_type": "Basic",
+		})
+		schedule.flags.ignore_permissions = True
+		schedule.insert()
+		return schedule
+
+	def _shift_assignment(self, start_date):
+		"""A submitted Shift Assignment. Inserted without the controller's validation, which
+		is about overlaps and rosters and has nothing to do with what is being tested."""
+		doc = frappe.get_doc({
+			"doctype": "Shift Assignment",
+			"employee": self.employee,
+			"shift_type": self.shift.shift_type,
+			"start_date": start_date,
+			"end_date": start_date,
+			"status": "Active",
+			"shift": self.shift.name,
+			"site": self.shift.site,
+			"project": self.shift.project,
+			"roster_type": "Basic",
+		})
+		doc.flags.ignore_permissions = True
+		doc.flags.ignore_validate = True
+		doc.flags.ignore_mandatory = True
+		doc.insert()
+		frappe.db.set_value("Shift Assignment", doc.name, "docstatus", 1)
+		self.sa_names.append(doc.name)
+		return doc.name
+
+	def _checkin(self, shift_assignment):
+		doc = frappe.get_doc({
+			"doctype": "Employee Checkin",
+			"employee": self.employee,
+			"log_type": "IN",
+			"time": now_datetime(),
+			"shift_assignment": shift_assignment,
+			"skip_auto_attendance": 1,
+		})
+		doc.flags.ignore_permissions = True
+		doc.flags.ignore_validate = True
+		doc.flags.ignore_mandatory = True
+		doc.insert()
+		self.checkin_names.append(doc.name)
+		return doc.name
+
+	def _exists(self, date):
+		return bool(frappe.db.exists("Employee Schedule", {"employee": self.employee, "date": date}))
+
+	def _docstatus(self, name):
+		return frappe.db.get_value("Shift Assignment", name, "docstatus")
+
+	def _run_job(self):
+		"""The nightly job, with the commit disabled so the test data can be rolled back and
+		with the roster checker replaced. Returns the checker mock."""
+		with patch("one_fm.overrides.employee.run_roster_checker") as checker, patch.object(
+			frappe.db, "commit"
+		):
+			clear_roster_for_non_returned_employees()
+		return checker
+
+	def _run_helper(self, from_date):
+		with patch("one_fm.overrides.employee.run_roster_checker") as checker, patch.object(
+			frappe.db, "commit"
+		):
+			result = clear_roster_for_non_return(self.employee, from_date)
+		return result, checker
+
+	def test_set_value_status_job_clears_future_and_keeps_past(self):
+		# AC1, AC4: the nightly Server Script changes the status with db.set_value.
+		past_schedule = self._schedule(self.past)
+		future_schedule = self._schedule(self.future)
+		past_sa = self._shift_assignment(self.past)
+		today_sa = self._shift_assignment(today())
+		future_sa = self._shift_assignment(self.future)
+
+		frappe.db.set_value("Employee", self.employee, "status", NOT_RETURNED_FROM_LEAVE)
+		checker = self._run_job()
+
+		self.assertTrue(frappe.db.exists("Employee Schedule", past_schedule.name))
+		self.assertFalse(frappe.db.exists("Employee Schedule", future_schedule.name))
+		self.assertEqual(self._docstatus(past_sa), 1)
+		self.assertEqual(self._docstatus(today_sa), 2)
+		self.assertEqual(self._docstatus(future_sa), 2)
+		checker.assert_called()
+		self.assertIn(self.shift.project, checker.call_args[0][0])
+
+	def test_shift_assignment_with_a_checkin_is_not_cancelled(self):
+		# AC2
+		worked = self._shift_assignment(self.future)
+		unworked = self._shift_assignment(self.far)
+		self._checkin(worked)
+
+		self._run_helper(today())
+
+		self.assertEqual(self._docstatus(worked), 1)
+		self.assertEqual(self._docstatus(unworked), 2)
+
+	def test_active_employee_is_untouched(self):
+		# AC5: the job only looks at Not Returned from Leave.
+		self.assertEqual(frappe.db.get_value("Employee", self.employee, "status"), "Active")
+		future_schedule = self._schedule(self.future)
+		future_sa = self._shift_assignment(self.future)
+
+		self._run_job()
+
+		self.assertTrue(frappe.db.exists("Employee Schedule", future_schedule.name))
+		self.assertEqual(self._docstatus(future_sa), 1)
+
+	def test_running_the_job_twice_changes_nothing_more(self):
+		# AC6: the first run clears whoever is already in the status; a repeat does nothing.
+		self._schedule(self.future)
+		future_sa = self._shift_assignment(self.future)
+		past_sa = self._shift_assignment(self.past)
+		frappe.db.set_value("Employee", self.employee, "status", NOT_RETURNED_FROM_LEAVE)
+
+		first_checker = self._run_job()
+		after_first = (
+			self._exists(self.future), self._docstatus(future_sa), self._docstatus(past_sa)
+		)
+		second_checker = self._run_job()
+		after_second = (
+			self._exists(self.future), self._docstatus(future_sa), self._docstatus(past_sa)
+		)
+
+		self.assertEqual(after_first, (False, 2, 1))
+		self.assertEqual(after_second, after_first)
+		first_checker.assert_called()
+		second_checker.assert_called_once_with(set())
+
+	def test_form_save_to_the_status_clears_the_roster(self):
+		# AC3: a manual change on the form gives the same result as the job.
+		past_schedule = self._schedule(self.past)
+		future_schedule = self._schedule(self.future)
+		future_sa = self._shift_assignment(self.future)
+		past_sa = self._shift_assignment(self.past)
+
+		employee = frappe.get_doc("Employee", self.employee)
+		employee.status = NOT_RETURNED_FROM_LEAVE
+
+		def run_now(method, **kwargs):
+			if callable(method):
+				method(**{k: v for k, v in kwargs.items() if k in ("employee", "from_date")})
+
+		from one_fm.overrides.employee import EmployeeOverride
+
+		with patch("one_fm.overrides.employee.latest_resumption_date", return_value=None), patch(
+			"one_fm.overrides.employee.run_roster_checker"
+		), patch.object(frappe, "enqueue", side_effect=run_now), patch.object(
+			EmployeeOverride, "inform_employee_status_update"
+		), patch.object(
+			EmployeeOverride, "notify_supervisor_of_status_change"
+		), patch.object(frappe.db, "commit"):
+			employee.flags.ignore_permissions = True
+			employee.save()
+
+		self.assertTrue(frappe.db.exists("Employee Schedule", past_schedule.name))
+		self.assertFalse(frappe.db.exists("Employee Schedule", future_schedule.name))
+		self.assertEqual(self._docstatus(future_sa), 2)
+		self.assertEqual(self._docstatus(past_sa), 1)
+
+	def test_mutation_removing_the_cancel_leaves_the_assignment_submitted(self):
+		# Mutation check: with the Shift Assignment cancel replaced by a no-op the assertion on
+		# docstatus fails, so the tests above really do depend on the cancel.
+		future_sa = self._shift_assignment(self.future)
+
+		with patch("one_fm.overrides.employee.cancel_shift_assignment"):
+			self._run_helper(today())
+		self.assertEqual(self._docstatus(future_sa), 1, "cancel removed: still submitted")
+
+		self._run_helper(today())
+		self.assertEqual(self._docstatus(future_sa), 2, "cancel in place: cancelled")
