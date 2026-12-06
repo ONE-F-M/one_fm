@@ -21,6 +21,9 @@ from one_fm.processor import sendemail, send_whatsapp
 MAX_OTP_ATTEMPTS = 3
 MAX_OTP_ATTEMPT_TTL = 900
 
+# One reset code per employee per this many seconds, whatever the delivery method.
+FORGOT_PASSWORD_WINDOW = 60
+
 @frappe.whitelist(allow_guest=True)
 def login(client_id: str = None, grant_type: str = None, employee_id: str = None, password: str = None) -> dict:
 	""" This method logs in the user provided appropriate paramaters.
@@ -164,6 +167,8 @@ def forgot_password(employee_id: str = None, otp_source: str = None, is_new: int
 		return response(_("Invalid Delivery Method"), 400, None,
 			_("Please select a valid option: SMS, Email, or WhatsApp."))
 
+	window_key = None
+
 	try:
 		employee_user_id =  frappe.get_value("Employee", {'employee_id': employee_id}, 'user_id')
 
@@ -185,6 +190,17 @@ def forgot_password(employee_id: str = None, otp_source: str = None, is_new: int
 			return response(_("No Email Address"), 400, None,
 				_("No personal email is registered on your account. Please choose SMS or WhatsApp "
 				  "instead, or contact the IT Helpdesk to add your email."))
+
+		# Claim the per-employee window with one atomic Redis SET NX, so parallel requests
+		# cannot all pass the check. Only the request that wins sends a code.
+		limit_key = frappe.cache.make_key(f"forgot_password_otp:{employee_user_id}")
+		if not frappe.cache.set(limit_key, 1, ex=FORGOT_PASSWORD_WINDOW, nx=True):
+			seconds_left = frappe.cache.ttl(limit_key)
+			if not seconds_left or seconds_left < 1:
+				seconds_left = FORGOT_PASSWORD_WINDOW
+			return response(_("Too Many Requests"), 429, None,
+				_("A code was sent less than a minute ago. Please wait {0} seconds and try again.").format(seconds_left))
+		window_key = limit_key
 
 		otp_secret = get_otpsecret_for_(employee_user_id)
 		token = int(pyotp.TOTP(otp_secret).now())
@@ -216,8 +232,15 @@ def forgot_password(employee_id: str = None, otp_source: str = None, is_new: int
 		return response("Success", 201, result)
 
 	except Exception as error:
+		if window_key:
+			# The send failed, so do not make the employee wait a minute to retry.
+			try:
+				frappe.cache.delete(window_key)
+			except Exception:
+				pass
 		frappe.log_error(
 			title=f"Mobile API: authentication.forgot_password | {employee_id}",
+
 			message=frappe.get_traceback(),
 		)
 		frappe.db.commit()
