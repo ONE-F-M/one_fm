@@ -175,7 +175,7 @@ function handle_not_returned_from_leave_status_change(frm) {
         && !frm.doc.__confirmed_status_change) {
         
         frappe.confirm(
-            'Changing this status will delete the Employee\'s schedule for the next 7 days (including today). Do you wish to proceed?',
+            __("Changing this status will remove the Employee's schedules and cancel their shift assignments from today onward. Do you wish to proceed?"),
             function() {
                 frm.doc.__confirmed_status_change = true;
                 frm.save();
