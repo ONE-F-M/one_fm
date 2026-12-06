@@ -37,10 +37,7 @@ frappe.ui.form.on("Leave Application", {
                   if (r && r.exc) {
                     return;
                   }
-                  frappe.show_alert({
-                    message: __('Attendance updated successfully.'),
-                    indicator: 'green'
-                  });
+                  // The server already shows a success alert; just refresh the form.
                   frm.reload_doc();
                 }
               });

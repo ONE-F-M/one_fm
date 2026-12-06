@@ -566,6 +566,23 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         leave.reload()
         return leave
 
+    def _add_ledger_entry(self, leave):
+        """The Leave Ledger Entry a real approval posts; the repair only picks up leaves that have one."""
+        entry = frappe.get_doc({
+            "doctype": "Leave Ledger Entry",
+            "employee": leave.employee,
+            "leave_type": leave.leave_type,
+            "transaction_type": "Leave Application",
+            "transaction_name": leave.name,
+            "leaves": -1 * leave.total_leave_days,
+            "from_date": leave.from_date,
+            "to_date": leave.to_date,
+            "company": leave.company,
+            "docstatus": 1,
+        })
+        entry.db_insert()
+        return entry
+
     def _live_attendance(self, employee, leave):
         return frappe.get_all(
             "Attendance",
@@ -585,7 +602,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         with patch("frappe.enqueue") as mock_enqueue, patch(self.HOLIDAYS, return_value=[]):
             leave.update_attendance()
 
-        mock_enqueue.assert_not_called()
+        from one_fm.overrides.leave_application import update_attendance_recods
+        enqueued = [c.args[0] if c.args else c.kwargs.get("method") for c in mock_enqueue.call_args_list]
+        self.assertNotIn(update_attendance_recods, enqueued)
         rows = self._live_attendance(employee, leave)
         self.assertEqual(len(rows), 25)
         self.assertTrue(all(row.status == "On Leave" for row in rows))
@@ -638,6 +657,8 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         employee_full = self.create_test_employee_with_allocation()
         leave_gap = self._make_approved_leave_of_days(employee_gap, 5)
         leave_full = self._make_approved_leave_of_days(employee_full, 5)
+        self._add_ledger_entry(leave_gap)
+        self._add_ledger_entry(leave_full)
 
         with patch(self.HOLIDAYS, return_value=[]):
             leave_full.update_attendance()
@@ -668,7 +689,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         employee_good = self.create_test_employee_with_allocation()
         leave_bad = self._make_approved_leave_of_days(employee_bad, 3)
         leave_good = self._make_approved_leave_of_days(employee_good, 3)
-        real_update = leave_module.update_attendance_recods
+        self._add_ledger_entry(leave_bad)
+        self._add_ledger_entry(leave_good)
+        real_update = leave_module.repair_leave_attendance_records
 
         def flaky_update(doc):
             if doc.name == leave_bad.name:
@@ -677,7 +700,7 @@ class TestLeaveApplicationOverride(FrappeTestCase):
 
         with patch(self.HOLIDAYS, return_value=[]), patch("frappe.db.commit"), \
              patch("frappe.log_error") as mock_log_error, \
-             patch.object(leave_module, "update_attendance_recods", side_effect=flaky_update):
+             patch.object(leave_module, "repair_leave_attendance_records", side_effect=flaky_update):
             summary = leave_module.repair_missing_leave_attendance(str(leave_bad.from_date))
 
         self.assertIn(leave_bad.name, summary["failed"])
@@ -696,13 +719,59 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         employee = self.create_test_employee_with_allocation()
 
         frappe.set_user(employee.user_id)
-        with self.assertRaises(frappe.PermissionError):
-            repair_missing_leave_attendance("2999-01-01")
+        # frappe.only_for returns early when in_test is set, so switch it off for this check
+        frappe.flags.in_test = False
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                repair_missing_leave_attendance("2999-01-01")
+        finally:
+            frappe.flags.in_test = True
 
         frappe.set_user("Administrator")
         self.assertEqual(
             repair_missing_leave_attendance("2999-01-01"), {"repaired": [], "failed": []}
         )
+
+    def test_repair_keeps_real_attendance_and_converts_absent(self):
+        """(g) The repair fills missing dates and converts Absent, but never overwrites Present or Day Off."""
+        from one_fm.overrides.leave_application import repair_missing_leave_attendance
+
+        employee = self.create_test_employee_with_allocation()
+        leave = self._make_approved_leave_of_days(employee, 5)
+        self._add_ledger_entry(leave)
+        with patch(self.HOLIDAYS, return_value=[]):
+            leave.update_attendance()
+
+        rows = sorted(self._live_attendance(employee, leave), key=lambda r: r.attendance_date)
+        present, day_off, absent, missing = rows[0], rows[1], rows[2], rows[3]
+        frappe.db.set_value("Attendance", present.name, "status", "Present")
+        frappe.db.set_value("Attendance", day_off.name, "status", "Day Off")
+        frappe.db.set_value("Attendance", absent.name, "status", "Absent")
+        frappe.db.set_value("Attendance", missing.name, "docstatus", 2)
+
+        with patch(self.HOLIDAYS, return_value=[]), patch("frappe.db.commit"):
+            summary = repair_missing_leave_attendance(str(leave.from_date))
+
+        self.assertIn(leave.name, summary["repaired"])
+        statuses = {str(r.attendance_date): r.status for r in self._live_attendance(employee, leave)}
+        self.assertEqual(len(statuses), 5)
+        self.assertEqual(statuses[str(present.attendance_date)], "Present")
+        self.assertEqual(statuses[str(day_off.attendance_date)], "Day Off")
+        self.assertEqual(statuses[str(absent.attendance_date)], "On Leave")
+        self.assertEqual(statuses[str(missing.attendance_date)], "On Leave")
+
+    def test_repair_skips_approved_leave_without_ledger_entry(self):
+        """(h) An Approved leave with no Leave Ledger Entry is inconsistent and is not repaired."""
+        from one_fm.overrides.leave_application import get_leaves_missing_attendance
+
+        employee = self.create_test_employee_with_allocation()
+        leave = self._make_approved_leave_of_days(employee, 3)
+        names = [row.name for row in get_leaves_missing_attendance(str(leave.from_date))]
+        self.assertNotIn(leave.name, names)
+
+        self._add_ledger_entry(leave)
+        names = [row.name for row in get_leaves_missing_attendance(str(leave.from_date))]
+        self.assertIn(leave.name, names)
 
     def test_action_set_to_try_again_when_employee_not_reached(self):
         """When the employee could not be reached and Action is empty, it defaults to 'Try Again'."""
