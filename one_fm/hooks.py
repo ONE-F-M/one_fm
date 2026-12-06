@@ -662,6 +662,8 @@ scheduler_events = {
 		'one_fm.one_fm.doctype.employee_resignation.employee_resignation.hand_over_in_process_approvals',
 		# WI-002431: raise a cancellation for every visa that has reached its expiry.
 		'one_fm.visa_management.doctype.visa_cancellation_request.visa_cancellation_request.cancel_expired_visas',
+		# WI-005234: yesterday's relay-drop emails, recovered vs still failed.
+		'one_fm.events.email_queue.report_relay_dropped_emails',
 	],
 	"hourly": [
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",
@@ -673,7 +675,9 @@ scheduler_events = {
 		# WI-002283: close overtime requests nobody answered before the shift ended.
 		"one_fm.operations.doctype.employee_schedule.employee_schedule.reject_expired_dsot_requests",
 		# Email rejected candidates once 48 hours have passed since their rejection.
-		"one_fm.hiring.rejection_notification.send_due_rejection_emails"
+		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
+		# WI-005234: requeue emails lost to a dropped SMTP relay connection.
+		"one_fm.events.email_queue.requeue_relay_dropped_emails",
 	],
 	"monthly": [
 		"one_fm.accommodation.utils.execute_monthly",
