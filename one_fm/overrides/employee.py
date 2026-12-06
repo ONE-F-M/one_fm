@@ -431,7 +431,7 @@ class EmployeeOverride(EmployeeMaster):
             from_date=from_date,
         )
         frappe.msgprint(
-            _("Schedule cleanup queued. Employee Schedules on or after {0} are being removed.").format(
+            _("Roster cleanup queued. Employee Schedules and Shift Assignments on or after {0} are being removed.").format(
                 frappe.utils.formatdate(from_date)
             ),
             alert=True,
@@ -1048,27 +1048,25 @@ def clear_roster_for_non_return(employee, from_date, recheck=True):
     - cancels submitted Shift Assignments starting on or after `from_date`, except those that
       have an Employee Checkin or a submitted Attendance (the work happened or was recorded);
     - re-runs the roster checker for the affected projects (unless `recheck` is False, which
-      the nightly job uses so it can run the checker once for all employees).
+      the nightly job uses so it can decide once, for all employees, whether a re-run is needed).
 
     Shared by the Employee form path and the nightly job, so both give the same result.
     Safe to repeat: with nothing left on or after `from_date` it changes nothing.
 
-    Returns the sorted list of affected projects. Raises if any Shift Assignment could not be
-    cancelled, after having processed all the others, so the caller can log it.
+    Returns the sorted list of affected projects. A Shift Assignment that cannot be cancelled
+    is logged on its own (see cancel_shift_assignments_from) and does not raise: raising would
+    make the caller roll back the cancels that did succeed for this employee, and lose the log
+    that says why the failing one was refused.
     """
     from_date = getdate(from_date)
     projects = set(delete_employee_schedules_from(employee, from_date))
 
-    cancelled_projects, failed = cancel_shift_assignments_from(employee, from_date)
+    cancelled_projects, _failed = cancel_shift_assignments_from(employee, from_date)
     projects |= set(cancelled_projects)
 
     if recheck:
         run_roster_checker(projects)
 
-    if failed:
-        raise frappe.ValidationError(
-            f"Could not cancel Shift Assignment(s) {', '.join(failed)} for {employee}"
-        )
     return sorted(projects)
 
 
@@ -1093,7 +1091,12 @@ def cancel_shift_assignments_from(employee, from_date):
     """Cancel the employee's submitted Shift Assignments starting on or after `from_date`.
 
     Returns (projects of the cancelled rows, names that failed). One failing row does not stop
-    the others: each cancel runs under a savepoint that is rolled back on its own failure.
+    the others: each cancel runs under a savepoint that is rolled back on its own failure, and
+    the failure is written to the Error Log with the reason HRMS gave.
+
+    Only assignments starting on or after `from_date` are considered. Night shifts end the
+    morning after they start, so one that started yesterday is still running at 03:00 and
+    must not be cut short; every longer assignment on the site is a single day anyway.
     """
     fields = ["name"]
     has_project = frappe.get_meta("Shift Assignment").has_field("project")
@@ -1140,6 +1143,20 @@ def enqueue_clear_roster_for_non_returned_employees():
     )
 
 
+def projects_with_checker_for_today(projects):
+    """The projects that already have today's Post Scheduler Checker.
+
+    schedule_roster_checker names it "{project}-{date}", so its existence means the scheduled
+    04:10 run has already built it, and only a re-run would show the cleared roster.
+    """
+    today_str = str(getdate(today()))
+    return {
+        project
+        for project in projects
+        if frappe.db.exists("Post Scheduler Checker", f"{project}-{today_str}")
+    }
+
+
 def clear_roster_for_non_returned_employees():
     """Clear the roster, from today, of every employee in Not Returned from Leave (WI-005236).
 
@@ -1148,6 +1165,12 @@ def clear_roster_for_non_returned_employees():
     'changed since' filter: the first run after deployment clears everyone already in the
     status, and a repeat run changes nothing. Commits per employee; a failure is logged for
     that employee and does not stop the others.
+
+    The roster checker is re-run only for projects whose checker for today already exists,
+    i.e. when this job finished after the 04:10 run. Otherwise the 04:10 run builds today's
+    checker over the cleared roster anyway, and running it here as well would delete and
+    rebuild the checker, which re-fires its assignment rules and notifies the project manager
+    and site supervisor twice.
     """
     employees = frappe.get_all("Employee", filters={"status": NOT_RETURNED_FROM_LEAVE}, pluck="name")
     from_date = getdate(today())
@@ -1165,7 +1188,7 @@ def clear_roster_for_non_returned_employees():
             )
 
     try:
-        run_roster_checker(projects)
+        run_roster_checker(projects_with_checker_for_today(projects))
     except Exception:
         frappe.log_error(
             title="WI-005236: roster checker failed after clearing non-returned rosters",

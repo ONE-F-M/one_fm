@@ -6,9 +6,11 @@ import unittest
 from unittest.mock import patch
 
 import frappe
+from frappe.query_builder import Table
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, getdate, now_datetime, today
 
+import one_fm.overrides.employee as employee_module
 from one_fm.overrides.employee import (
 	NOT_RETURNED_FROM_LEAVE,
 	clear_roster_for_non_return,
@@ -43,14 +45,8 @@ def _raw_insert(doctype, **fields):
 	# whose column is missing, and a plain db_insert would then fail on it.
 	columns = set(frappe.db.get_table_columns(doctype))
 	values = {k: v for k, v in doc.get_valid_dict(convert_dates_to_str=True).items() if k in columns}
-	frappe.db.sql(
-		"INSERT INTO `tab{}` ({}) VALUES ({})".format(
-			doctype,
-			", ".join(f"`{k}`" for k in values),
-			", ".join(f"%({k})s" for k in values),
-		),
-		values,
-	)
+	table = Table(f"tab{doctype}")
+	frappe.qb.into(table).columns(*values.keys()).insert(*values.values()).run()
 	return doc
 
 
@@ -316,6 +312,11 @@ class TestClearRosterForNonReturn(FrappeTestCase):
 		for doctype in ("Employee Checkin", "Shift Assignment", "Employee Schedule"):
 			frappe.db.delete(doctype, {"employee": self.employee})
 		frappe.db.delete("Employee", {"name": self.employee})
+		frappe.db.delete("Post Scheduler Checker", {"name": self._todays_checker_name()})
+
+	def _todays_checker_name(self):
+		# The name schedule_roster_checker gives today's checker for a project.
+		return f"{self.shift.project}-{getdate(today())}"
 
 	def _schedule(self, date):
 		return _raw_insert(
@@ -395,8 +396,10 @@ class TestClearRosterForNonReturn(FrappeTestCase):
 		self.assertEqual(self._docstatus(past_sa), 1)
 		self.assertEqual(self._docstatus(today_sa), 2)
 		self.assertEqual(self._docstatus(future_sa), 2)
-		checker.assert_called()
-		self.assertIn(self.shift.project, checker.call_args[0][0])
+		# No checker for today exists yet for this project, so the 04:10 run will build it over
+		# the cleared roster and the job does not rebuild it (no second assignment).
+		checker.assert_called_once()
+		self.assertNotIn(self.shift.project, checker.call_args[0][0])
 
 	def test_shift_assignment_with_a_checkin_is_not_cancelled(self):
 		# AC2
@@ -478,3 +481,45 @@ class TestClearRosterForNonReturn(FrappeTestCase):
 
 		self._run_helper(today())
 		self.assertEqual(self._docstatus(future_sa), 2, "cancel in place: cancelled")
+
+
+	def test_job_rechecks_a_project_whose_checker_for_today_already_exists(self):
+		# The job finished after the 04:10 run: today's checker is stale, so it is rebuilt.
+		_raw_insert(
+			"Post Scheduler Checker",
+			name=self._todays_checker_name(),
+			project=self.shift.project,
+			check_date=today(),
+		)
+		self._schedule(self.future)
+		frappe.db.set_value("Employee", self.employee, "status", NOT_RETURNED_FROM_LEAVE)
+
+		checker = self._run_job()
+
+		checker.assert_called_once()
+		self.assertIn(self.shift.project, checker.call_args[0][0])
+
+	def test_a_refused_cancel_does_not_undo_the_other_cancels(self):
+		# One Shift Assignment that HRMS refuses to cancel (for example an Attendance on that
+		# date) must not roll back the ones that were cancelled, and its reason must be logged.
+		refused = self._shift_assignment(self.future)
+		accepted = self._shift_assignment(self.far)
+		frappe.db.set_value("Employee", self.employee, "status", NOT_RETURNED_FROM_LEAVE)
+
+		real_cancel = employee_module.cancel_shift_assignment
+
+		def cancel(name):
+			if name == refused:
+				frappe.throw("Cannot cancel Shift Assignment: linked to Attendance")
+			real_cancel(name)
+
+		with patch("one_fm.overrides.employee.cancel_shift_assignment", side_effect=cancel):
+			self._run_job()
+
+		self.assertEqual(self._docstatus(refused), 1)
+		self.assertEqual(self._docstatus(accepted), 2)
+		self.assertTrue(
+			frappe.db.exists(
+				"Error Log", {"method": f"WI-005236: could not cancel Shift Assignment {refused}"}
+			)
+		)
