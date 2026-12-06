@@ -1,3 +1,4 @@
+"""Create notification logs and send notification emails."""
 import frappe
 from frappe import _
 from frappe.desk.doctype.notification_log.notification_log import set_notifications_as_unseen, is_email_notifications_enabled_for_type, send_notification_email
