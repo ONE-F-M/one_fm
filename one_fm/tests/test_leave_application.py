@@ -27,6 +27,9 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         """Set up test data before each test"""
         frappe.set_user("Administrator")
         create_test_company()
+        # make_employee needs this Gender; it is rolled back with the rest in tearDown
+        if not frappe.db.exists("Gender", "Female"):
+            frappe.get_doc({"doctype": "Gender", "gender": "Female"}).insert(ignore_permissions=True)
         self.leave_type = get_test_leave_type()
 
         # Patch user throttle check to allow rapid test user creation
@@ -688,7 +691,8 @@ class TestLeaveApplicationOverride(FrappeTestCase):
         """(f) The whitelisted repair is limited to System Manager and HR Manager."""
         from one_fm.overrides.leave_application import repair_missing_leave_attendance
 
-        self.assertTrue(frappe.is_whitelisted(repair_missing_leave_attendance))
+        # is_whitelisted raises PermissionError when the function is not whitelisted
+        frappe.is_whitelisted(repair_missing_leave_attendance)
         employee = self.create_test_employee_with_allocation()
 
         frappe.set_user(employee.user_id)
