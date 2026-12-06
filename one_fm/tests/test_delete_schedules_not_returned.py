@@ -39,7 +39,18 @@ def _raw_insert(doctype, **fields):
 	if not doc.get("name"):
 		doc.name = frappe.generate_hash(length=12)
 	doc.set_user_and_timestamp()
-	doc.db_insert()
+	# Only columns the table really has: a site can carry a Custom Field in the metadata
+	# whose column is missing, and a plain db_insert would then fail on it.
+	columns = set(frappe.db.get_table_columns(doctype))
+	values = {k: v for k, v in doc.get_valid_dict(convert_dates_to_str=True).items() if k in columns}
+	frappe.db.sql(
+		"INSERT INTO `tab{}` ({}) VALUES ({})".format(
+			doctype,
+			", ".join(f"`{k}`" for k in values),
+			", ".join(f"%({k})s" for k in values),
+		),
+		values,
+	)
 	return doc
 
 
