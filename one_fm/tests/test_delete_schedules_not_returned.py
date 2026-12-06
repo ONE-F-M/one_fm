@@ -31,6 +31,17 @@ def _an_operations_shift():
 	return shift
 
 
+def _raw_insert(doctype, **fields):
+	"""Insert one row with no controller hooks and no link validation (test fixtures only)."""
+	doc = frappe.new_doc(doctype)
+	doc.update(fields)
+	if not doc.get("name"):
+		doc.name = frappe.generate_hash(length=12)
+	doc.set_user_and_timestamp()
+	doc.db_insert()
+	return doc
+
+
 def _an_active_employee():
 	name = frappe.db.get_value(
 		"Employee",
@@ -425,24 +436,19 @@ class TestClearRosterForNonReturn(FrappeTestCase):
 		future_sa = self._shift_assignment(self.future)
 		past_sa = self._shift_assignment(self.past)
 
+		frappe.db.set_value("Employee", self.employee, "status", NOT_RETURNED_FROM_LEAVE)
 		employee = frappe.get_doc("Employee", self.employee)
-		employee.status = NOT_RETURNED_FROM_LEAVE
 
+		# A full Employee.save() drags in user, notification and validation side effects that
+		# need a fully built employee, so this drives the method on_update calls for the status
+		# change, with the queue replaced by running the queued job at once.
 		def run_now(method, **kwargs):
-			if callable(method):
-				method(**{k: v for k, v in kwargs.items() if k in ("employee", "from_date")})
-
-		from one_fm.overrides.employee import EmployeeOverride
+			method(kwargs["employee"], kwargs["from_date"])
 
 		with patch("one_fm.overrides.employee.latest_resumption_date", return_value=None), patch(
 			"one_fm.overrides.employee.run_roster_checker"
-		), patch.object(frappe, "enqueue", side_effect=run_now), patch.object(
-			EmployeeOverride, "inform_employee_status_update"
-		), patch.object(
-			EmployeeOverride, "notify_supervisor_of_status_change"
-		), patch.object(frappe.db, "commit"):
-			employee.flags.ignore_permissions = True
-			employee.save()
+		), patch.object(frappe, "enqueue", side_effect=run_now), patch.object(frappe.db, "commit"):
+			employee.clear_schedules_for_non_return()
 
 		self.assertTrue(frappe.db.exists("Employee Schedule", past_schedule.name))
 		self.assertFalse(frappe.db.exists("Employee Schedule", future_schedule.name))
