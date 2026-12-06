@@ -2,6 +2,7 @@
 # See license.txt
 """WI-002018: clearing the roster of an employee who did not come back from leave."""
 
+import unittest
 from unittest.mock import patch
 
 import frappe
@@ -27,7 +28,7 @@ def _an_operations_shift():
 		as_dict=True,
 	)
 	if not shift:
-		raise frappe.DoesNotExistError("No active Operations Shift on this site to test against")
+		raise unittest.SkipTest("No active Operations Shift on this site to test against")
 	return shift
 
 
@@ -50,7 +51,7 @@ def _an_active_employee():
 		order_by="creation asc",
 	)
 	if not name:
-		raise frappe.DoesNotExistError("No active employee on this site to test against")
+		raise unittest.SkipTest("No active employee on this site to test against")
 	return name
 
 
