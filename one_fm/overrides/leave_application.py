@@ -267,10 +267,9 @@ class LeaveApplicationOverride(LeaveApplication):
         if self.status != "Approved" and not (self.status == "Open" and self.custom_leave_extension_request):
             return
 
-        if self.total_leave_days > 20:
-            frappe.enqueue(update_attendance_recods, self=self, is_async=True)
-        else:
-            update_attendance_recods(self)
+        # Always mark synchronously: a background job on the default queue was silently lost for
+        # long leaves. Errors are not caught here so the caller (Processa step, button) sees them.
+        update_attendance_recods(self)
 
     def create_or_update_attendance(self, attendance_name, date, status):
         if attendance_name:
@@ -293,7 +292,6 @@ class LeaveApplicationOverride(LeaveApplication):
             doc.status = status
             doc.flags.ignore_validate = True
             doc.insert(ignore_permissions=True)
-            doc.save()
             doc.submit()
 
 
@@ -464,6 +462,84 @@ def update_attendance_recods(self):
             self.create_or_update_attendance(attendance_name, date, 'On Leave')
 
     frappe.msgprint(_("Attendance are created for the leave Appication {0}!".format(self.name)), alert=True)
+
+def get_leaves_missing_attendance(to_date_from):
+    """Approved Leave Applications ending on/after `to_date_from` with at least one date in
+    from_date..to_date that has no Attendance (docstatus != 2) for the employee.
+
+    One grouped query counts the distinct Attendance dates of every leave; the comparison with
+    the length of the leave period is done in Python.
+    """
+    from frappe.query_builder.functions import Count
+
+    leave = DocType("Leave Application")
+    attendance = DocType("Attendance")
+
+    rows = (
+        frappe.qb.from_(leave)
+        .left_join(attendance)
+        .on(
+            (attendance.employee == leave.employee)
+            & (attendance.attendance_date >= leave.from_date)
+            & (attendance.attendance_date <= leave.to_date)
+            & (attendance.docstatus != 2)
+        )
+        .select(
+            leave.name,
+            leave.employee,
+            leave.from_date,
+            leave.to_date,
+            Count(attendance.attendance_date).distinct().as_("marked_days"),
+        )
+        .where(leave.docstatus == 1)
+        .where(leave.status == "Approved")
+        .where(leave.to_date >= getdate(to_date_from))
+        .groupby(leave.name, leave.employee, leave.from_date, leave.to_date)
+        .orderby(leave.from_date)
+        .orderby(leave.name)
+    ).run(as_dict=True)
+
+    leaves = []
+    for row in rows:
+        period_days = date_diff(row.to_date, row.from_date) + 1
+        if cint(row.marked_days) < period_days:
+            row.missing_days = period_days - cint(row.marked_days)
+            leaves.append(row)
+    return leaves
+
+
+@frappe.whitelist()
+def repair_missing_leave_attendance(to_date_from: str | None = None) -> dict:
+    """Create the missing Attendance of approved leaves ending on/after `to_date_from`
+    (default: 30 days before today). One failing leave is logged and does not stop the others.
+
+    Returns {"repaired": [leave names], "failed": [leave names]}.
+    """
+    frappe.only_for(["System Manager", "HR Manager"])
+
+    if not to_date_from:
+        to_date_from = add_days(today(), -30)
+
+    repaired = []
+    failed = []
+    for leave in get_leaves_missing_attendance(to_date_from):
+        save_point = "repair_leave_attendance"
+        frappe.db.savepoint(save_point)
+        try:
+            doc = frappe.get_doc("Leave Application", leave.name)
+            update_attendance_recods(doc)
+            frappe.db.commit()
+            repaired.append(leave.name)
+        except Exception:
+            frappe.db.rollback(save_point=save_point)
+            frappe.log_error(
+                title="Error repairing attendance of {0}".format(leave.name),
+                message=frappe.get_traceback(),
+            )
+            failed.append(leave.name)
+
+    return {"repaired": repaired, "failed": failed}
+
 
 @frappe.whitelist()
 def get_leave_details(employee, date):
