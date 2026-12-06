@@ -2,12 +2,16 @@
 # See license.txt
 """WI-002018: clearing the roster of an employee who did not come back from leave."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, getdate, today
+from frappe.utils import add_days, getdate, now_datetime, today
 
 from one_fm.overrides.employee import (
 	NOT_RETURNED_FROM_LEAVE,
+	clear_roster_for_non_return,
+	clear_roster_for_non_returned_employees,
 	clear_schedules_for_non_return,
 	delete_employee_schedules_from,
 	latest_resumption_date,
