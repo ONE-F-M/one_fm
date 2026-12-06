@@ -129,7 +129,7 @@ def login(client_id: str = None, grant_type: str = None, employee_id: str = None
 		frappe.log_error(title="API Login", message=frappe.get_traceback())
 		return response("Internal Server Error", 500, None, error)
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 def forgot_password(employee_id: str = None, otp_source: str = None, is_new: int = 0) -> dict:
 	"""Sends an OTP to mobile number assosciated with user.	
 
@@ -191,10 +191,9 @@ def forgot_password(employee_id: str = None, otp_source: str = None, is_new: int
 				_("No personal email is registered on your account. Please choose SMS or WhatsApp "
 				  "instead, or contact the IT Helpdesk to add your email."))
 
-		# Claim the per-employee window with one atomic Redis SET NX, so parallel requests
-		# cannot all pass the check. Only the request that wins sends a code.
+		# make_key adds the site prefix; SET NX lets only one of several parallel requests through.
 		limit_key = frappe.cache.make_key(f"forgot_password_otp:{employee_user_id}")
-		if not frappe.cache.set(limit_key, 1, ex=FORGOT_PASSWORD_WINDOW, nx=True):
+		if not frappe.cache.set(limit_key, 1, ex=FORGOT_PASSWORD_WINDOW, nx=True):  # nosemgrep: frappe-semgrep-rules.rules.frappe-cache-breaks-multitenancy
 			seconds_left = frappe.cache.ttl(limit_key)
 			if not seconds_left or seconds_left < 1:
 				seconds_left = FORGOT_PASSWORD_WINDOW
@@ -234,13 +233,9 @@ def forgot_password(employee_id: str = None, otp_source: str = None, is_new: int
 	except Exception as error:
 		if window_key:
 			# The send failed, so do not make the employee wait a minute to retry.
-			try:
-				frappe.cache.delete(window_key)
-			except Exception:
-				pass
+			frappe.cache.delete(window_key)
 		frappe.log_error(
 			title=f"Mobile API: authentication.forgot_password | {employee_id}",
-
 			message=frappe.get_traceback(),
 		)
 		frappe.db.commit()

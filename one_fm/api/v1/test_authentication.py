@@ -33,7 +33,7 @@ class TestForgotPasswordLimit(FrappeTestCase):
 					"first_name": "Test FP",
 					"mobile_no": f"9650000000{i}",
 					"send_welcome_email": 0,
-				}).insert(ignore_permissions=True)
+				}).insert()
 
 	def setUp(self):
 		for email in EMPLOYEES.values():
