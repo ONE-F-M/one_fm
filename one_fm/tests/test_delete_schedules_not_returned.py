@@ -264,84 +264,75 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 class TestClearRosterForNonReturn(FrappeTestCase):
 	"""WI-005236: Employee Schedules and Shift Assignments of a non-returning employee."""
 
+	# These tests build their own employee, schedules and assignments with raw inserts
+	# (no controller hooks, no link checks) so they do not depend on what data the test site
+	# happens to hold. Everything is removed again in the cleanup.
+
 	def setUp(self):
-		self.employee = _an_active_employee()
-		self.shift = _an_operations_shift()
-		self.original_status = frappe.db.get_value("Employee", self.employee, "status")
+		self.employee = "WI005236-EMP"
+		self.shift = frappe._dict(
+			name="WI005236-SHIFT",
+			site="WI005236-SITE",
+			project="WI005236-PROJECT",
+			shift_type="WI005236-SHIFT-TYPE",
+		)
 		self.past = add_days(today(), -3)
 		self.future = add_days(today(), 3)
 		self.far = add_days(today(), 20)
-		self.sa_names = []
-		self.checkin_names = []
-		self._remove_schedules()
-		self.addCleanup(self._restore)
+		self.addCleanup(self._remove_everything)
+		self._remove_everything()
+		_raw_insert(
+			"Employee",
+			name=self.employee,
+			employee_name="WI005236 Test Employee",
+			first_name="WI005236",
+			status="Active",
+		)
 
-	def _remove_schedules(self):
-		for date in (self.past, self.future, self.far):
-			frappe.db.delete("Employee Schedule", {"employee": self.employee, "date": date})
-
-	def _restore(self):
-		frappe.db.set_value("Employee", self.employee, "status", self.original_status)
-		self._remove_schedules()
-		if self.checkin_names:
-			frappe.db.delete("Employee Checkin", {"name": ["in", self.checkin_names]})
-		if self.sa_names:
-			frappe.db.delete("Shift Assignment", {"name": ["in", self.sa_names]})
+	def _remove_everything(self):
+		for doctype in ("Employee Checkin", "Shift Assignment", "Employee Schedule"):
+			frappe.db.delete(doctype, {"employee": self.employee})
+		frappe.db.delete("Employee", {"name": self.employee})
 
 	def _schedule(self, date):
-		schedule = frappe.get_doc({
-			"doctype": "Employee Schedule",
-			"employee": self.employee,
-			"date": date,
-			"shift": self.shift.name,
-			"site": self.shift.site,
-			"project": self.shift.project,
-			"employee_availability": "Working",
-			"shift_type": self.shift.shift_type,
-			"roster_type": "Basic",
-		})
-		schedule.flags.ignore_permissions = True
-		schedule.insert()
-		return schedule
+		return _raw_insert(
+			"Employee Schedule",
+			employee=self.employee,
+			date=date,
+			shift=self.shift.name,
+			site=self.shift.site,
+			project=self.shift.project,
+			employee_availability="Working",
+			shift_type=self.shift.shift_type,
+			roster_type="Basic",
+		)
 
 	def _shift_assignment(self, start_date):
-		"""A submitted Shift Assignment. Inserted without the controller's validation, which
-		is about overlaps and rosters and has nothing to do with what is being tested."""
-		doc = frappe.get_doc({
-			"doctype": "Shift Assignment",
-			"employee": self.employee,
-			"shift_type": self.shift.shift_type,
-			"start_date": start_date,
-			"end_date": start_date,
-			"status": "Active",
-			"shift": self.shift.name,
-			"site": self.shift.site,
-			"project": self.shift.project,
-			"roster_type": "Basic",
-		})
-		doc.flags.ignore_permissions = True
-		doc.flags.ignore_validate = True
-		doc.flags.ignore_mandatory = True
-		doc.insert()
-		frappe.db.set_value("Shift Assignment", doc.name, "docstatus", 1)
-		self.sa_names.append(doc.name)
-		return doc.name
+		"""A submitted Shift Assignment."""
+		return _raw_insert(
+			"Shift Assignment",
+			employee=self.employee,
+			employee_name="WI005236 Test Employee",
+			shift_type=self.shift.shift_type,
+			start_date=start_date,
+			end_date=start_date,
+			status="Active",
+			shift=self.shift.name,
+			site=self.shift.site,
+			project=self.shift.project,
+			roster_type="Basic",
+			docstatus=1,
+		).name
 
 	def _checkin(self, shift_assignment):
-		doc = frappe.get_doc({
-			"doctype": "Employee Checkin",
-			"employee": self.employee,
-			"log_type": "IN",
-			"time": now_datetime(),
-			"shift_assignment": shift_assignment,
-			"skip_auto_attendance": 1,
-		})
-		doc.flags.ignore_permissions = True
-		doc.flags.ignore_validate = True
-		doc.flags.ignore_mandatory = True
-		doc.insert()
-		self.checkin_names.append(doc.name)
-		return doc.name
+		return _raw_insert(
+			"Employee Checkin",
+			employee=self.employee,
+			log_type="IN",
+			time=now_datetime(),
+			shift_assignment=shift_assignment,
+			skip_auto_attendance=1,
+		).name
 
 	def _exists(self, date):
 		return bool(frappe.db.exists("Employee Schedule", {"employee": self.employee, "date": date}))
