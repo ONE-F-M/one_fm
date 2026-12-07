@@ -35,6 +35,12 @@
   "additional_damages_section",
   "third_party_damage",
   "column_break_28",
+  "initial_findings_section",
+  "attach_report",
+  "column_break_uvtd",
+  "hr_decision",
+  "column_break_tnfl",
+  "gm_decision",
   "section_break_tvrq",
   "workflow_state"
  ],
@@ -202,6 +208,39 @@
   {
    "fieldname": "column_break_28",
    "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "initial_findings_section",
+   "fieldtype": "Section Break",
+   "label": "Initial Findings"
+  },
+  {
+   "fieldname": "attach_report",
+   "fieldtype": "Attach",
+   "label": "Attach Report"
+  },
+  {
+   "fieldname": "column_break_uvtd",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "hr_decision",
+   "fieldtype": "Select",
+   "label": "HR Decision",
+   "options": "\nAssign General Manager\nReject Penalty Issuance",
+   "read_only": 1,
+   "read_only_depends_on": "eval:doc.workflow_state != \"Pending HR Review\""
+  },
+  {
+   "fieldname": "column_break_tnfl",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "gm_decision",
+   "fieldtype": "Select",
+   "label": "GM Decision",
+   "options": "\nRefer to Legal\nReject Penalty Issuance",
+   "read_only": 1
   },
   {
    "fieldname": "penalty_category",
