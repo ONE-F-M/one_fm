@@ -462,6 +462,7 @@
  "modified_by": "Administrator",
  "module": "One Fm",
  "name": "Project Manpower Request",
+ "naming_rule": "Expression (old style)",
  "owner": "Administrator",
  "permissions": [
   {
