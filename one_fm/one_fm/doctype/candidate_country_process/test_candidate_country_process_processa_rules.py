@@ -163,9 +163,16 @@ def run(script_name, doc, **task_data):
 
 
 def make_tracker(status="In Process", **values):
+	# Imported here: that module imports this one.
+	from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process import (
+		make_agency_country_process,
+	)
+
 	doc = frappe.get_doc(
 		{
 			"doctype": "Candidate Country Process",
+			"candidate_name": f"_Test CCP {frappe.generate_hash(length=8)}",
+			"agency_country_process": make_agency_country_process(),
 			"start_date": "2026-08-23",
 			"status": status,
 			"agency_process_details": [
