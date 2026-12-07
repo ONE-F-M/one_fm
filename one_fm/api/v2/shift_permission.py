@@ -12,7 +12,7 @@ workflow never sets), so they were replaced rather than kept beside these.
 import frappe
 from frappe import _
 from frappe.model.workflow import apply_workflow, get_transitions
-from frappe.utils import cint, today
+from frappe.utils import add_months, get_datetime, getdate, today
 
 from one_fm.api.v1.utils import response, validate_time
 from one_fm.operations.doctype.shift_permission.shift_permission import fetch_approver
@@ -24,7 +24,10 @@ APPROVE_ACTION = "Approve"
 REJECT_ACTION = "Reject"
 LOG_TYPES = ("IN", "OUT")
 VIEWS = ("mine", "to_approve")
-MAX_PAGE_LENGTH = 50
+# Allowed values of the list's status filter.
+STATUSES = (PENDING, "Approved", "Rejected", "Cancelled")
+# With no dates, the list covers this many months back, as the Leave list does.
+DEFAULT_LIST_MONTHS = 2
 # Errors are returned as a response instead of raised, so Frappe would commit
 # whatever a failed write left behind. Writes run inside this savepoint instead.
 SAVEPOINT = "shift_permission_api"
@@ -215,33 +218,59 @@ def create_shift_permission(
 		return _error(error)
 
 
+def _posted_between(from_date: str | None, to_date: str | None) -> list:
+	"""Creation filter for the list. Like the Leave list, it filters on the date the
+	request was posted, and defaults to the last DEFAULT_LIST_MONTHS months."""
+	if from_date and to_date:
+		start, end = getdate(from_date), getdate(to_date)
+		if start > end:
+			frappe.throw(_("From Date cannot be after To Date."))
+	else:
+		end = getdate(today())
+		start = add_months(end, -DEFAULT_LIST_MONTHS)
+	return ["between", [get_datetime(f"{start} 00:00:00"), get_datetime(f"{end} 23:59:59.999999")]]
+
+
 @frappe.whitelist(methods=["GET"])
-def list_shift_permissions(view: str = "mine", start: int = 0, page_length: int = 20) -> dict:
-	"""mine: the user's own requests. to_approve: requests waiting on the user."""
+def list_shift_permissions(
+	view: str = "mine",
+	from_date: str | None = None,
+	to_date: str | None = None,
+	log_type: str | None = None,
+	status: str | None = None,
+) -> dict:
+	"""mine: the user's own requests. to_approve: requests waiting on the user.
+
+	Both are limited to requests posted between from_date and to_date, and can be
+	narrowed by log type. status narrows mine only: to_approve is always pending.
+	"""
 	try:
 		employee = _session_employee()
 		if view not in VIEWS:
 			frappe.throw(_("View must be one of: {0}").format(", ".join(VIEWS)))
-		page_length = min(max(cint(page_length), 1), MAX_PAGE_LENGTH)
-		args = {
-			"fields": LIST_FIELDS,
-			"order_by": "creation desc",
-			"limit_start": max(cint(start), 0),
-			"limit_page_length": page_length,
-		}
+		if log_type and log_type not in LOG_TYPES:
+			frappe.throw(_("Log Type must be one of: {0}").format(", ".join(LOG_TYPES)))
+		if status and status not in STATUSES:
+			frappe.throw(_("Status must be one of: {0}").format(", ".join(STATUSES)))
+
+		filters = {"creation": _posted_between(from_date, to_date)}
+		if log_type:
+			filters["log_type"] = log_type
+		# Every request in the range, as the Leave list returns them; the range bounds the size.
+		args = {"fields": LIST_FIELDS, "order_by": "creation desc", "limit_page_length": 0}
 
 		if view == "mine":
-			requests = frappe.get_list(DOCTYPE, filters={"employee": employee.name}, **args)
+			filters["employee"] = employee.name
+			if status:
+				filters["workflow_state"] = status
+			requests = frappe.get_list(DOCTYPE, filters=filters, **args)
 		else:
 			# get_all, because the approver filter is itself the access rule: the list
 			# holds only requests that name this user's employee as approver. get_list
 			# would apply the approver's Employee user permission and hide the requests
 			# of the people they approve for, which the desk still lets them approve.
-			requests = frappe.get_all(
-				DOCTYPE,
-				filters={"shift_supervisor": employee.name, "workflow_state": PENDING, "docstatus": 0},
-				**args,
-			)
+			filters.update({"shift_supervisor": employee.name, "workflow_state": PENDING, "docstatus": 0})
+			requests = frappe.get_all(DOCTYPE, filters=filters, **args)
 		return response("Success", 200, requests)
 	except Exception as error:
 		return _error(error)

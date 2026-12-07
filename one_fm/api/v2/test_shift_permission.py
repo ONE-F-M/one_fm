@@ -287,6 +287,29 @@ class TestShiftPermissionAPI(FrappeTestCase):
 			)
 			self.assertEqual(_call(api.list_shift_permissions, view="everything").status_code, 400)
 
+	def test_list_filters_by_posted_date_log_type_and_status(self):
+		name = self._create().data["name"]
+
+		def names(**filters):
+			return [row["name"] for row in _call(api.list_shift_permissions, **filters).get("data") or []]
+
+		with self.set_user(REQUESTER):
+			self.assertIn(name, names(from_date=today(), to_date=today(), log_type="IN", status=api.PENDING))
+			self.assertNotIn(name, names(from_date=add_days(today(), -30), to_date=add_days(today(), -1)))
+			self.assertNotIn(name, names(log_type="OUT"))
+			self.assertNotIn(name, names(status="Approved"))
+			self.assertEqual(
+				_call(api.list_shift_permissions, from_date=today(), to_date=add_days(today(), -1)).status_code,
+				400,
+			)
+			self.assertEqual(_call(api.list_shift_permissions, status="Everything").status_code, 400)
+			self.assertEqual(_call(api.list_shift_permissions, log_type="LATE").status_code, 400)
+		with self.set_user(APPROVER):
+			self.assertIn(name, names(view="to_approve", from_date=today(), to_date=today()))
+			self.assertNotIn(
+				name, names(view="to_approve", from_date=add_days(today(), -30), to_date=add_days(today(), -1))
+			)
+
 	# Push delivery
 	def test_push_failure_is_logged_not_raised(self):
 		with patch.object(controller, "send_push_notification", side_effect=Exception("firebase down")), patch(
