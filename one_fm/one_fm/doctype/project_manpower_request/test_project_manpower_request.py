@@ -1,308 +1,71 @@
 # Copyright (c) 2026, ONE FM and Contributors
 # See license.txt
 
+import json
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from one_fm.one_fm.doctype.project_manpower_request import project_manpower_request as pmr_module
+
+# Behaviour that used to live in this controller (validation, ERF headcount, assignments,
+# remaining quantity) now runs in the Processa map's Server Scripts on the site. Those scripts
+# are site records, not repo code, so they are not tested here.
+REMOVED_METHODS = (
+	"autoname",
+	"validate",
+	"on_update",
+	"on_submit",
+	"on_trash",
+	"before_update_after_submit",
+	"on_update_after_submit",
+	"update_erf_headcount",
+	"revert_erf_headcount",
+	"reassign_owner_on_change_request",
+	"close_owner_assignment_on_submit",
+	"get_pmr_owner",
+	"assign_recruiter",
+	"calculate_remaining_qty",
+	"update_select_field_options",
+)
+
 
 class TestProjectManpowerRequest(FrappeTestCase):
-	def setUp(self):
-		self.test_email = f"test_recruiter_{frappe.generate_hash(length=8)}@example.com"
-		self.recruiter = _make_user(self.test_email, "Recruiter")
-		
-		# Ensure a project exists to satisfy mandatory validation on New Project reason
-		project = frappe.db.get_value("Project", {}, "name")
-		if not project:
-			project_doc = frappe.get_doc({
-				"doctype": "Project",
-				"project_name": "Test Project"
-			})
-			project_doc.insert(ignore_permissions=True)
-			project = project_doc.name
-
-		self.pmr = frappe.get_doc({
-			"doctype": "Project Manpower Request",
-			"title": "Test PMR Recruitment",
-			"reason": "New Project",
-			"count": 1,
-			"recruiter": self.recruiter,
-			"project_allocation": project
-		})
-		self.pmr.flags.ignore_mandatory = True
-		self.pmr.insert(ignore_permissions=True)
-
 	def tearDown(self):
 		frappe.db.rollback()
 
-	def test_assign_recruiter_creates_todo_only_once(self):
-		# Initially assigned
-		self.pmr.assign_recruiter()
-		
-		todos = frappe.get_all("ToDo", {
-			"reference_type": "Project Manpower Request",
-			"reference_name": self.pmr.name,
-			"allocated_to": self.recruiter,
-			"status": "Open"
-		})
-		
-		self.assertEqual(len(todos), 1)
-		
-		# Second assignment attempt should not create a duplicate
-		self.pmr.assign_recruiter()
-		
-		todos_after = frappe.get_all("ToDo", {
-			"reference_type": "Project Manpower Request",
-			"reference_name": self.pmr.name,
-			"allocated_to": self.recruiter,
-			"status": "Open"
-		})
-		
-		self.assertEqual(len(todos_after), 1)
+	def test_controller_has_no_logic_left(self):
+		cls = pmr_module.ProjectManpowerRequest
+		for name in REMOVED_METHODS:
+			# Document itself defines on_update-style hooks only as absent attributes
+			self.assertNotIn(name, vars(cls), f"{name} should no longer be on the controller")
+		self.assertFalse(hasattr(pmr_module, "get_autocomplete_options"))
+		self.assertFalse(hasattr(pmr_module, "set_edit_reason"))
 
-	def test_gender_and_nationality_select_fields(self):
+	def test_doctype_names_itself_with_the_expression(self):
 		meta = frappe.get_meta("Project Manpower Request")
-		
-		# Gender field check
-		gender_df = meta.get_field("gender")
-		self.assertEqual(gender_df.fieldtype, "Autocomplete")
-		gender_opts = gender_df.options.split("\n")
-		self.assertIn("Any", gender_opts)
-		self.assertIn("Male", gender_opts)
-		self.assertIn("Female", gender_opts)
-		
-		# Nationality field check
-		nationality_df = meta.get_field("nationality")
-		self.assertEqual(nationality_df.fieldtype, "Autocomplete")
-		nationality_opts = nationality_df.options.split("\n")
-		self.assertIn("Any", nationality_opts)
-		self.assertIn("African", nationality_opts)
-		self.assertIn("Asian", nationality_opts)
-		
-		# Check that custom records do NOT exist universally in the DB
-		self.assertFalse(frappe.db.exists("Nationality", "Any"))
-		self.assertFalse(frappe.db.exists("Nationality", "African"))
-		self.assertFalse(frappe.db.exists("Nationality", "Asian"))
-		self.assertFalse(frappe.db.exists("Gender", "Any"))
+		self.assertEqual(meta.autoname, "PR.#####.{project_request_code}")
+		self.assertEqual(meta.naming_rule, "Expression (old style)")
 
-	def test_get_autocomplete_options(self):
-		from one_fm.one_fm.doctype.project_manpower_request.project_manpower_request import get_autocomplete_options
-		frappe.set_user("Administrator")
-		res = get_autocomplete_options()
-		self.assertIn("nationalities", res)
-		self.assertIn("genders", res)
-		self.assertTrue(len(res["nationalities"]) > 0)
-		self.assertTrue(len(res["genders"]) > 0)
+	def test_workflow_file_is_inactive_but_kept(self):
+		path = frappe.get_app_path("one_fm", "custom", "workflow", "project_manpower_request.json")
+		with open(path) as f:
+			workflow = json.load(f)
+		self.assertEqual(workflow["is_active"], 0)
+		self.assertTrue(workflow["states"])
 
-	def test_awaiting_recruiter_saves_without_erf_or_recruiter(self):
-		self.pmr.flags.ignore_mandatory = False
-		self.pmr.designation = frappe.db.get_value("Designation", {}, "name")
-		self.pmr.recruiter = None
-		self.pmr.erf = None
-		self.pmr.workflow_state = "Awaiting Recruiter Approval"
-		self.pmr.save()
+	def test_retire_patch_is_idempotent_and_safe_without_instances(self):
+		from one_fm.patches.v15_0.retire_project_manpower_request_workflow import execute
 
-		self.assertEqual(frappe.db.get_value(self.pmr.doctype, self.pmr.name, "workflow_state"), "Awaiting Recruiter Approval")
+		execute()
+		execute()
+		if frappe.db.exists("Workflow", "Project Manpower Request"):
+			self.assertEqual(frappe.db.get_value("Workflow", "Project Manpower Request", "is_active"), 0)
 
-	def test_in_process_still_requires_erf(self):
-		self.pmr.flags.ignore_mandatory = False
-		self.pmr.designation = frappe.db.get_value("Designation", {}, "name")
-		self.pmr.erf = None
-		self.pmr.workflow_state = "In Process"
+	def test_retire_patch_never_starts_a_process(self):
+		import inspect
 
-		with self.assertRaises(frappe.ValidationError) as context:
-			self.pmr.save()
-		self.assertIn("erf", str(context.exception).lower())
+		from one_fm.patches.v15_0 import retire_project_manpower_request_workflow as patch
 
-	def test_validate_change_request_reason(self):
-		# Setup initial workflow state as Awaiting Recruiter Approval
-		self.pmr.workflow_state = "Awaiting Recruiter Approval"
-		self.pmr.save(ignore_permissions=True)
-		
-		# Attempt to transition back to Draft without a reason - should raise ValidationError
-		self.pmr.workflow_state = "Draft"
-		self.pmr.reason_for_rejection = None
-		self.assertRaises(frappe.ValidationError, self.pmr.save, ignore_permissions=True)
-		
-		# Reload to avoid TimestampMismatchError after the failed save
-		self.pmr = frappe.get_doc("Project Manpower Request", self.pmr.name)
-		self.pmr.flags.ignore_mandatory = True
-		
-		# Transition back to Draft with a reason - should succeed
-		self.pmr.workflow_state = "Draft"
-		self.pmr.reason_for_rejection = "Please clarify details"
-		self.pmr.save(ignore_permissions=True)
-		self.assertEqual(self.pmr.workflow_state, "Draft")
-		self.assertEqual(self.pmr.reason_for_rejection, "Please clarify details")
-
-		# Now test for In Process state transition to Draft
-		self.pmr = frappe.get_doc("Project Manpower Request", self.pmr.name)
-		self.pmr.flags.ignore_mandatory = True
-		frappe.db.set_value("Project Manpower Request", self.pmr.name, "workflow_state", "In Process")
-		self.pmr.reload()
-
-		# Transition from In Process back to Draft WITHOUT a reason - should succeed
-		self.pmr.workflow_state = "Draft"
-		self.pmr.reason_for_rejection = None
-		self.pmr.save(ignore_permissions=True)
-		self.assertEqual(self.pmr.workflow_state, "Draft")
-
-	def test_conditional_project_mandatory(self):
-		# Use a designation name from database or create one to avoid mandatory field error
-		designation = frappe.db.get_value("Designation", {}, "name")
-		if not designation:
-			doc = frappe.get_doc({"doctype": "Designation", "designation_name": "Test Designation"})
-			doc.insert(ignore_permissions=True)
-			designation = doc.name
-		self.pmr.designation = designation
-		
-		# Test success case: project_allocation is optional for exempt reasons
-		self.pmr.reason = "Annual Leave Reliever"
-		self.pmr.project_allocation = None
-		self.pmr.flags.ignore_mandatory = False
-		self.pmr.save(ignore_permissions=True)
-		self.assertEqual(self.pmr.project_allocation, None)
-		
-		# Test fail case: project_allocation is mandatory for non-exempt reasons
-		self.pmr.reason = "New Project"
-		self.pmr.project_allocation = None
-		self.assertRaises(frappe.MandatoryError, self.pmr.save, ignore_permissions=True)
-
-	def test_reassign_owner_on_change_request(self):
-		"""assign_recruiter() re-confirms the recruiter's assignment on every
-		save regardless of workflow_state -- without reassign_owner_on_change_request(),
-		a PMR sent back to Draft via "Request Change" would stay assigned to
-		the recruiter instead of going back to whoever raised it."""
-		t4_admin = _make_user(f"test_t4admin_{frappe.generate_hash(length=8)}@example.com", "T4 Admin")
-
-		resignation = frappe.get_doc({
-			"doctype": "Employee Resignation",
-			"t4_admin": t4_admin,
-		})
-		resignation.flags.ignore_mandatory = True
-		resignation.insert()
-
-		self.pmr.employee_resignation = resignation.name
-		self.pmr.workflow_state = "Awaiting Recruiter Approval"
-		self.pmr.save()
-
-		recruiter_todo_open = frappe.db.exists("ToDo", {
-			"reference_type": "Project Manpower Request", "reference_name": self.pmr.name,
-			"allocated_to": self.recruiter, "status": "Open"
-		})
-		self.assertTrue(recruiter_todo_open)
-
-		self.pmr.workflow_state = "Draft"
-		self.pmr.reason_for_rejection = "Please clarify details"
-		self.pmr.flags.ignore_mandatory = True
-		self.pmr.save()
-
-		recruiter_todo_still_open = frappe.db.exists("ToDo", {
-			"reference_type": "Project Manpower Request", "reference_name": self.pmr.name,
-			"allocated_to": self.recruiter, "status": "Open"
-		})
-		self.assertFalse(recruiter_todo_still_open)
-
-		t4_admin_todo_open = frappe.db.exists("ToDo", {
-			"reference_type": "Project Manpower Request", "reference_name": self.pmr.name,
-			"allocated_to": t4_admin, "status": "Open"
-		})
-		self.assertTrue(t4_admin_todo_open)
-
-	def test_close_owner_assignment_on_submit(self):
-		"""The reverse direction: once T4 Admin submits to the recruiter
-		(Draft -> Awaiting Recruiter Approval), their own ToDo should close
-		instead of sitting open alongside the recruiter's."""
-		t4_admin = _make_user(f"test_t4admin2_{frappe.generate_hash(length=8)}@example.com", "T4 Admin")
-
-		resignation = frappe.get_doc({
-			"doctype": "Employee Resignation",
-			"t4_admin": t4_admin,
-		})
-		resignation.flags.ignore_mandatory = True
-		resignation.insert()
-
-		self.pmr.employee_resignation = resignation.name
-		self.pmr.save()
-
-		from frappe.desk.form.assign_to import add as add_assignment
-		add_assignment({
-			"doctype": "Project Manpower Request",
-			"name": self.pmr.name,
-			"assign_to": [t4_admin],
-		})
-
-		self.pmr.workflow_state = "Awaiting Recruiter Approval"
-		self.pmr.save()
-
-		t4_admin_todo_open = frappe.db.exists("ToDo", {
-			"reference_type": "Project Manpower Request", "reference_name": self.pmr.name,
-			"allocated_to": t4_admin, "status": "Open"
-		})
-		self.assertFalse(t4_admin_todo_open)
-
-		recruiter_todo_open = frappe.db.exists("ToDo", {
-			"reference_type": "Project Manpower Request", "reference_name": self.pmr.name,
-			"allocated_to": self.recruiter, "status": "Open"
-		})
-		self.assertTrue(recruiter_todo_open)
-
-	def test_reassign_falls_back_to_project_manager_for_operations(self):
-		"""Operations-route resignations have no T4 Admin at all --
-		reassignment on "Request Change" must fall back to Project Manager,
-		the universal final approver for both branches."""
-		project_manager = _make_user(f"test_pm_{frappe.generate_hash(length=8)}@example.com", "Project Manager")
-
-		resignation = frappe.get_doc({
-			"doctype": "Employee Resignation",
-			"project_manager": project_manager,
-		})
-		resignation.flags.ignore_mandatory = True
-		resignation.insert()
-
-		self.pmr.employee_resignation = resignation.name
-		self.pmr.workflow_state = "Awaiting Recruiter Approval"
-		self.pmr.save()
-
-		self.pmr.workflow_state = "Draft"
-		self.pmr.reason_for_rejection = "Please clarify details"
-		self.pmr.flags.ignore_mandatory = True
-		self.pmr.save()
-
-		recruiter_todo_still_open = frappe.db.exists("ToDo", {
-			"reference_type": "Project Manpower Request", "reference_name": self.pmr.name,
-			"allocated_to": self.recruiter, "status": "Open"
-		})
-		self.assertFalse(recruiter_todo_still_open)
-
-		pm_todo_open = frappe.db.exists("ToDo", {
-			"reference_type": "Project Manpower Request", "reference_name": self.pmr.name,
-			"allocated_to": project_manager, "status": "Open"
-		})
-		self.assertTrue(pm_todo_open)
-
-	def test_actual_deployment_date_calculation(self):
-		# Case 1: reason is not Exit, both deployment_date and ojt_days are set
-		self.pmr.reason = "Annual Leave Reliever"
-		self.pmr.deployment_date = "2026-07-01"
-		self.pmr.ojt_days = 5
-		self.pmr.save()
-		self.assertEqual(str(self.pmr.actual_recruiters_deployment_date), "2026-06-26")
-
-		# Case 2: reason is Exit
-		self.pmr.reason = "Exit"
-		self.pmr.deployment_date = "2026-07-01"
-		self.pmr.ojt_days = 5
-		self.pmr.save()
-		self.assertIsNone(self.pmr.actual_recruiters_deployment_date)
-
-def _make_user(email, first_name="Test"):
-	if frappe.db.exists("User", email):
-		return email
-	user = frappe.get_doc({
-		"doctype": "User",
-		"email": email,
-		"first_name": first_name,
-		"send_welcome_email": 0
-	})
-	user.insert(ignore_permissions=True)
-	return user.name
+		source = inspect.getsource(patch)
+		self.assertNotIn("start_process", source)
