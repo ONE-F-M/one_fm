@@ -19,7 +19,6 @@ SYNC_COMMIT_EVERY = 50
 class CandidateCountryProcess(Document):
     def validate(self):
         ccp_rules()["complete_job_offer_row"](self)
-
         self.refresh_schedule()
 
     def refresh_schedule(self):
@@ -613,14 +612,6 @@ def recalculate_ccp_live_eta(ccp_name: str):
         frappe.local.in_ccp_recalculation = False
 
 
-def ccp_rules():
-    """The functions of the "CCP - Rules" Server Script. Throws when the script is missing."""
-    rules = processa_rules.site_rules("CCP - Rules")
-    if rules is None:
-        frappe.throw(_("Server Script CCP - Rules is missing. Import the Candidate Country Process rules."))
-    return rules
-
-
 def refresh_open_ccp_live_plans():
     """Daily: close trackers whose PCC failed or visa was cancelled, then move overdue steps of the rest to today.
 
@@ -658,31 +649,15 @@ def refresh_open_ccp_live_plan(ccp_name):
 
 def apply_ccp_outcome(ccp_name):
     """Set Visa Cancelled or PCC Failed on a tracker that is still open. Returns the outcome."""
-    outcome = get_ccp_outcome(ccp_name)
+    outcome = ccp_rules()["ccp_outcome"](ccp_name)
     if outcome and frappe.db.get_value("Candidate Country Process", ccp_name, "status") in OPEN_CCP_STATUSES:
         frappe.db.set_value("Candidate Country Process", ccp_name, "status", outcome)
     return outcome
 
 
-def get_ccp_outcome(ccp_name):
-    """Visa Cancelled when a cancellation of its visa is Completed, PCC Failed when its latest PCC is Rejected."""
-    from one_fm.visa_management.doctype.visa_request.visa_request import cancelled_visa_requests
-
-    linked_by = {"candidate_country_process": ccp_name}
-    job_offer = frappe.db.get_value("Candidate Country Process", ccp_name, "job_offer")
-    if job_offer:
-        linked_by["job_offer"] = job_offer
-    visa_requests = frappe.get_all("Visa Request", or_filters=linked_by, pluck="name")
-    if visa_requests and cancelled_visa_requests(visa_requests):
-        return "Visa Cancelled"
-
-    latest_pcc = frappe.get_all(
-        "PCC Clearance",
-        filters={"candidate_country_process": ccp_name},
-        pluck="status",
-        order_by="creation desc",
-        limit=1,
-    )
-    if latest_pcc == ["Rejected"]:
-        return "PCC Failed"
-    return None
+def ccp_rules():
+    """The functions of the "CCP - Rules" Server Script. Throws when the script is missing."""
+    rules = processa_rules.site_rules("CCP - Rules")
+    if rules is None:
+        frappe.throw(_("Server Script CCP - Rules is missing. Import the Candidate Country Process rules."))
+    return rules

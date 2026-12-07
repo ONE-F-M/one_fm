@@ -7,6 +7,20 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process_processa_rules import (
+	patch_ccp_rules,
+)
+
+
+def setUpModule():
+	global CCP_RULES
+	CCP_RULES = patch_ccp_rules()
+	CCP_RULES.start()
+
+
+def tearDownModule():
+	CCP_RULES.stop()
+
 
 SCRIPTS = {
 	"Arrival Details Mandatory": """# The Arrival Date is needed before the arrival goes to onboarding, and an overseas hire

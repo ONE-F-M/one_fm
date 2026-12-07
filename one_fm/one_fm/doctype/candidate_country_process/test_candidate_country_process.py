@@ -10,6 +10,19 @@ from frappe.utils import getdate
 from one_fm.one_fm.doctype.candidate_country_process.candidate_country_process import (
 	refresh_open_ccp_live_plans,
 )
+from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process_processa_rules import (
+	patch_ccp_rules,
+)
+
+
+def setUpModule():
+	global CCP_RULES
+	CCP_RULES = patch_ccp_rules()
+	CCP_RULES.start()
+
+
+def tearDownModule():
+	CCP_RULES.stop()
 
 
 def make_ccp_doc(rows, start_date="2026-08-23"):
