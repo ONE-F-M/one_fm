@@ -4,7 +4,10 @@
 
 from __future__ import unicode_literals
 import frappe
+from frappe import _
 from frappe.model.document import Document
+
+from one_fm.one_fm import processa_rules
 
 OPEN_CCP_STATUSES = ("In Process", "Arriving")
 # More trackers than this are synced with their template in a background job
@@ -15,15 +18,7 @@ SYNC_COMMIT_EVERY = 50
 
 class CandidateCountryProcess(Document):
     def validate(self):
-        # Auto-complete Job Offer Issuance if linked
-        if self.job_offer:
-            for row in self.agency_process_details:
-                if row.process_name == "Job Offer Issuance" and row.status == "Pending":
-                    row.status = "Offer Accepted"
-                    row.reference_name = self.job_offer
-                    if not row.actual_date:
-                        row.actual_date = self.start_date
-
+        ccp_rules()["complete_job_offer_row"](self)
         self.refresh_schedule()
 
     def refresh_schedule(self):
@@ -392,9 +387,6 @@ class CandidateCountryProcess(Document):
             frappe.log_error(title="CCP Auto-Create Error", reference_doctype=self.doctype, reference_name=self.name)
             return None
 
-    def on_submit(self):
-        pass
-
     @frappe.whitelist()
     def get_workflow(self):
         workflow_list = []
@@ -601,100 +593,6 @@ def latest(date, earliest):
     return max(date, earliest) if earliest else date
 
 
-def update_candidate_country_process():
-    ccp = frappe.qb.DocType("Candidate Country Process")
-    ccpd = frappe.qb.DocType("Candidate Country Process Details")
-    ccp_list = (
-        frappe.qb.from_(ccp)
-        .join(ccpd)
-        .on(ccp.current_process_id == ccpd.name)
-        .select(
-            ccpd.name.as_("dt_name"),
-            ccp.name.as_("ccp_name"),
-            ccpd.process_name,
-            ccpd.reference_type,
-            ccpd.reference_name,
-            ccpd.reference_complete_status_value,
-            ccpd.reference_complete_status_field,
-            ccpd.idx,
-            ccpd.planned_date
-        )
-    ).run(as_dict=True)
-    today = frappe.utils.getdate()
-
-    for ccp in ccp_list:
-        delay = 0
-        if ccp.planned_date and today > ccp.planned_date:
-            delay = (today - ccp.planned_date).days
-
-        if ccp.reference_type and ccp.ccp_name:
-            process_doc = None
-            if ccp.reference_name:
-                try:
-                    process_doc = frappe.get_doc(ccp.reference_type, ccp.reference_name)
-                except frappe.DoesNotExistError:
-                    pass
-            
-            if not process_doc:
-                meta = frappe.get_meta(ccp.reference_type)
-                if meta.has_field("candidate_country_process"):
-                    try:
-                        process_doc = frappe.get_doc(ccp.reference_type, {"candidate_country_process": ccp.ccp_name})
-                    except Exception:
-                        pass
-                elif ccp.reference_type == "Visa Request":
-                    job_offer = frappe.db.get_value("Candidate Country Process", ccp.ccp_name, "job_offer")
-                    if job_offer:
-                        try:
-                            process_doc = frappe.get_doc("Visa Request", {"job_offer": job_offer})
-                        except Exception:
-                            pass
-
-            if process_doc:
-                if not ccp.reference_name:
-                    frappe.db.set_value("Candidate Country Process Details", ccp.dt_name, "reference_name", process_doc.name)
-
-                if ccp.reference_type == "Visa Request":
-                    ref_status_field = ccp.reference_complete_status_field or "workflow_state"
-                    ref_status = process_doc.get(ref_status_field)
-                    if ref_status:
-                        frappe.db.set_value("Candidate Country Process Details", ccp.dt_name, "status", ref_status)
-                        
-                        is_completed = (ref_status == ccp.reference_complete_status_value)
-                        # "Work Permit Cancelled" is what WI-001773 renamed the visa's
-                        # terminal cancelled state to; without it a cancelled visa never
-                        # stamps its actual_date.
-                        is_rejected = ref_status in [
-                            "Rejected", "Rejected By Operator", "Rejected By PAM", "Rejected By MOI",
-                            "Rejected for Re Issue", "Canceled", "Cancelled", "Work Permit Cancelled"
-                        ]
-                        
-                        if is_completed or is_rejected:
-                            frappe.db.set_value("Candidate Country Process Details", ccp.dt_name, "actual_date", today)
-
-                        if is_completed:
-                            ccp_doc = frappe.get_doc("Candidate Country Process", ccp.ccp_name)
-                            if len(ccp_doc.agency_process_details) > ccp.idx:
-                                for process_list in ccp_doc.agency_process_details:
-                                    if process_list.idx > ccp.idx and process_list.reference_type:
-                                        ccp_doc.db_set("current_process_id", process_list.name)
-                                        break
-                            ccp_doc.save()
-                else:
-                    is_completed = (process_doc.get(ccp.reference_complete_status_field) == ccp.reference_complete_status_value)
-                    if is_completed:
-                        frappe.db.set_value("Candidate Country Process Details", ccp.dt_name, "status", "Approved")
-                        frappe.db.set_value("Candidate Country Process Details", ccp.dt_name, "actual_date", today)
-
-                        ccp_doc = frappe.get_doc("Candidate Country Process", ccp.ccp_name)
-                        if len(ccp_doc.agency_process_details) > ccp.idx:
-                            for process_list in ccp_doc.agency_process_details:
-                                if process_list.idx > ccp.idx and process_list.reference_type:
-                                    ccp_doc.db_set("current_process_id", process_list.name)
-                                    break
-                        ccp_doc.save()
-
-
 def recalculate_ccp_live_eta(ccp_name: str):
     """Recalculate live ETA by loading and saving the CCP document.
     This triggers validate() which cascades all planned_date and live_plan_date calculations
@@ -751,31 +649,15 @@ def refresh_open_ccp_live_plan(ccp_name):
 
 def apply_ccp_outcome(ccp_name):
     """Set Visa Cancelled or PCC Failed on a tracker that is still open. Returns the outcome."""
-    outcome = get_ccp_outcome(ccp_name)
+    outcome = ccp_rules()["ccp_outcome"](ccp_name)
     if outcome and frappe.db.get_value("Candidate Country Process", ccp_name, "status") in OPEN_CCP_STATUSES:
         frappe.db.set_value("Candidate Country Process", ccp_name, "status", outcome)
     return outcome
 
 
-def get_ccp_outcome(ccp_name):
-    """Visa Cancelled when a cancellation of its visa is Completed, PCC Failed when its latest PCC is Rejected."""
-    from one_fm.visa_management.doctype.visa_request.visa_request import cancelled_visa_requests
-
-    linked_by = {"candidate_country_process": ccp_name}
-    job_offer = frappe.db.get_value("Candidate Country Process", ccp_name, "job_offer")
-    if job_offer:
-        linked_by["job_offer"] = job_offer
-    visa_requests = frappe.get_all("Visa Request", or_filters=linked_by, pluck="name")
-    if visa_requests and cancelled_visa_requests(visa_requests):
-        return "Visa Cancelled"
-
-    latest_pcc = frappe.get_all(
-        "PCC Clearance",
-        filters={"candidate_country_process": ccp_name},
-        pluck="status",
-        order_by="creation desc",
-        limit=1,
-    )
-    if latest_pcc == ["Rejected"]:
-        return "PCC Failed"
-    return None
+def ccp_rules():
+    """The functions of the "CCP - Rules" Server Script. Throws when the script is missing."""
+    rules = processa_rules.site_rules("CCP - Rules")
+    if rules is None:
+        frappe.throw(_("Server Script CCP - Rules is missing. Import the Candidate Country Process rules."))
+    return rules
