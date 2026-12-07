@@ -11,6 +11,5 @@ class TestAddToDoAllocatedToDateIndex(FrappeTestCase):
 
 	def test_patch_can_run_twice(self):
 		execute()
-		# A second run must not raise.
 		execute()
 		self.assertTrue(frappe.db.has_index("tabToDo", "allocated_to_date"))
