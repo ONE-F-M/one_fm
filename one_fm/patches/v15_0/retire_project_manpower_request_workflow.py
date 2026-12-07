@@ -11,7 +11,7 @@ STALE_INSTANCES = {
 	"neofaghe6o": "PR01282",
 	"395m4cfnti": "PR01283",
 }
-REASON = "WI-004967: stale v1 instance retired when Project Manpower Request moved to its new Processa map"
+REASON = "Stale v1 instance retired when Project Manpower Request moved to its new Processa map"
 
 
 def execute():

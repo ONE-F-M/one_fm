@@ -733,4 +733,4 @@ one_fm.patches.v15_0.move_work_contract_lifecycle_to_processa
 one_fm.patches.v15_0.move_onboard_employee_lifecycle_to_processa
 one_fm.patches.v15_0.move_employee_schedule_approvals_to_processa #2026-12-05 retire the suspension Workflow and DSOT crons; Shift Manager writes Employee Schedule
 one_fm.patches.v15_0.move_default_shift_checker_to_processa
-one_fm.patches.v15_0.retire_project_manpower_request_workflow #WI-004967 Workflow off, 2 stale v1 Processa instances cancelled; no replay
+one_fm.patches.v15_0.retire_project_manpower_request_workflow #2026-12-07 Workflow off, 2 stale v1 Processa instances cancelled; no replay
