@@ -134,20 +134,22 @@ def create_attendance_request(
 	reason: str,
 	from_date: str,
 	to_date: str,
-	half_day: int = 0,
-	half_day_date: str | None = None,
+	explanation: str | None = None,
 	shift: str | None = None,
 	include_holidays: int = 0,
-	explanation: str | None = None,
 ) -> dict:
-	"""Create the request and send it for approval in one step."""
+	"""Create the request and send it for approval in one step.
+
+	Half Day is not offered: the desk hides it and approval marks whole days only.
+	"""
 	try:
 		employee = _session_employee()
 		if reason not in REASONS:
 			frappe.throw(_("Reason must be one of: {0}").format(", ".join(REASONS)))
-		half_day = cint(half_day)
-		if half_day and not half_day_date:
-			frappe.throw(_("Half Day Date is required for a half day request."))
+		explanation = (explanation or "").strip()
+		if not explanation:
+			# Mandatory on the desk form (one_fm property setter).
+			frappe.throw(_("Explanation is required."))
 
 		doc = frappe.get_doc(
 			{
@@ -156,9 +158,7 @@ def create_attendance_request(
 				"reason": reason,
 				"from_date": from_date,
 				"to_date": to_date,
-				"half_day": half_day,
-				# A switched-off half day never keeps a date.
-				"half_day_date": half_day_date if half_day else None,
+				"half_day": 0,
 				# Only shift-working employees are offered the field.
 				"shift": shift if cint(employee.shift_working) and shift else None,
 				"include_holidays": cint(include_holidays),

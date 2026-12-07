@@ -74,13 +74,18 @@ class TestAttendanceRequestAPI(FrappeTestCase):
 			raise unittest.SkipTest("needs three active employees")
 		cls.requester, cls.approver, cls.outsider = employees
 
-		_make_user(REQUESTER, ["Employee"])
-		_make_user(APPROVER, ["Employee", "Shift Supervisor"])
-		_make_user(OUTSIDER, ["Employee"])
-		_make_user(NO_EMPLOYEE, ["Employee"])
-
+		# ERPNext's validate_employee_role strips the Employee role from a user with no
+		# linked Employee, so link first and grant the roles after.
+		for user in (REQUESTER, APPROVER, OUTSIDER, NO_EMPLOYEE):
+			_make_user(user, [])
 		for employee, user in ((cls.requester, REQUESTER), (cls.approver, APPROVER), (cls.outsider, OUTSIDER)):
 			frappe.db.set_value("Employee", employee.name, {"user_id": user, "fcm_token": None}, update_modified=False)
+		for user, roles in (
+			(REQUESTER, ["Employee"]),
+			(APPROVER, ["Employee", "Shift Supervisor"]),
+			(OUTSIDER, ["Employee"]),
+		):
+			frappe.get_doc("User", user).add_roles(*roles)
 		# reports_to is the approver lookup's first choice.
 		frappe.db.set_value(
 			"Employee", cls.requester.name, {"reports_to": cls.approver.name, "shift_working": 0}, update_modified=False
@@ -92,7 +97,7 @@ class TestAttendanceRequestAPI(FrappeTestCase):
 		self.addCleanup(enqueue.stop)
 
 	def _create(self, **overrides):
-		payload = {"reason": "On Duty", "from_date": today(), "to_date": today()}
+		payload = {"reason": "On Duty", "from_date": today(), "to_date": today(), "explanation": "Client site visit"}
 		payload.update(overrides)
 		with self.set_user(REQUESTER):
 			return _call(api.create_attendance_request, **payload)
@@ -135,27 +140,35 @@ class TestAttendanceRequestAPI(FrappeTestCase):
 		before = self._count()
 		cases = {
 			"past date": {"from_date": add_days(today(), -1)},
+			"to before from": {"to_date": add_days(today(), -1), "from_date": today()},
 			"bad reason": {"reason": "Holiday"},
-			"half day outside range": {"half_day": 1, "half_day_date": add_days(today(), 5)},
-			"half day without date": {"half_day": 1},
+			"no explanation": {"explanation": "  "},
 		}
 		for label, overrides in cases.items():
 			self.assertEqual(self._create(**overrides).status_code, 400, label)
 		self.assertEqual(self._count(), before, "a refused request must not be saved")
 
-	# AC-4
-	def test_half_day_off_clears_the_date(self):
-		result = self._create(half_day=0, half_day_date=today())
-		self.assertEqual(result.status_code, 201)
-		self.assertFalse(frappe.db.get_value("Attendance Request", result.data["name"], "half_day_date"))
-
-	def test_half_day_inside_range_is_kept(self):
-		result = self._create(to_date=add_days(today(), 2), half_day=1, half_day_date=add_days(today(), 1))
+	# Half Day is hidden on the desk and approval marks whole days, so the app never sets it.
+	def test_half_day_is_never_set(self):
+		# Through frappe.call, as an HTTP request is: arguments the endpoint does not
+		# declare are dropped, so an app that still sends half_day cannot set it.
+		with self.set_user(REQUESTER):
+			result = _call(
+				frappe.call,
+				api.create_attendance_request,
+				reason="On Duty",
+				from_date=today(),
+				to_date=add_days(today(), 2),
+				explanation="Client site visit",
+				half_day=1,
+				half_day_date=add_days(today(), 1),
+			)
 		self.assertEqual(result.status_code, 201, result.get("error"))
-		self.assertEqual(
-			str(frappe.db.get_value("Attendance Request", result.data["name"], "half_day_date")),
-			add_days(today(), 1),
+		half_day, half_day_date = frappe.db.get_value(
+			"Attendance Request", result.data["name"], ["half_day", "half_day_date"]
 		)
+		self.assertFalse(half_day)
+		self.assertFalse(half_day_date)
 
 	# AC-5
 	def test_approver_approves_and_the_employee_is_pushed(self):
