@@ -4,7 +4,6 @@ from erpnext.crm.utils import get_open_todos
 from datetime import datetime, timedelta
 from frappe import enqueue
 import frappe, erpnext
-from frappe.desk.form.assign_to import remove
 from frappe import _
 from frappe.model.workflow import apply_workflow
 from frappe.utils import (
@@ -16,7 +15,7 @@ from one_fm.utils import (
 	mark_attendance, get_holiday_today, production_domain, get_today_leaves, get_salary_amount,
 	get_leave_payment_breakdown
 )
-from one_fm.utils import get_current_shift, fetch_attendance_manager_user
+from one_fm.utils import get_current_shift, fetch_attendance_manager_user, cancel_assignment
 from one_fm.processor import sendemail
 from one_fm.operations.doctype.employee_schedule.employee_schedule import worked_shift_sql
 from one_fm.api.api import push_notification_for_checkin, push_notification_rest_api_for_checkin
@@ -392,7 +391,7 @@ def remove_assignment(docname,doctype=None):
     open_todo = get_open_todos(doctype,docname)
     if open_todo:
         for each in open_todo:
-            remove(doctype,docname,each.allocated_to,ignore_permissions=1)
+            cancel_assignment(doctype, docname, each.allocated_to, ignore_permissions=True)
 
 @frappe.whitelist()
 def get_action_user(employee, shift):
