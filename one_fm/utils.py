@@ -2908,6 +2908,19 @@ def get_approver(employee, skip_shift_supervisor=False, date=False):
     return line_manager
 
 @frappe.whitelist()
+def cancel_assignment(doctype, name, user, ignore_permissions=False):
+	"""Cancel user's assignment (ToDo) on the document.
+
+	Frappe v15.111 moved ignore_permissions from the whitelisted assign_to.remove() to
+	_remove(), so remove(..., ignore_permissions=...) raises TypeError there; older builds
+	only have remove(ignore_permissions=...). Same shim as AssignmentRuleOverride uses for add().
+	"""
+	_remove = getattr(assign_to, "_remove", None)
+	if _remove:
+		return _remove(doctype, name, user, ignore_permissions=ignore_permissions)
+	return assign_to.remove(doctype, name, user, ignore_permissions=ignore_permissions)
+
+
 def has_super_user_role(user=None):
     '''
         A method to check the user is having super user role

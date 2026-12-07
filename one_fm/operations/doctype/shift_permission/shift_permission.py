@@ -8,9 +8,9 @@ from frappe.model.document import Document
 from frappe.utils import getdate, format_date, format_time
 from frappe.workflow.doctype.workflow_action.workflow_action import apply_workflow
 from frappe import _
-from frappe.desk.form.assign_to import add, remove
+from frappe.desk.form.assign_to import add
 from one_fm.api.notification import create_notification_log, get_employee_user_id
-from one_fm.utils import has_super_user_role, get_approver, send_push_notification
+from one_fm.utils import cancel_assignment, has_super_user_role, get_approver, send_push_notification
 
 class PermissionTypeandLogTypeError(frappe.ValidationError):
 	pass
@@ -267,7 +267,7 @@ class ShiftPermission(Document):
 		if not self.get("__unsaved"):
 			if self.workflow_state == "Draft" and self.get_doc_before_save().workflow_state == "Pending Approver":
 				# Remove approver's assignment
-				remove(self.doctype, self.name, frappe.session.user, ignore_permissions=False)
+				cancel_assignment(self.doctype, self.name, frappe.session.user)
 
 				# Assign back to document owner
 				add({
@@ -279,7 +279,7 @@ class ShiftPermission(Document):
 
 			if self.workflow_state == "Pending Approver" and self.get_doc_before_save().workflow_state == "Draft":
 				# Remove doc owner's assignment
-				remove(self.doctype, self.name, self.owner, ignore_permissions=False)
+				cancel_assignment(self.doctype, self.name, self.owner)
 
 def send_shift_permission_push(employee, title, body, shift_permission):
 	"""Background job: deliver one Shift Permission push that opens the request when tapped.

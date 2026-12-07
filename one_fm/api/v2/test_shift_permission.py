@@ -174,6 +174,23 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		self.assertEqual((doc.shift_supervisor, doc.assigned_shift), (self.fx.approver, self.fx.shift_assignment))
 		self.assertEqual([employee for employee, _ in _pushes(self.enqueue)], [self.fx.approver])
 
+	def test_submit_works_on_frappe_without_remove_ignore_permissions(self):
+		# Frappe v15.111+: the whitelisted remove() takes no ignore_permissions; _remove() does.
+		from frappe.desk.form import assign_to
+
+		def new_remove(doctype, name, assign_to_user):
+			return None
+
+		with (
+			patch.object(assign_to, "remove", side_effect=new_remove),
+			patch.object(assign_to, "_remove", create=True) as private_remove,
+		):
+			result = self._create()
+		self.assertEqual(result.status_code, 201, result.get("error"))
+		private_remove.assert_called_once_with(
+			"Shift Permission", result.data["name"], REQUESTER, ignore_permissions=False
+		)
+
 	# The desk rules
 	def test_refused_requests_are_not_saved(self):
 		before = self._count()
