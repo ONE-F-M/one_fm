@@ -927,7 +927,7 @@ required_apps = ['frappe', 'erpnext']
 
 # jinja env
 #
-# WI-005238: only the "jinja" hook is loaded into the template environment.
+# Only the "jinja" hook is loaded into the template environment.
 # frappe.utils.jinja.get_jinja_hooks() reads frappe.get_hooks("jinja") and nothing
 # else, so the "jenv" block further down has not been loaded since v13 and is kept
 # only as a record of intent. Register template helpers here, not there.

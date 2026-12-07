@@ -1,12 +1,12 @@
 # Copyright (c) 2026, ONE FM and contributors
 # See license.txt
-"""WI-005238: the Digital Employee ID endpoint behind the mobile app Profile section.
+"""Tests for the Digital Employee ID endpoint behind the mobile app Profile section.
 
-HD Ticket 18863. The card data already lives on the Employee ID doctype, QR code and
-all; the endpoint only hands the employee their own copy of it. So what is worth
-testing is the boundary: that it refuses someone else's card, that it never carries
-the civil id off the server, and that an employee whose card is still in the request
-workflow gets a card marked unissued rather than a blank screen.
+The card data already lives on the Employee ID doctype, QR code and all; the
+endpoint only hands the employee their own copy of it. So what is worth testing is
+the boundary: that it refuses someone else's card, that it never carries the civil
+id off the server, and that an employee whose card is still in the request workflow
+gets a card marked unissued rather than a blank screen.
 """
 
 import frappe
@@ -128,11 +128,11 @@ class TestAnUnissuedCardIsShownNotHidden(FrappeTestCase):
 
 
 class TestTheQrHelperIsAvailableToTemplates(FrappeTestCase):
-	"""WI-005238 part 3. The helper was registered under the `jenv` hook, which Frappe
-	has not loaded since v13, so `{{ get_qr_code(...) }}` raised UndefinedError."""
+	"""The helper was registered under the `jenv` hook, which Frappe has not loaded
+	since v13, so `{{ get_qr_code(...) }}` raised UndefinedError."""
 
 	def test_get_qr_code_renders_in_a_template(self):
-		rendered = frappe.render_template("{{ get_qr_code('WI-005238') }}", {})
+		rendered = frappe.render_template("{{ get_qr_code('check') }}", {})
 
 		self.assertTrue(rendered.startswith("data:image/png;base64,"))
 

@@ -144,8 +144,7 @@ def store_fcm_token(employee_id: str = None , fcm_token: str = None, device_os: 
 
 # The card fields the app is allowed to see. Civil ID is deliberately absent: it is a
 # sensitive national identifier and nothing on the Digital Employee ID card needs it.
-# If the business ever asks for it, mask it to the last four digits and raise that as
-# its own Work Item with sign off (WI-005238).
+# Anything added here is sent to the employee's device.
 DIGITAL_EMPLOYEE_ID_FIELDS = (
     "name",
     "employee",
@@ -167,8 +166,8 @@ DIGITAL_EMPLOYEE_ID_FIELDS = (
 def get_digital_employee_id(employee_id: str = None):
     """Return the caller's own Digital Employee ID card for the mobile app Profile section.
 
-    WI-005238. The card data already exists on the Employee ID doctype, including a
-    QR code generated at validate time; this only exposes it to the app.
+    The card data already exists on the Employee ID doctype, including a QR code
+    generated at validate time; this only exposes it to the app.
 
     An employee may hold more than one Employee ID record over time (reissued after
     Damaged, Expired or Changed), so the newest issued record wins, and an employee
