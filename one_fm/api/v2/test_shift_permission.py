@@ -143,8 +143,9 @@ class TestShiftPermissionAPI(FrappeTestCase):
 			result = _call(api.get_form_defaults)
 		self.assertEqual(result.status_code, 200)
 		self.assertEqual(result.data["employee"], self.fx.employee)
-		self.assertEqual(result.data["shift_working"], 1)
 		self.assertEqual(result.data["log_types"], ["IN", "OUT"])
+		# Only what the desk form shows.
+		self.assertNotIn("department", result.data)
 
 	def test_user_without_employee_is_refused(self):
 		with self.set_user(NO_EMPLOYEE):
@@ -173,12 +174,11 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		self.assertEqual((doc.shift_supervisor, doc.assigned_shift), (self.fx.approver, self.fx.shift_assignment))
 		self.assertEqual([employee for employee, _ in _pushes(self.enqueue)], [self.fx.approver])
 
-	# AC-4 and the desk rules
+	# The desk rules
 	def test_refused_requests_are_not_saved(self):
 		before = self._count()
 		cases = {
-			"IN without arrival time": {"arrival_time": None},
-			"OUT without leaving time": {"log_type": "OUT", "arrival_time": "10:30:00"},
+			"bad time": {"arrival_time": "half past ten"},
 			"bad log type": {"log_type": "LATE"},
 			"blank reason": {"reason": "  "},
 			"past date": {"date": add_days(today(), -1)},
@@ -186,6 +186,20 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		for label, overrides in cases.items():
 			self.assertIn(self._create(**overrides).status_code, (400, 404), label)
 		self.assertEqual(self._count(), before, "a refused request must not be saved")
+
+	# AC-4, as the desk has it: the time of the log type is what the user picked, and when
+	# none is sent the DocType default (Now) fills it, as the desk form shows it pre-filled.
+	def test_time_follows_the_log_type_and_defaults_like_the_desk(self):
+		result = self._create(log_type="OUT", arrival_time="10:30:00", leaving_time="16:00:00")
+		self.assertEqual(result.status_code, 201, result.get("error"))
+		self.assertEqual(
+			str(frappe.db.get_value("Shift Permission", result.data["name"], "leaving_time")), "16:00:00"
+		)
+
+		frappe.db.delete("Shift Permission", {"name": result.data["name"]})
+		result = self._create(arrival_time=None)
+		self.assertEqual(result.status_code, 201, result.get("error"))
+		self.assertTrue(frappe.db.get_value("Shift Permission", result.data["name"], "arrival_time"))
 
 	def test_failed_workflow_step_leaves_nothing_behind(self):
 		# The endpoint returns the error instead of raising it, so the request would commit a

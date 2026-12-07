@@ -39,7 +39,6 @@ LIST_FIELDS = [
 	"leaving_time",
 	"workflow_state",
 	"approver_name",
-	"creation",
 ]
 DETAIL_FIELDS = LIST_FIELDS + [
 	"reason",
@@ -68,7 +67,7 @@ def _session_employee() -> frappe._dict:
 	employee = frappe.db.get_value(
 		"Employee",
 		{"user_id": frappe.session.user},
-		["name", "employee_id", "employee_name", "department", "company", "shift_working"],
+		["name", "employee_id", "employee_name"],
 		as_dict=True,
 	)
 	if not employee:
@@ -113,7 +112,7 @@ def _can_act(doc, employee: frappe._dict) -> bool:
 
 @frappe.whitelist(methods=["GET"])
 def get_form_defaults() -> dict:
-	"""Read-only employee details for the form."""
+	"""Read-only employee details for the form: the desk's Employee and Employee Name."""
 	try:
 		employee = _session_employee()
 		return response(
@@ -123,9 +122,6 @@ def get_form_defaults() -> dict:
 				"employee": employee.name,
 				"employee_id": employee.employee_id,
 				"employee_name": employee.employee_name,
-				"department": employee.department,
-				"company": employee.company,
-				"shift_working": cint(employee.shift_working),
 				"log_types": list(LOG_TYPES),
 				"date": today(),
 			},
@@ -136,16 +132,10 @@ def get_form_defaults() -> dict:
 
 @frappe.whitelist(methods=["GET"])
 def get_shift_details(date: str) -> dict:
-	"""The shift card the form shows once a date is picked. 404 when there is no shift."""
+	"""The shift fields the desk form fetches once a date is picked. 404 when there is no shift."""
 	try:
 		employee = _session_employee()
 		details = _shift_details(employee.name, date)
-		assignment = frappe.db.get_value(
-			"Shift Assignment",
-			details.shift_assignment,
-			["roster_type", "start_datetime", "end_datetime"],
-			as_dict=True,
-		)
 		return response(
 			"Success",
 			200,
@@ -153,9 +143,7 @@ def get_shift_details(date: str) -> dict:
 				"shift": details.shift,
 				"shift_type": details.shift_type,
 				"shift_assignment": details.shift_assignment,
-				"roster_type": assignment.roster_type,
-				"start_datetime": assignment.start_datetime,
-				"end_datetime": assignment.end_datetime,
+				"roster_type": frappe.db.get_value("Shift Assignment", details.shift_assignment, "roster_type"),
 				"approver_name": frappe.db.get_value("Employee", details.approver, "employee_name"),
 			},
 		)
@@ -183,13 +171,10 @@ def create_shift_permission(
 		reason = (reason or "").strip()
 		if not reason:
 			frappe.throw(_("Reason is required."))
-		# The desk shows only the time that matches the log type. The app requires it
-		# (AC-4): without it, approval has nothing to correct the check-in with.
-		time_value = arrival_time if log_type == "IN" else leaving_time
-		if not time_value or not validate_time(time_value):
-			frappe.throw(
-				_("Arrival Time is required.") if log_type == "IN" else _("Leaving Time is required.")
-			)
+		# As on the desk: only the time that matches the log type is taken, and it is optional.
+		time_value = (arrival_time if log_type == "IN" else leaving_time) or None
+		if time_value and not validate_time(time_value):
+			frappe.throw(_("Time must be in hh:mm:ss format."))
 
 		details = _shift_details(employee.name, date)
 
@@ -200,14 +185,15 @@ def create_shift_permission(
 				"date": date,
 				"log_type": log_type,
 				"reason": reason,
-				"arrival_time": time_value if log_type == "IN" else None,
-				"leaving_time": time_value if log_type == "OUT" else None,
 				"assigned_shift": details.shift_assignment,
 				"shift": details.shift,
 				"shift_type": details.shift_type,
 				"shift_supervisor": details.approver,
 			}
 		)
+		if time_value:
+			# A missing time keeps the DocType default (Now), as on the desk form.
+			doc.set("arrival_time" if log_type == "IN" else "leaving_time", time_value)
 		frappe.db.savepoint(SAVEPOINT)
 		try:
 			doc.insert()
