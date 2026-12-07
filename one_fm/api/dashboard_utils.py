@@ -149,3 +149,10 @@ def get_employee_shift(employee_id, date_type='month'):
 			'status': 404,
 			'success': False
 		}
+
+
+def month_label(year: int, month: int) -> str:
+	"""Return the month name and year, e.g. 'March 2026'."""
+	if not 1 <= month <= 12:
+		raise ValueError(f"Month must be between 1 and 12, got {month}")
+	return f"{calendar.month_name[month]} {year}"
