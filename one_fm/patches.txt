@@ -736,4 +736,4 @@ one_fm.patches.v15_0.move_default_shift_checker_to_processa
 one_fm.patches.v15_0.retire_project_manpower_request_workflow #2026-12-07 Workflow off, 2 stale v1 Processa instances cancelled; no replay
 one_fm.patches.v15_0.add_attendance_request_app_service
 one_fm.patches.v15_0.add_shift_permission_app_service #WI-005191
-one_fm.patches.v15_0.delete_job_opening_client_script #WI-003529
+one_fm.patches.v15_0.delete_job_opening_client_script
