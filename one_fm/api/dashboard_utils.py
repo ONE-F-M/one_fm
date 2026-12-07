@@ -1,3 +1,4 @@
+"""Dashboard helper APIs: open document counts and employee shift summary."""
 from datetime import datetime, date, timedelta
 import calendar
 import frappe, json
