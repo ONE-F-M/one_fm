@@ -8,7 +8,7 @@ always the logged-in user's own record, never one passed in by the app.
 import frappe
 from frappe import _
 from frappe.model.workflow import apply_workflow, get_transitions
-from frappe.utils import cint, today
+from frappe.utils import add_months, cint, get_datetime, getdate, today
 
 from one_fm.api.v1.utils import response
 from one_fm.utils import get_approver
@@ -20,7 +20,9 @@ APPROVE_ACTION = "Approve"
 REJECT_ACTION = "Reject"
 REASONS = ("Work From Home", "On Duty")
 VIEWS = ("mine", "to_approve")
-MAX_PAGE_LENGTH = 50
+STATUSES = (PENDING, "Approved", "Rejected", "Cancelled")
+# With no dates, the list covers this many months back, as the Leave list does.
+DEFAULT_LIST_MONTHS = 2
 # Errors are returned as a response instead of raised, so Frappe would commit
 # whatever a failed write left behind. Writes run inside this savepoint instead.
 SAVEPOINT = "attendance_request_api"
@@ -186,33 +188,59 @@ def create_attendance_request(
 		return _error(error)
 
 
+def _posted_between(from_date: str | None, to_date: str | None) -> list:
+	"""Creation filter for the list. Like the Leave list, it filters on the date the
+	request was posted, and defaults to the last DEFAULT_LIST_MONTHS months."""
+	if from_date and to_date:
+		start, end = getdate(from_date), getdate(to_date)
+		if start > end:
+			frappe.throw(_("From Date cannot be after To Date."))
+	else:
+		end = getdate(today())
+		start = add_months(end, -DEFAULT_LIST_MONTHS)
+	return ["between", [get_datetime(f"{start} 00:00:00"), get_datetime(f"{end} 23:59:59.999999")]]
+
+
 @frappe.whitelist(methods=["GET"])
-def list_attendance_requests(view: str = "mine", start: int = 0, page_length: int = 20) -> dict:
-	"""mine: the user's own requests. to_approve: requests waiting on the user."""
+def list_attendance_requests(
+	view: str = "mine",
+	from_date: str | None = None,
+	to_date: str | None = None,
+	reason: str | None = None,
+	status: str | None = None,
+) -> dict:
+	"""mine: the user's own requests. to_approve: requests waiting on the user.
+
+	Both are limited to requests posted between from_date and to_date, and can be
+	narrowed by reason. status narrows mine only: to_approve is always pending.
+	"""
 	try:
 		employee = _session_employee()
 		if view not in VIEWS:
 			frappe.throw(_("View must be one of: {0}").format(", ".join(VIEWS)))
-		page_length = min(max(cint(page_length), 1), MAX_PAGE_LENGTH)
-		args = {
-			"fields": LIST_FIELDS,
-			"order_by": "creation desc",
-			"limit_start": max(cint(start), 0),
-			"limit_page_length": page_length,
-		}
+		if reason and reason not in REASONS:
+			frappe.throw(_("Reason must be one of: {0}").format(", ".join(REASONS)))
+		if status and status not in STATUSES:
+			frappe.throw(_("Status must be one of: {0}").format(", ".join(STATUSES)))
+
+		filters = {"creation": _posted_between(from_date, to_date)}
+		if reason:
+			filters["reason"] = reason
+		# Every request in the range, as the Leave list returns them; the range bounds the size.
+		args = {"fields": LIST_FIELDS, "order_by": "creation desc", "limit_page_length": 0}
 
 		if view == "mine":
-			requests = frappe.get_list(DOCTYPE, filters={"employee": employee.name}, **args)
+			filters["employee"] = employee.name
+			if status:
+				filters["workflow_state"] = status
+			requests = frappe.get_list(DOCTYPE, filters=filters, **args)
 		else:
 			# get_all, because the approver filter is itself the access rule: the
 			# list holds only requests that name this user as approver. get_list
 			# would hide a shift supervisor's requests that sit outside their
 			# reports_to tree, which the desk still lets them approve.
-			requests = frappe.get_all(
-				DOCTYPE,
-				filters={"approver_user": frappe.session.user, "workflow_state": PENDING, "docstatus": 0},
-				**args,
-			)
+			filters.update({"approver_user": frappe.session.user, "workflow_state": PENDING, "docstatus": 0})
+			requests = frappe.get_all(DOCTYPE, filters=filters, **args)
 		return response("Success", 200, requests)
 	except Exception as error:
 		return _error(error)

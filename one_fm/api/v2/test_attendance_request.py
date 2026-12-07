@@ -219,6 +219,28 @@ class TestAttendanceRequestAPI(FrappeTestCase):
 			)
 			self.assertEqual(_call(api.list_attendance_requests, view="everything").status_code, 400)
 
+	def test_list_filters_by_posted_date_reason_and_status(self):
+		name = self._create().data["name"]
+		reason = frappe.db.get_value("Attendance Request", name, "reason")
+		other_reason = next(r for r in api.REASONS if r != reason)
+
+		def names(**filters):
+			return [row["name"] for row in _call(api.list_attendance_requests, **filters).get("data") or []]
+
+		with self.set_user(REQUESTER):
+			self.assertIn(name, names(from_date=today(), to_date=today(), reason=reason, status=api.PENDING))
+			self.assertNotIn(name, names(from_date=add_days(today(), -30), to_date=add_days(today(), -1)))
+			self.assertNotIn(name, names(reason=other_reason))
+			self.assertNotIn(name, names(status="Approved"))
+			self.assertEqual(
+				_call(api.list_attendance_requests, from_date=today(), to_date=add_days(today(), -1)).status_code,
+				400,
+			)
+			self.assertEqual(_call(api.list_attendance_requests, status="Everything").status_code, 400)
+		with self.set_user(APPROVER):
+			self.assertIn(name, names(view="to_approve", from_date=today(), to_date=today()))
+			self.assertNotIn(name, names(view="to_approve", from_date=add_days(today(), -30), to_date=add_days(today(), -1)))
+
 	# Push delivery
 	def test_push_failure_is_logged_not_raised(self):
 		with patch.object(override, "push_notification_to_employee", side_effect=Exception("firebase down")), patch(
