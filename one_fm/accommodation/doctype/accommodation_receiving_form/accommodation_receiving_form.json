@@ -38,7 +38,8 @@
   "accommodation_assets",
   "accommodation_meter_reading_section",
   "accommodation_meter_readings",
-  "amended_from"
+  "amended_from",
+  "workflow_state"
  ],
  "fields": [
   {
@@ -221,11 +222,21 @@
    "options": "Accommodation Receiving Form",
    "print_hide": 1,
    "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State",
+   "read_only": 1
   }
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2020-11-16 08:45:42.616923",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accommodation",
  "name": "Accommodation Receiving Form",
@@ -241,6 +252,7 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "submit": 1,
    "write": 1
   },
   {
@@ -253,6 +265,7 @@
    "report": 1,
    "role": "Accommodation User",
    "share": 1,
+   "submit": 1,
    "write": 1
   }
  ],
