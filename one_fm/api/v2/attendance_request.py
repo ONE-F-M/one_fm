@@ -35,6 +35,7 @@ LIST_FIELDS = [
 	"half_day",
 	"half_day_date",
 	"workflow_state",
+	"approver_name",
 	"creation",
 ]
 DETAIL_FIELDS = LIST_FIELDS + [
@@ -44,7 +45,6 @@ DETAIL_FIELDS = LIST_FIELDS + [
 	"include_holidays",
 	"explanation",
 	"approver",
-	"approver_name",
 	"docstatus",
 ]
 
