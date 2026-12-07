@@ -1,6 +1,6 @@
 {
  "actions": [],
- "allow_rename": 1,
+ "autoname": "HR-ENQ-.YYYY.-.####",
  "creation": "2026-10-25 09:18:20.145192",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -323,10 +323,11 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-15 18:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Legal",
  "name": "HR Enquiry",
+ "naming_rule": "Expression (old style)",
  "owner": "Administrator",
  "permissions": [
   {
@@ -429,8 +430,11 @@
   }
  ],
  "row_format": "Dynamic",
- "sort_field": "modified",
+ "search_fields": "employee,employee_name,penalty_issuance,hr_decision",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],
+ "title_field": "employee_name",
  "track_changes": 1
 }
