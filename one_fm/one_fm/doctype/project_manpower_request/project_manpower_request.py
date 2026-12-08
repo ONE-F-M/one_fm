@@ -51,7 +51,7 @@ class ProjectManpowerRequest(Document):
 					
 		self.ensure_fulfillment_rows()
 		self.calculate_remaining_qty()
-		# self.validate_unique_fulfilled_employees()  # MUTATION
+		self.validate_unique_fulfilled_employees()
 		self.check_status_lock()
 		self.validate_project_allocation()
 		self.validate_erf_presence()
