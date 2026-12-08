@@ -98,6 +98,88 @@ def worked_shift_sql(alias: str = "es") -> str:
 	return f"ifnull({alias}.workflow_state, '') not in ({states})"
 
 
+# WI-005258: an employee in this status is away and not confirmed back, so a schedule they
+# still carry does not put anybody on the post.
+NOT_RETURNED_FROM_LEAVE = "Not Returned from Leave"
+
+
+def post_filling_filters() -> dict:
+	"""ORM filters for the schedules that can fill a post (WI-005258).
+
+	Working only, so a Day Off, a sick day or a leave row that still carries the role does
+	not count; no On the Job Training link, so a trainee shadowing the post does not
+	count; and a worked shift (WI-002437).
+	"""
+	filters = {
+		"employee_availability": WORKING,
+		"on_the_job_training": ["is", "not set"],
+	}
+	filters.update(worked_shift_filters())
+	return filters
+
+
+def exclude_absent_employees(schedules: list) -> list:
+	"""Drop the schedules whose employee is not there to fill the post (WI-005258).
+
+	Two reasons, both about the person rather than the schedule row:
+	the employee is Not Returned from Leave, or has submitted On Leave attendance on that
+	date. A leave approved after the roster was written leaves its Working rows in place,
+	and the attendance is the record that says the man is away.
+
+	Each schedule needs "employee" and "date". The order of the input is kept.
+	"""
+	if not schedules:
+		return []
+
+	employees = list({row.get("employee") for row in schedules if row.get("employee")})
+	if not employees:
+		return list(schedules)
+
+	dates = [getdate(row.get("date")) for row in schedules]
+
+	not_returned = set(frappe.get_all(
+		"Employee",
+		filters={"name": ["in", employees], "status": NOT_RETURNED_FROM_LEAVE},
+		pluck="name",
+	))
+
+	on_leave = {
+		(row.employee, getdate(row.attendance_date))
+		for row in frappe.get_all(
+			"Attendance",
+			filters={
+				"employee": ["in", employees],
+				"attendance_date": ["between", [min(dates), max(dates)]],
+				"status": "On Leave",
+				"docstatus": 1,
+			},
+			fields=["employee", "attendance_date"],
+		)
+	}
+
+	return [
+		row for row in schedules
+		if row.get("employee") not in not_returned
+		and (row.get("employee"), getdate(row.get("date"))) not in on_leave
+	]
+
+
+def get_post_filling_schedules(filters: dict, fields: list) -> list:
+	"""The Employee Schedules that actually fill a post (WI-005258).
+
+	The one rule the Roster board, the roster dialog and the daily Roster Post Actions
+	checker all count by, so the same role and date can never read over filled on one and
+	not filled on another. `filters` narrows the rows (date, role, shift, project ...) and
+	is not modified.
+	"""
+	query_filters = dict(filters or {})
+	query_filters.update(post_filling_filters())
+	query_fields = list(dict.fromkeys(list(fields) + ["employee", "date"]))
+
+	schedules = frappe.get_all("Employee Schedule", filters=query_filters, fields=query_fields)
+	return exclude_absent_employees(schedules)
+
+
 def hold_overtime_for_approval(names):
 	"""Put bulk-created overtime schedules into the DSOT gate (WI-002283).
 

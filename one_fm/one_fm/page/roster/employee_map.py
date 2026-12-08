@@ -3,6 +3,7 @@ import pandas as pd
 from frappe.utils import nowdate, add_to_date, cstr, cint, getdate
 import datetime
 import math
+from one_fm.operations.doctype.employee_schedule.employee_schedule import get_post_filling_schedules
 
 
 def get_workflow_state_select():
@@ -145,7 +146,11 @@ class PostMap():
 		self.post_filled_summary = []
 		self.post_schedule_summary = []
 		filters.update({'operations_role': ['in',self.operation_roles]})
-		self.post_filled_count = frappe.db.get_all("Employee Schedule",["name", "employee", "date",'operations_role'] ,filters)
+		# WI-005258: count only the schedules that fill a post, by the same rule as the
+		# Roster Post Actions checker. Counting every row read a man on leave, a Day Off or
+		# a trainee as filling the post, so the board said over filled where the checker
+		# said filled.
+		self.post_filled_count = get_post_filling_schedules(filters, ["name", "employee", "date", "operations_role"])
 		filters.update({"post_status": "Planned",'operations_role':['in',self.operation_roles]})
 		filters.pop('operations_role')
 		self.filters = filters

@@ -14,7 +14,8 @@ from one_fm.processor import sendemail
 from frappe.permissions import get_doctype_roles
 from one_fm.one_fm.page.roster.roster import get_current_user_details
 from one_fm.operations.doctype.employee_schedule.employee_schedule import (
-    worked_shift_filters,
+    exclude_absent_employees,
+    get_post_filling_schedules,
     worked_shift_sql,
 )
 
@@ -126,10 +127,8 @@ def create_roster_post_actions():
             FROM `tabEmployee Schedule` es
             JOIN `tabOperations Role` opr ON es.operations_role = opr.name
             JOIN `tabProject` pr ON opr.project = pr.name
-            JOIN `tabEmployee` e ON es.employee = e.name
             WHERE es.employee_availability = 'Working'
             AND {worked_shift_sql()}
-            AND e.status != 'Not Returned from Leave'
             AND es.date BETWEEN '{start_date}' AND '{end_date}'
             AND (es.on_the_job_training IS NULL OR es.on_the_job_training = '')
             AND EXISTS (
@@ -143,32 +142,16 @@ def create_roster_post_actions():
             ORDER BY es.date ASC
         """, as_dict=1)
 
-        attendance_list = frappe.db.sql("""
-            SELECT employee, attendance_date
-            FROM `tabAttendance`
-            WHERE attendance_date BETWEEN %s AND %s
-            AND status = 'On Leave'
-            AND docstatus = 1
-        """, (start_date, end_date), as_dict=1)
-
-        attendance_dict = {}
-        for record in attendance_list:
-            employee = record['employee']
-            attendance_date = record['attendance_date']
-            
-            if employee not in attendance_dict:
-                attendance_dict[employee] = []
-            
-            attendance_dict[employee].append(attendance_date)
-
+        # WI-005258: Not Returned from Leave and On Leave attendance are dropped by the
+        # shared rule the Roster board counts by too, so the two always agree.
+        employee_schedules = exclude_absent_employees(employee_schedules)
 
         post_counts = Counter((ps["date"], ps["operations_role"], ps["shift"]) for ps in post_schedules)
 
 
         employee_counts = Counter(
-            (es["date"], es["operations_role"], es["shift"]) 
-            for es in employee_schedules 
-            if es["date"] not in attendance_dict.get(es["employee"], [])
+            (es["date"], es["operations_role"], es["shift"])
+            for es in employee_schedules
         )
 
 
@@ -324,13 +307,13 @@ def get_overfilled_underfilled_posts():
     # WI-002437: a post is not filled by a double shift nobody has approved, and it is
     # certainly not filled by one that was refused. Counting either reads the role as
     # covered - or over-filled - on the strength of a shift that may never be worked.
+    # WI-005258: the same rule as the Roster board and the daily checker, so a man on
+    # leave, Not Returned from Leave or on OJT does not read as filling the post here.
     schedule_filters = {
         'shift': ['IN', shift_tuple],
         'date': ['between', (start_date, end_date)],
-        'employee_availability': 'Working',
     }
-    schedule_filters.update(worked_shift_filters())
-    employee_schedules = frappe.db.get_all("Employee Schedule", schedule_filters, ["date", "shift", "operations_role"], order_by="date asc")
+    employee_schedules = get_post_filling_schedules(schedule_filters, ["date", "shift", "operations_role"])
     roles_not_filled = set()
     roles_over_filled_set = set()
     list_of_dict_of_operations_roles_not_filled = []

@@ -460,35 +460,50 @@ def is_roster_read_only(site: str = None) -> bool:
 	return is_site_roster_read_only(site)
 
 
-def get_employee_leave_attendance(employees, start_date):
+def get_employee_leave_attendance(employees, start_date, end_date=None):
     """
-    Returns a dict of employees and their corresponding attendance dates if it falls on or after the start date,
-    including dates from approved Annual Leave applications (from_date >= start_date).
+    Returns a dict of employees and the dates they are on leave from start_date onwards
+    (up to end_date when given): submitted On Leave attendance, and every day of an
+    approved Annual Leave application.
+
+    WI-005258: a leave is taken when it overlaps the range, not only when it starts inside
+    it. Selecting on from_date >= start_date missed a leave that was already running on
+    the first rostered day.
     """
     attendance_dict = {}
+    if not employees:
+        return attendance_dict
+
+    attendance_filters = {
+        "attendance_date": [">=", start_date],
+        "employee": ["IN", employees],
+        "docstatus": 1,
+        "status": "On Leave"
+    }
+    leave_filters = {
+        "employee": ["IN", employees],
+        "to_date": [">=", start_date],
+        "leave_type": "Annual Leave",
+        "status": "Approved",
+        "docstatus": 1
+    }
+    if end_date:
+        attendance_filters["attendance_date"] = ["between", [start_date, end_date]]
+        leave_filters["from_date"] = ["<=", end_date]
+
     # Get attendance marked as On Leave
     all_attendance = frappe.get_all(
         "Attendance",
-        {
-            "attendance_date": [">=", start_date],
-            "employee": ["IN", employees],
-            "docstatus": 1,
-            "status": "On Leave"
-        },
+        attendance_filters,
         ["attendance_date", "employee"]
     )
     for each in all_attendance:
         attendance_dict.setdefault(each.employee, []).append(each.attendance_date)
 
-    # Get approved Annual Leave applications with from_date >= start_date
+    # Get approved Annual Leave applications that overlap the range
     leave_applications = frappe.get_all(
         "Leave Application",
-        {
-            "employee": ["IN", employees],
-            "from_date": [">=", start_date],
-            "leave_type": "Annual Leave",
-            "status": "Approved"
-        },
+        leave_filters,
         ["employee", "from_date", "to_date"]
     )
     for leave in leave_applications:
@@ -877,6 +892,19 @@ def extreme_schedule(employees, shift, operations_role, otRoster, start_date, en
 		if new_employees:
 			employees = new_employees.copy()
 
+	# WI-005258: never write a schedule over approved leave. schedule_staff filters the
+	# leave days out, but the end_date rebuild above puts every date back, and Schedule
+	# Overtime, the mobile roster and reliever assignment never filtered at all. Doing it
+	# here covers every caller; the raw INSERT below skips the Employee Schedule controller.
+	employees, skipped_leave = drop_leave_dates(employees)
+	if skipped_leave:
+		frappe.msgprint(
+			leave_skipped_message(skipped_leave),
+			title=_("Not scheduled: approved leave"),
+			indicator="orange",
+		)
+	if not employees:
+		frappe.throw(_("Nothing was scheduled: every selected date is approved leave for the selected employees."))
 
 	# if keeps_days_off is checked
 	if cint(keep_days_off):
@@ -1178,6 +1206,84 @@ def extreme_schedule(employees, shift, operations_role, otRoster, start_date, en
 
 
 	frappe.enqueue(update_employee_shift, employees=list(employees_date_dict.keys()), shift=shift, owner=owner, creation=creation)
+
+
+def drop_leave_dates(employees):
+	"""Split the (employee, date) rows to roster into those free to work and those on leave.
+
+	Returns (rows to keep, {employee: [dates skipped]}). The kept rows are the same dicts,
+	in the same order, so any extra keys (day_off_ot) travel with them.
+	"""
+	rows = [row for row in employees if row.get("employee") and row.get("date")]
+	if not rows:
+		return employees, {}
+
+	dates = [getdate(row["date"]) for row in rows]
+	leave_days = get_employee_leave_attendance(
+		list({row["employee"] for row in rows}), min(dates), max(dates)
+	)
+	leave_days = {employee: {getdate(day) for day in days} for employee, days in leave_days.items()}
+
+	kept, skipped = [], defaultdict(list)
+	for row in employees:
+		day = getdate(row["date"]) if row.get("date") else None
+		if day and day in leave_days.get(row.get("employee"), ()):
+			skipped[row["employee"]].append(day)
+		else:
+			kept.append(row)
+
+	return kept, dict(skipped)
+
+
+def leave_skipped_message(skipped):
+	"""The dates left off the roster because of leave, per employee, with the leave that covers them."""
+	employees = list(skipped)
+	names = dict(frappe.get_all(
+		"Employee", filters={"name": ["in", employees]}, fields=["name", "employee_name"], as_list=True
+	))
+	all_days = [day for days in skipped.values() for day in days]
+	leaves = frappe.get_all(
+		"Leave Application",
+		filters={
+			"employee": ["in", employees],
+			"status": "Approved",
+			"docstatus": 1,
+			"from_date": ["<=", max(all_days)],
+			"to_date": [">=", min(all_days)],
+		},
+		fields=["name", "employee", "from_date", "to_date"],
+	)
+
+	lines = []
+	for employee, days in skipped.items():
+		days = sorted(set(days))
+		covering = sorted({
+			leave.name for leave in leaves
+			if leave.employee == employee
+			and any(getdate(leave.from_date) <= day <= getdate(leave.to_date) for day in days)
+		})
+		reason = ", ".join(covering) if covering else _("On Leave attendance")
+		lines.append(_("{0} ({1}): {2}, {3}").format(
+			frappe.bold(names.get(employee) or employee), employee, format_date_runs(days), reason
+		))
+
+	return _("These dates were not scheduled because the employee is on approved leave:") + "<br><br>" + "<br>".join(lines)
+
+
+def format_date_runs(days):
+	"""Sorted dates as runs: 27-12-2026 to 31-12-2026, 03-01-2027."""
+	runs = []
+	for day in days:
+		if runs and date_diff(day, runs[-1][1]) == 1:
+			runs[-1][1] = day
+		else:
+			runs.append([day, day])
+
+	fmt = lambda d: d.strftime("%d-%m-%Y")
+	return ", ".join(
+		fmt(start) if start == end else _("{0} to {1}").format(fmt(start), fmt(end))
+		for start, end in runs
+	)
 
 
 def validate_overfilled_post(date_list_str, operations_shift_name, operations_role):
@@ -3402,4 +3508,4 @@ def get_relievers_query(doctype, txt, searchfield, start, page_len, filters):
 			tag = "Day Off Reliever"
 		final_results.append((res.name, res.employee_name, tag))
 		
-	return final_results
+	return final_results
