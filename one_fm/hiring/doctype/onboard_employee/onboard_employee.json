@@ -6,8 +6,6 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
-  "progress_section",
-  "progress_html",
   "onboarding_section",
   "job_offer",
   "job_applicant",
@@ -661,17 +659,6 @@
    "fieldname": "onboarding_section",
    "fieldtype": "Section Break",
    "label": "Onboarding"
-  },
-  {
-   "collapsible": 1,
-   "fieldname": "progress_section",
-   "fieldtype": "Section Break",
-   "label": "Progress"
-  },
-  {
-   "fieldname": "progress_html",
-   "fieldtype": "HTML",
-   "label": "Progress HTML"
   },
   {
    "allow_on_submit": 1,
@@ -1593,8 +1580,29 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
- "links": [],
- "modified": "2026-12-04 12:00:00.000000",
+ "links": [
+  {
+   "link_doctype": "Work Contract",
+   "link_fieldname": "onboard_employee"
+  },
+  {
+   "link_doctype": "Duty Commencement",
+   "link_fieldname": "onboard_employee"
+  },
+  {
+   "link_doctype": "Employee ID",
+   "link_fieldname": "onboard_employee"
+  },
+  {
+   "link_doctype": "Bank Account",
+   "link_fieldname": "onboard_employee"
+  },
+  {
+   "link_doctype": "Candidate Orientation",
+   "link_fieldname": "onboard_employee"
+  }
+ ],
+ "modified": "2026-12-08 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Hiring",
  "name": "Onboard Employee",
