@@ -146,8 +146,9 @@
   },
   {
    "fieldname": "workflow_state",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
    "label": "Workflow State",
+   "options": "Workflow State",
    "read_only": 1,
    "no_copy": 1
   },
@@ -233,7 +234,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-04 12:00:00.000000",
+ "modified": "2026-12-08 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "one_fm",
  "name": "Employee Resignation Date Adjustment",
