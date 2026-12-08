@@ -385,8 +385,12 @@ def create_checkin(shift_permission):
 		employee_checkin.shift_type = shift_assignment.shift_type
 		employee_checkin.shift_actual_start = shift_assignment.start_datetime
 		employee_checkin.shift_actual_end = shift_assignment.end_datetime
+		employee_checkin.actual_time = shift_assignment.start_datetime if employee_checkin.log_type == "IN" else shift_assignment.end_datetime
+		# Back-dated during the insert itself (see EmployeeCheckinOverride.before_insert), not with
+		# db_set afterwards: after_insert commits and queues after_insert_background, which updates
+		# this same row from a worker, and a later db_set re-reads the row FOR UPDATE and fails with
+		# "Record has changed since last read" (MariaDB 1020) whenever the worker gets there first.
+		employee_checkin.flags.backdated_creation = str(shift_assignment.start_datetime)+'.000000' if employee_checkin.log_type == "IN" else str(shift_assignment.end_datetime)+'.999999'
 		employee_checkin.flags.ignore_validate = True
 		employee_checkin.save(ignore_permissions=True)
-		employee_checkin.db_set('creation', str(shift_assignment.start_datetime)+'.000000' if employee_checkin.log_type == "IN" else str(shift_assignment.end_datetime)+'.999999')
-		employee_checkin.db_set('actual_time', shift_assignment.start_datetime if employee_checkin.log_type == "IN" else shift_assignment.end_datetime)
 		frappe.db.commit()

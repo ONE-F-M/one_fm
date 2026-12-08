@@ -266,6 +266,56 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		self.assertEqual((doc.workflow_state, doc.docstatus), ("Approved", 1))
 		self.assertEqual([employee for employee, _ in _pushes(self.enqueue)], [self.fx.employee])
 
+	def test_approve_backdates_the_checkin_without_writing_it_again(self):
+		# after_insert commits the check-in and queues a worker that updates the same row, so a
+		# db_set after the insert re-reads it FOR UPDATE and fails with MariaDB 1020 when the
+		# worker wins. The back-dated creation and actual_time must go in with the insert.
+		from one_fm.overrides.employee_checkin import EmployeeCheckinOverride
+
+		frappe.db.delete("Employee Checkin", {"shift_assignment": self.fx.shift_assignment})
+		name = self._create().data["name"]
+		with (
+			self.set_user(APPROVER),
+			patch.object(EmployeeCheckinOverride, "db_set", side_effect=AssertionError("check-in rewritten")),
+		):
+			result = _call(api.approve_shift_permission, name)
+		self.assertEqual(result.status_code, 200, result.get("error"))
+
+		checkin = frappe.db.get_value(
+			"Employee Checkin", {"shift_permission": name}, ["log_type", "time", "creation", "actual_time"], as_dict=True
+		)
+		self.assertTrue(checkin, "the approval must create the check-in")
+		start = frappe.db.get_value("Shift Assignment", self.fx.shift_assignment, "start_datetime")
+		self.assertEqual((checkin.log_type, checkin.time, checkin.actual_time), ("IN", start, start))
+		self.assertEqual(checkin.creation, start)
+
+	def test_failed_write_after_a_commit_reports_the_real_error(self):
+		# The Approve side effects commit, which releases the savepoint; rolling back to it then
+		# raised "SAVEPOINT does not exist" (1305) and the app got a 500 instead of the error.
+		real_rollback = frappe.db.rollback
+		full_rollbacks = []
+
+		def rollback(*, save_point=None):
+			if save_point:
+				return real_rollback(save_point=save_point)
+			# Do not end the test transaction; record that a full rollback was asked for.
+			full_rollbacks.append(True)
+
+		def commit_then_fail(doc, action):
+			frappe.db.release_savepoint(api.SAVEPOINT)
+			raise frappe.ValidationError("failed after a commit")
+
+		name = self._create().data["name"]
+		with (
+			self.set_user(APPROVER),
+			patch.object(frappe.db, "rollback", side_effect=rollback),
+			patch.object(api, "apply_workflow", side_effect=commit_then_fail),
+		):
+			result = _call(api.approve_shift_permission, name)
+		self.assertEqual(result.status_code, 400, result.get("error"))
+		self.assertIn("failed after a commit", result.error)
+		self.assertEqual(full_rollbacks, [True])
+
 	def test_approver_rejects_and_cannot_act_twice(self):
 		name = self._create().data["name"]
 		with self.set_user(APPROVER):

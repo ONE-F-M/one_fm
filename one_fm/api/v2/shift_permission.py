@@ -66,6 +66,22 @@ def _error(error: Exception) -> dict:
 	return response("Internal Server Error", 500, None, _("Something went wrong. Please try again."))
 
 
+def _undo_failed_write() -> None:
+	"""Roll back to SAVEPOINT after a failed write, so the caller's original error is the
+	one reported.
+
+	The savepoint can be gone by then: the Approve side effects commit on their own (the
+	check-in correction in the Shift Permission controller, and Employee Checkin after_insert),
+	and a deadlock rolls the whole transaction back. Either releases the savepoint, and
+	rolling back to it then fails with "SAVEPOINT does not exist" (MariaDB 1305), hiding the
+	real error. In that case roll back what is left of the transaction instead; whatever was
+	committed before the failure cannot be undone from here either way."""
+	try:
+		frappe.db.rollback(save_point=SAVEPOINT)
+	except Exception:
+		frappe.db.rollback()
+
+
 def _session_employee() -> frappe._dict:
 	employee = frappe.db.get_value(
 		"Employee",
@@ -202,7 +218,7 @@ def create_shift_permission(
 			doc.insert()
 			doc = apply_workflow(doc, SUBMIT_ACTION)
 		except Exception:
-			frappe.db.rollback(save_point=SAVEPOINT)
+			_undo_failed_write()
 			raise
 		return response(
 			"Success",
@@ -302,7 +318,7 @@ def _act(name: str, action: str) -> dict:
 	try:
 		doc = apply_workflow(doc, action)
 	except Exception:
-		frappe.db.rollback(save_point=SAVEPOINT)
+		_undo_failed_write()
 		raise
 	return response("Success", 200, {"name": doc.name, "workflow_state": doc.workflow_state})
 
