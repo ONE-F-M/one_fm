@@ -297,6 +297,8 @@ one_fm.patches.v15_0.drop_absence_case_workflow_state_custom_field #2026-10-05 W
 one_fm.patches.v15_0.drop_temporary_deployment_workflow_state_custom_field
 one_fm.patches.v15_0.rename_attendance_amendment_to_attendance_approval
 one_fm.patches.v15_0.clean_employee_record_update_request_current_base_salary #2026-11-19 not null
+one_fm.patches.v15_0.remap_removed_pmr_reasons
+one_fm.patches.v15_0.seed_manpower_request_reason_options
 [post_model_sync]
 one_fm.patches.v15_0.process_task_for_wiki_employee_task
 one_fm.patches.v15_0.retire_remind_annual_leave_employees_to_helpdesk_user #2026-11-29
