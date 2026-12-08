@@ -308,8 +308,8 @@ class TestProjectManpowerRequest(FrappeTestCase):
 				getattr(self, n)()
 				out.append(n + " ok")
 			except Exception as e:
-				frames = [f"{f.filename.split('apps/')[-1]}:{f.lineno}:{f.name}" for f in traceback.extract_tb(e.__traceback__) if "site-packages" not in f.filename]
-				out.append(f"{n} {type(e).__name__}: {str(e)[:100]} @ " + " > ".join(frames[-3:]))
+				frames = [f"{f.filename.split('apps/')[-1]}:{f.lineno}:{f.name}" for f in traceback.extract_tb(e.__traceback__) if "site-packages" not in f.filename and "frappe/database" not in f.filename and "query_builder" not in f.filename]
+				out.append(f"{n[:40]} @ " + " > ".join(frames[-4:]))
 		self.fail("DEBUG " + " || ".join(out))
 
 	# --- An employee can close only one PMR (HD-1958022) ---
