@@ -17,9 +17,11 @@ class TestProjectManpowerRequest(FrappeTestCase):
 				"doctype": "Project",
 				"project_name": "Test Project"
 			})
-			# Project requires a Company, which a bare test site may not have
-			project_doc.flags.ignore_mandatory = True
-			project_doc.insert(ignore_permissions=True)
+			# A bare test site has no Company, and the Project on_update hooks
+			# fail there, so write the row directly: only its name is needed.
+			project_doc.name = project_doc.project_name
+			project_doc.set_user_and_timestamp()
+			project_doc.db_insert()
 			project = project_doc.name
 
 		self.pmr = frappe.get_doc({
@@ -296,21 +298,6 @@ class TestProjectManpowerRequest(FrappeTestCase):
 		self.pmr.ojt_days = 5
 		self.pmr.save()
 		self.assertIsNone(self.pmr.actual_recruiters_deployment_date)
-
-	def test_zz_debug(self):  # TEMP DEBUG
-		import traceback
-		out = []
-		names = [n for n in dir(self) if n.startswith("test_") and n != "test_zz_debug"]
-		for n in names:
-			try:
-				frappe.db.rollback()
-				self.setUp()
-				getattr(self, n)()
-				out.append(n + " ok")
-			except Exception as e:
-				frames = [f"{f.filename.split('apps/')[-1]}:{f.lineno}:{f.name}" for f in traceback.extract_tb(e.__traceback__) if "site-packages" not in f.filename and "frappe/database" not in f.filename and "query_builder" not in f.filename]
-				out.append(f"{n[:40]} @ " + " > ".join(frames[-4:]))
-		self.fail("DEBUG " + " || ".join(out))
 
 	# --- An employee can close only one PMR (HD-1958022) ---
 	# The checks only compare employee IDs, and a bare test site may have no
