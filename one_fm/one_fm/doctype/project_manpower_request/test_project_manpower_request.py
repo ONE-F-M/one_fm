@@ -300,10 +300,13 @@ class TestProjectManpowerRequest(FrappeTestCase):
 	def test_zz_debug(self):  # TEMP DEBUG
 		import traceback
 		out = []
-		for fn in (self._make_second_pmr, lambda: self._link_employee(self._make_second_pmr(), "TEST-EMP-X")):
+		names = [n for n in dir(self) if n.startswith("test_") and n != "test_zz_debug"]
+		for n in names:
 			try:
-				fn()
-				out.append("ok")
+				frappe.db.rollback()
+				self.setUp()
+				getattr(self, n)()
+				out.append(n + " ok")
 			except Exception as e:
 				frames = [f"{f.filename.split('apps/')[-1]}:{f.lineno}:{f.name}" for f in traceback.extract_tb(e.__traceback__) if "site-packages" not in f.filename]
 				out.append(f"{type(e).__name__}: {str(e)[:200]} @ " + " > ".join(frames[-8:]))
