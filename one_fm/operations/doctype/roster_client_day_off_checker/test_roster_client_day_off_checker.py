@@ -8,6 +8,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.operations.doctype.roster_client_day_off_checker.roster_client_day_off_checker import (
+	check_roster_client_day_off,
 	create_or_update_cdo_checker,
 	get_client_post_off_counts,
 	get_take_action_data,
@@ -184,7 +185,7 @@ class TestClientPostOffExclusion(FrappeTestCase):
 		return create, log_error
 
 	def _counts_raised(self, create):
-		return {call.args[0].name: call.args[4] for call in create.call_args_list}
+		return {call.args[0].name: call.args[3] for call in create.call_args_list}
 
 	def test_no_checker_when_both_days_are_client_post_off(self):
 		# AC1: HR-EMP-00159, Client Day Off Sat 12 and Sat 19, post Client Post Off both days
@@ -207,7 +208,7 @@ class TestClientPostOffExclusion(FrappeTestCase):
 		args = create.call_args.args
 		self.assertEqual(args[1], date(2026, 12, 6))
 		self.assertEqual(args[2], date(2026, 12, 19))
-		self.assertEqual(args[5] if len(args) > 5 else args[3], args[3])
+		self.assertEqual(args[4], date(2026, 12, 9))
 
 	def test_client_post_off_days_do_not_count_toward_the_limit(self):
 		# AC3: 2 on Client Post Off days + 1 on a Planned day counts as 1, so no checker
