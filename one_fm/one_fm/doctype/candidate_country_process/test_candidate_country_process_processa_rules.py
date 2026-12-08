@@ -13,6 +13,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from one_fm.one_fm.doctype.candidate_country_process.candidate_country_process import apply_ccp_outcome
 
 RULES = "CCP - Rules"
 RECRUITER_ACTION = "CCP v4 - Apply Recruiter Action"
@@ -162,6 +163,11 @@ def run(script_name, doc, **task_data):
 
 
 def make_tracker(status="In Process", **values):
+	# Imported here: that module imports this one.
+	from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process import (
+		make_agency_country_process,
+	)
+
 	doc = frappe.get_doc(
 		{
 			"doctype": "Candidate Country Process",
@@ -177,25 +183,6 @@ def make_tracker(status="In Process", **values):
 	)
 	doc.update(values)
 	return doc.insert()
-
-
-def make_agency_country_process():
-	agency = (
-		frappe.db.get_value("Agency", {"agency": "_Test CCP Rules Agency"})
-		or frappe.get_doc(
-			{
-				"doctype": "Agency",
-				"agency": "_Test CCP Rules Agency",
-				"country": frappe.db.get_value("Country", {}, "name"),
-				"company_number": "1",
-				"license_no": "1",
-				"license_validity_date": "2030-01-01",
-			}
-		)
-		.insert()
-		.name
-	)
-	return frappe.get_doc({"doctype": "Agency Country Process", "agency": agency}).insert().name
 
 
 class TestSiteScripts(FrappeTestCase):
@@ -255,18 +242,29 @@ class TestCCPRules(FrappeTestCase):
 			visa_request = frappe.new_doc("Visa Request")
 			visa_request.update({"name": "_Test CCP VR", "candidate_country_process": ccp.name})
 			visa_request.db_insert()
-			self.assertEqual(rules_namespace()["ccp_outcome"](ccp.name), "Visa Cancelled")
+			self.assertEqual(apply_ccp_outcome(ccp.name), "Visa Cancelled")
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "Visa Cancelled")
 
 	def test_latest_rejected_pcc_gives_pcc_failed(self):
 		ccp = make_tracker()
 		frappe.get_doc(
 			{"doctype": "PCC Clearance", "candidate_country_process": ccp.name, "status": "Rejected"}
 		).insert()
-		self.assertEqual(rules_namespace()["ccp_outcome"](ccp.name), "PCC Failed")
+		self.assertEqual(apply_ccp_outcome(ccp.name), "PCC Failed")
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "PCC Failed")
 
 	def test_no_outcome_leaves_the_tracker(self):
 		ccp = make_tracker()
-		self.assertIsNone(rules_namespace()["ccp_outcome"](ccp.name))
+		self.assertIsNone(apply_ccp_outcome(ccp.name))
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "In Process")
+
+	def test_a_closed_tracker_keeps_its_status(self):
+		ccp = make_tracker(status="Joined")
+		frappe.get_doc(
+			{"doctype": "PCC Clearance", "candidate_country_process": ccp.name, "status": "Rejected"}
+		).insert()
+		self.assertEqual(apply_ccp_outcome(ccp.name), "PCC Failed")
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "Joined")
 
 	def test_a_save_without_the_script_throws(self):
 		frappe.db.delete("Server Script", {"name": RULES})
