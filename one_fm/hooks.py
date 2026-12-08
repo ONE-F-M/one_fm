@@ -926,16 +926,26 @@ override_doctype_dashboards = {
 required_apps = ['frappe', 'erpnext']
 
 # jinja env
+#
+# Only the "jinja" hook is loaded into the template environment.
+# frappe.utils.jinja.get_jinja_hooks() reads frappe.get_hooks("jinja") and nothing
+# else, so the "jenv" block further down has not been loaded since v13 and is kept
+# only as a record of intent. Register template helpers here, not there.
+#
+# A module entry exports every function in that module under its own __name__; a
+# function entry exports just that function. Aliases are not honoured either way.
 jinja = {
 		"methods": [
-			"one_fm.jinja.print_format.methods"
+			"one_fm.jinja.print_format.methods",
+			# The Employee ID QR helper, so print formats and the digital ID card can
+			# build a QR ad hoc instead of relying on the stored image link.
+			"one_fm.qr_code_generator.get_qr_code",
 		]
 		}
 
 jenv = {
     "methods": [
         "pf:one_fm.jinja.print_format.methods.pf",
-        "get_qrcode:one_fm.qr_code_generator.get_qrcode",
         # WI-001700: the Attendance Report print format is a per-employee day grid
         # grouped by Sale Item, which cannot be built from the document's child tables.
         "pow_attendance_report:one_fm.jinja.print_format.methods.pow_attendance_report",
