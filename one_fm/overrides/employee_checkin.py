@@ -142,6 +142,10 @@ class EmployeeCheckinOverride(EmployeeCheckin):
 			)
 	def before_insert(self):
 		self.date = str(self.time).split(' ')[0]
+		# Frappe stamps creation with now() just before before_insert; a check-in made for a
+		# past shift (Shift Permission create_checkin) keeps the shift time instead.
+		if self.flags.backdated_creation:
+			self.creation = self.flags.backdated_creation
 		if self.shift_permission:
 			sp = frappe.get_doc("Shift Permission", self.shift_permission, ignore_permissions=True)
 			sa = frappe.get_doc("Shift Assignment", sp.assigned_shift, ignore_permissions=True)
