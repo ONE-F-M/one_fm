@@ -49,8 +49,14 @@ class TestRemoveEmployeeDailyActionCustomFields(FrappeTestCase):
 		frappe.clear_cache(doctype=DOCTYPE)
 
 		# The department_code column is normally created by the Custom Field; add it here.
-		if not frappe.db.has_column(DOCTYPE, "department_code"):
+		if not self.has_column("department_code"):
 			frappe.db.sql_ddl("ALTER TABLE `tabEmployee Daily Action` ADD COLUMN `department_code` varchar(140)")
+		# Raw DDL does not refresh Frappe's cached column list, which has_column() reads.
+		cache = frappe.cache() if callable(frappe.cache) else frappe.cache
+		for key in ("tabEmployee Daily Action", DOCTYPE):
+			cache.hdel("table_columns", key)
+		frappe.clear_cache(doctype=DOCTYPE)
+		self.assertTrue(frappe.db.has_column(DOCTYPE, "department_code"))
 
 		# Insert directly so required fields and links on the doctype do not get in the way.
 		row = frappe.new_doc(DOCTYPE)
