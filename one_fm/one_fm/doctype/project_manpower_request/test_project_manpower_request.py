@@ -297,6 +297,18 @@ class TestProjectManpowerRequest(FrappeTestCase):
 		self.pmr.save()
 		self.assertIsNone(self.pmr.actual_recruiters_deployment_date)
 
+	def test_zz_debug(self):  # TEMP DEBUG
+		import traceback
+		out = []
+		for fn in (self._make_second_pmr, lambda: self._link_employee(self._make_second_pmr(), "TEST-EMP-X")):
+			try:
+				fn()
+				out.append("ok")
+			except Exception as e:
+				frames = [f"{f.filename.split('apps/')[-1]}:{f.lineno}:{f.name}" for f in traceback.extract_tb(e.__traceback__) if "site-packages" not in f.filename]
+				out.append(f"{type(e).__name__}: {str(e)[:200]} @ " + " > ".join(frames[-8:]))
+		self.fail("DEBUG " + " || ".join(out))
+
 	# --- An employee can close only one PMR (HD-1958022) ---
 	# The checks only compare employee IDs, and a bare test site may have no
 	# Employee records, so these tests use made-up IDs and skip link validation.
