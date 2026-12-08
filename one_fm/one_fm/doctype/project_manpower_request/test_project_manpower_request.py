@@ -17,6 +17,8 @@ class TestProjectManpowerRequest(FrappeTestCase):
 				"doctype": "Project",
 				"project_name": "Test Project"
 			})
+			# Project requires a Company, which a bare test site may not have
+			project_doc.flags.ignore_mandatory = True
 			project_doc.insert(ignore_permissions=True)
 			project = project_doc.name
 
