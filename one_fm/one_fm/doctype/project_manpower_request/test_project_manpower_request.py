@@ -297,26 +297,13 @@ class TestProjectManpowerRequest(FrappeTestCase):
 		self.pmr.save()
 		self.assertIsNone(self.pmr.actual_recruiters_deployment_date)
 
-	def test_zz_debug(self):  # TEMP DEBUG
-		import traceback
-		out = []
-		emps = frappe.get_all("Employee", filters={"status": "Active"}, pluck="name", limit=3)
-		out.append(f"emps={emps}")
-		try:
-			b = self._make_second_pmr()
-			if emps:
-				self._link_employee(b, emps[0])
-		except Exception:
-			out.append(" | ".join(l.strip().replace("\n", " ") for l in traceback.format_exc().splitlines() if "frappe-bench/env" not in l and "site-packages" not in l)[-1500:])
-		self.fail("DEBUG " + " || ".join(out))
-
 	# --- An employee can close only one PMR (HD-1958022) ---
+	# The checks only compare employee IDs, and a bare test site may have no
+	# Employee records, so these tests use made-up IDs and skip link validation.
 
 	def _active_employees(self, count=1):
-		employees = frappe.get_all("Employee", filters={"status": "Active"}, pluck="name", limit=count)
-		if len(employees) < count:
-			self.skipTest("Not enough Active Employee records to test employee linking")
-		return employees
+		suffix = frappe.generate_hash(length=6)
+		return [f"TEST-EMP-{suffix}-{i}" for i in range(count)]
 
 	def _make_second_pmr(self):
 		pmr = frappe.get_doc({
@@ -328,16 +315,19 @@ class TestProjectManpowerRequest(FrappeTestCase):
 			"project_allocation": self.pmr.project_allocation,
 		})
 		pmr.flags.ignore_mandatory = True
+		pmr.flags.ignore_links = True
 		pmr.insert(ignore_permissions=True)
 		return pmr
 
 	def _link_employee(self, pmr, employee):
+		pmr.flags.ignore_links = True
 		pmr.append("fulfilled_by_employees", {"employee": employee})
 		pmr.save(ignore_permissions=True)
 
 	def _reload_pmr(self, name):
 		pmr = frappe.get_doc("Project Manpower Request", name)
 		pmr.flags.ignore_mandatory = True
+		pmr.flags.ignore_links = True
 		return pmr
 
 	def _insert_child_row(self, pmr_name, employee, docstatus=0):
@@ -360,6 +350,7 @@ class TestProjectManpowerRequest(FrappeTestCase):
 
 	def test_same_employee_twice_in_one_pmr_blocked(self):
 		employee = self._active_employees()[0]
+		self.pmr.flags.ignore_links = True
 		self.pmr.append("fulfilled_by_employees", {"employee": employee})
 		self.pmr.append("fulfilled_by_employees", {"employee": employee})
 
@@ -372,6 +363,7 @@ class TestProjectManpowerRequest(FrappeTestCase):
 		pmr_b = self._make_second_pmr()
 		self._link_employee(pmr_b, employee)
 
+		self.pmr.flags.ignore_links = True
 		self.pmr.append("fulfilled_by_employees", {"employee": employee})
 		with self.assertRaises(frappe.ValidationError) as context:
 			self.pmr.save(ignore_permissions=True)
