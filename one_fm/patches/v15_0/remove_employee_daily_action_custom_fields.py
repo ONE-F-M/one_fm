@@ -16,5 +16,9 @@ def execute():
 	# Only department_code is dropped. The workflow_state column is a standard field and is kept.
 	if frappe.db.has_column("Employee Daily Action", "department_code"):
 		frappe.db.sql_ddl("ALTER TABLE `tabEmployee Daily Action` DROP COLUMN `department_code`")
+		# Raw DDL does not refresh Frappe's cached column list, which has_column() reads.
+		cache = frappe.cache() if callable(frappe.cache) else frappe.cache
+		for key in ("tabEmployee Daily Action", "Employee Daily Action"):
+			cache.hdel("table_columns", key)
 
 	frappe.clear_cache(doctype="Employee Daily Action")
