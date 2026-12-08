@@ -157,3 +157,49 @@ class TestPenaltyIssuer(FrappeTestCase):
 		issuance = make_penalty_issuance(issuing_employee=employee)
 		issuance.run_method("before_insert")
 		self.assertEqual(issuance.issuing_employee, employee)
+
+
+class TestPenaltyIssuanceVisibility(FrappeTestCase):
+	"""Who sees which Penalty Issuance in the list (HD Ticket 1969733)."""
+
+	USER = "issuer@example.com"
+	MODULE = "one_fm.legal.doctype.penalty_issuance.penalty_issuance"
+
+	def conditions_for(self, roles, employee="HR-EMP-TEST"):
+		from one_fm.legal.doctype.penalty_issuance.penalty_issuance import get_permission_query_conditions
+
+		with patch(f"{self.MODULE}.frappe.get_roles", return_value=roles), patch(
+			f"{self.MODULE}.frappe.db.get_value", return_value=employee
+		):
+			return get_permission_query_conditions(self.USER)
+
+	def access_for(self, roles):
+		from one_fm.legal.doctype.penalty_issuance.penalty_issuance import has_permission
+
+		with patch(f"{self.MODULE}.frappe.get_roles", return_value=roles):
+			return has_permission(doc=None, ptype="read", user=self.USER)
+
+	def test_issuer_sees_only_own_penalties(self):
+		condition = self.conditions_for(["Penalty Issuer", "Shift Supervisor", "Operations Manager"])
+		self.assertIn("`tabPenalty Issuance`.`issuing_employee`", condition)
+		self.assertIn("'HR-EMP-TEST'", condition)
+
+	def test_legal_user_with_issuer_role_sees_all(self):
+		self.assertEqual(self.conditions_for(["Penalty Issuer", "Legal User"]), "")
+
+	def test_legal_manager_sees_all(self):
+		self.assertEqual(self.conditions_for(["Penalty Issuer", "Legal Manager"]), "")
+
+	def test_issuer_without_employee_sees_nothing(self):
+		self.assertIn("= ''", self.conditions_for(["Penalty Issuer"], employee=None))
+
+	def test_employee_name_is_escaped(self):
+		payload = "x' or '1'='1"
+		condition = self.conditions_for(["Penalty Issuer"], employee=payload)
+		self.assertTrue(condition.endswith(frappe.db.escape(payload)))
+
+	def test_legal_user_recipient_is_not_denied(self):
+		self.assertTrue(self.access_for(["Penalty Recipient", "Legal User"]))
+
+	def test_plain_recipient_is_denied(self):
+		self.assertFalse(self.access_for(["Penalty Recipient"]))
