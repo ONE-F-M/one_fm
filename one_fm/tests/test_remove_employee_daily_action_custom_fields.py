@@ -33,13 +33,16 @@ class TestRemoveEmployeeDailyActionCustomFields(FrappeTestCase):
 
 	def test_patch_removes_custom_fields_and_keeps_workflow_state(self):
 		for fieldname, values in CUSTOM_FIELDS.items():
-			frappe.get_doc(
+			# Insert directly: Custom Field validation refuses workflow_state because it is
+			# already a standard field, which is exactly how the BA site got into this state.
+			custom_field = frappe.get_doc(
 				{"doctype": "Custom Field", "dt": DOCTYPE, "fieldname": fieldname, **values}
-			).insert(ignore_permissions=True)
+			)
+			custom_field.name = f"{DOCTYPE}-{fieldname}"
+			custom_field.db_insert()
 		frappe.clear_cache(doctype=DOCTYPE)
 
-		# The department_code column is created by the Custom Field; make sure it exists
-		# even if the sandbox did not add it.
+		# The department_code column is normally created by the Custom Field; add it here.
 		if not frappe.db.has_column(DOCTYPE, "department_code"):
 			frappe.db.sql_ddl("ALTER TABLE `tabEmployee Daily Action` ADD COLUMN `department_code` varchar(140)")
 
