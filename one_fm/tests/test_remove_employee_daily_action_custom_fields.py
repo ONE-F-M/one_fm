@@ -23,6 +23,12 @@ class TestRemoveEmployeeDailyActionCustomFields(FrappeTestCase):
 	def tearDown(self):
 		self.cleanup()
 
+	@staticmethod
+	def has_column(fieldname):
+		# Read the live table definition so a stale column cache cannot hide the result.
+		columns = frappe.db.sql("SHOW COLUMNS FROM `tabEmployee Daily Action`", pluck="Field")
+		return fieldname in columns
+
 	def cleanup(self):
 		frappe.db.delete(DOCTYPE, {"name": self.row_name})
 		for fieldname in CUSTOM_FIELDS:
@@ -59,12 +65,12 @@ class TestRemoveEmployeeDailyActionCustomFields(FrappeTestCase):
 
 		for fieldname in CUSTOM_FIELDS:
 			self.assertFalse(frappe.db.exists("Custom Field", f"{DOCTYPE}-{fieldname}"))
-		self.assertFalse(frappe.db.has_column(DOCTYPE, "department_code"))
-		self.assertTrue(frappe.db.has_column(DOCTYPE, "workflow_state"))
+		self.assertFalse(self.has_column("department_code"), "department_code column still exists")
+		self.assertTrue(self.has_column("workflow_state"))
 		self.assertEqual(frappe.db.get_value(DOCTYPE, self.row_name, "workflow_state"), "Draft")
 
 		# Second run (a site without the Custom Fields) must do nothing and raise nothing.
 		execute()
-		self.assertFalse(frappe.db.has_column(DOCTYPE, "department_code"))
-		self.assertTrue(frappe.db.has_column(DOCTYPE, "workflow_state"))
+		self.assertFalse(self.has_column("department_code"))
+		self.assertTrue(self.has_column("workflow_state"))
 		self.assertEqual(frappe.db.get_value(DOCTYPE, self.row_name, "workflow_state"), "Draft")
