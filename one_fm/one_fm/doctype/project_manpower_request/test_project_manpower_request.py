@@ -297,6 +297,19 @@ class TestProjectManpowerRequest(FrappeTestCase):
 		self.pmr.save()
 		self.assertIsNone(self.pmr.actual_recruiters_deployment_date)
 
+	def test_zz_debug(self):  # TEMP DEBUG
+		import traceback
+		out = []
+		emps = frappe.get_all("Employee", filters={"status": "Active"}, pluck="name", limit=3)
+		out.append(f"emps={emps}")
+		try:
+			b = self._make_second_pmr()
+			if emps:
+				self._link_employee(b, emps[0])
+		except Exception:
+			out.append(" | ".join(l.strip().replace("\n", " ") for l in traceback.format_exc().splitlines() if "frappe-bench/env" not in l and "site-packages" not in l)[-1500:])
+		self.fail("DEBUG " + " || ".join(out))
+
 	# --- An employee can close only one PMR (HD-1958022) ---
 
 	def _active_employees(self, count=1):
