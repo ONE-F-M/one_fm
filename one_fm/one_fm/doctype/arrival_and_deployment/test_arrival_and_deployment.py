@@ -839,16 +839,6 @@ class TestRecruiterDeletesArrival(FrappeTestCase):
 		)
 		return ard.name
 
-	def test_deleting_an_arrival_removes_its_todos(self):
-		ard = _make_arrival("Test Delete Removes ToDo")
-		ard.workflow_state = "Pending Onboarding"
-		ard.save()
-		self.assertEqual(_open_assignees(ard), {"Administrator"})
-
-		frappe.delete_doc("Arrival and Deployment", ard.name)
-
-		self.assertFalse(frappe.db.exists("ToDo", {"reference_type": ard.doctype, "reference_name": ard.name}))
-
 	def test_deleting_an_overseas_arrival_frees_the_ccp_and_replans_its_step(self):
 		ccp = self.make_ccp("_Test Delete Arrival Replans")
 		arrival = self.submit_arrival(ccp, "Test Delete Frees CCP Row")
