@@ -13,13 +13,13 @@ from frappe.tests.utils import FrappeTestCase
 
 from one_fm.api.v1 import configuration
 
-TEST_USER = "wi4913.app.service@example.com"
-TEST_EMPLOYEE = "WI4913-EMP"
-GROUP_ON = "WI4913 Group On"
-GROUP_OFF = "WI4913 Group Off"
-SERVICE_A = "WI4913 Service A"
-SERVICE_B = "WI4913 Service B"
-SERVICE_C = "WI4913 Service C"
+TEST_USER = "inactive.app.service.test@example.com"
+TEST_EMPLOYEE = "TEST-INACTIVE-SVC-EMP"
+GROUP_ON = "Test Inactive Group On"
+GROUP_OFF = "Test Inactive Group Off"
+SERVICE_A = "Test Inactive Service A"
+SERVICE_B = "Test Inactive Service B"
+SERVICE_C = "Test Inactive Service C"
 
 
 class TestInactiveAppServices(FrappeTestCase):
@@ -60,7 +60,7 @@ class TestInactiveAppServices(FrappeTestCase):
 
 		if not frappe.db.exists("User", TEST_USER):
 			frappe.get_doc(
-				{"doctype": "User", "email": TEST_USER, "first_name": "WI4913", "send_welcome_email": 0}
+				{"doctype": "User", "email": TEST_USER, "first_name": "Inactive Service Test", "send_welcome_email": 0}
 			).insert(ignore_permissions=True)
 
 		self.addCleanup(self._remove_test_data)
