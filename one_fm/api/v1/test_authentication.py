@@ -6,6 +6,7 @@ from werkzeug.wrappers import Request
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils.password import update_password
 
 from one_fm.api.v1 import authentication
 from one_fm.api.v1.authentication import forgot_password
@@ -109,7 +110,7 @@ class TestForgotPasswordLimit(FrappeTestCase):
 
 LOGIN_EMPLOYEE_ID = "TEST-LOGIN-001"
 LOGIN_USER = "test_login_one@example.com"
-LOGIN_PASSWORD = "Tr0ub4dor&3-onefm-test"
+LOGIN_PASSWORD = f"{frappe.generate_hash(length=16)}Aa1!"
 
 _real_db_get_value = frappe.db.get_value
 
@@ -141,8 +142,8 @@ class TestUserLoginInProcessToken(FrappeTestCase):
 				"email": LOGIN_USER,
 				"first_name": "Test Login",
 				"send_welcome_email": 0,
-				"new_password": LOGIN_PASSWORD,
 			}).insert()
+		update_password(LOGIN_USER, LOGIN_PASSWORD)
 		if not frappe.db.exists("OAuth Client", {"app_name": "OneFM"}):
 			oauth_client = frappe.get_doc({
 				"doctype": "OAuth Client",
@@ -238,7 +239,7 @@ class TestUserLoginInProcessToken(FrappeTestCase):
 		self.post.assert_not_called()
 
 	def test_wrong_password_returns_401_and_creates_no_token(self):
-		result = self.login(password="definitely-not-the-password")
+		result = self.login(password=frappe.generate_hash(length=16))
 
 		self.assertEqual(result["status_code"], 401)
 		self.assertEqual(result["error_code"], "INVALID_CREDENTIALS")

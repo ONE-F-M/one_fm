@@ -666,7 +666,7 @@ def set_password(employee_user_id, new_password):
 		return response("Error", 500, {}, str(e))
 
 @frappe.whitelist(allow_guest=True)
-def user_login(employee_id, password):
+def user_login(employee_id: str, password: str):
 	try:
 		if not employee_id:
 			return response(_("Missing Employee ID"), 400, None,
@@ -703,8 +703,6 @@ def user_login(employee_id, password):
 			'password': password
 		}
 
-		# Issue the token in this request instead of calling the site's own endpoint over
-		# HTTP, which held a second worker while this one waited.
 		from frappe.integrations.oauth2 import get_oauth_server
 		_headers, body, token_status = get_oauth_server().create_token_response(
 			"/api/method/frappe.integrations.oauth2.get_token", "POST", urlencode(args),
