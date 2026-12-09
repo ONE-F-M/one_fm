@@ -82,9 +82,10 @@ class TestMoveRosterDayOffCheckerAssignmentToProcessa(FrappeTestCase):
 				"status": "Open",
 			}
 		)
-		# No real checker is created, so the reference link cannot resolve.
-		todo.flags.ignore_links = True
-		todo.insert(ignore_permissions=True)
+		# No real checker is created, so insert() would fail on the reference. Write the row directly.
+		todo.name = frappe.generate_hash(length=10)
+		todo.set_user_and_timestamp()
+		todo.db_insert()
 
 		execute()
 
