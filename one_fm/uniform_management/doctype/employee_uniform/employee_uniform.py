@@ -6,7 +6,7 @@ from __future__ import unicode_literals
 import frappe
 import json
 from frappe.model.document import Document
-from frappe.utils import today, month_diff, add_days
+from frappe.utils import today, add_days
 from frappe import _
 from erpnext.stock.get_item_details import get_item_details
 from frappe.model.mapper import get_mapped_doc
@@ -25,20 +25,13 @@ class EmployeeUniform(Document):
                 self.employee = employee
 
     def on_submit(self):
+        # Returns are handled by the Processa map "Employee Uniform Return Lifecycle - v1"
+        if self.type == "Return":
+            return
         self.validate_handover_form()
         if self.type == "Issue":
             self.db_set('status', 'Issued')
             self.db_set('issued_on', today())
-
-        elif self.type == "Return":
-            self.db_set('status', 'Returned')
-            self.db_set('returned_on', today())
-            for item in self.uniforms:
-                if item.issued_item_link:
-                    returned = frappe.db.get_value(
-                        'Employee Uniform Item', item.issued_item_link, 'returned')
-                    frappe.db.set_value(
-                        'Employee Uniform Item', item.issued_item_link, 'returned', returned+item.quantity)
         self.onboard_employee_update()
         make_stock_entry(self)
 
@@ -65,7 +58,6 @@ class EmployeeUniform(Document):
         if not self.uniforms:
             frappe.throw(_("Uniforms required in Employee Uniform"))
         self.validate_issue()
-        self.validate_return()
         self.validate_items()
         self.calculate_amount_pay_back()
 
@@ -110,30 +102,12 @@ class EmployeeUniform(Document):
                             frappe.throw(_("According to Designation Profile - Uniforms for {3} you can issue only {0} {1} of {2} in total".format(
                                 uniform[0].quantity, uniform[0].uom, uniform[0].item_name, self.designation)))
 
-    def validate_return(self):
-        if self.type == 'Return':
-            if not self.reason_for_return:
-                frappe.throw(
-                    _("Reason for Return required in Employee Uniform"))
-            self.validate_item_return_before_expiry()
-
-    def validate_item_return_before_expiry(self):
-        if self.reason_for_return in ['Item Expired']:
-            for item in self.uniforms:
-                if item.expire_on > self.returned_on:
-                    frappe.throw(
-                        _("Row {0} - {1} will expire only on {2}".format(item.idx, item.item_name, item.expire_on)))
-
     def calculate_amount_pay_back(self):
+        if self.type != 'Issue':
+            return
         pay_back = 0
         for item in self.uniforms:
-            if self.type == 'Return' and self.reason_for_return in ['Item Damage', 'Employee Exit'] and item.expire_on > self.returned_on:
-                per_month_rate = (item.quantity * item.rate) / \
-                    month_diff(item.expire_on, item.issued_on)
-                pay_back += per_month_rate * \
-                    month_diff(item.expire_on, self.returned_on)
-            elif self.type == 'Issue':
-                pay_back += item.quantity * item.rate
+            pay_back += item.quantity * item.rate
         self.pay_back_to_company = pay_back
 
     @frappe.whitelist()
@@ -187,10 +161,7 @@ def make_stock_entry(employee_uniform):
     target_doc = None
 
     def update_item(obj, target, source_parent):
-        if employee_uniform.type == "Issue":
-            target.s_warehouse = employee_uniform.warehouse
-        else:
-            target.t_warehouse = employee_uniform.warehouse
+        target.s_warehouse = employee_uniform.warehouse
 
         if hasattr(obj, 'name'):
             target.linked_employee_uniform_item = obj.name
@@ -199,9 +170,7 @@ def make_stock_entry(employee_uniform):
             target.linked_rfm_reference = obj.linked_rfm_reference
 
     def set_missing_values(source, target):
-        target.purpose = 'Material Receipt'
-        if employee_uniform.type == "Issue":
-            target.purpose = 'Material Issue'
+        target.purpose = 'Material Issue'
 
         target.linked_employee_uniform = employee_uniform.name
 
