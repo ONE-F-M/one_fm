@@ -749,3 +749,4 @@ one_fm.patches.v15_0.remove_contract_compliance_checker_generator #2026-12-09 th
 one_fm.patches.v15_0.move_roster_day_off_checker_assignment_to_processa
 one_fm.patches.v15_0.move_post_scheduler_checker_assignment_to_processa
 one_fm.patches.v15_0.move_item_lifecycle_to_processa
+one_fm.patches.v15_0.create_termination_workflow_states #2026-12-09 WI-005355 states the Termination process sets
