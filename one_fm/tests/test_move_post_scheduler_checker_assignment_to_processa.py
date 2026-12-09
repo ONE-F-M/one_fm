@@ -43,8 +43,6 @@ class TestMovePostSchedulerCheckerAssignmentToProcessa(FrappeTestCase):
 		frappe.db.delete("Custom DocPerm", {"parent": CHECKER_DOCTYPE})
 		frappe.clear_cache(doctype=CHECKER_DOCTYPE)
 
-	# Assignment rules
-
 	def create_rule(self, name, document_type, field):
 		frappe.get_doc(
 			{
@@ -138,8 +136,6 @@ class TestMovePostSchedulerCheckerAssignmentToProcessa(FrappeTestCase):
 		for name in RULE_NAMES:
 			self.assertFalse(frappe.db.exists("Assignment Rule", name))
 
-	# Permissions
-
 	def start_from_site_with_custom_docperm(self):
 		"""Sites already hold Custom DocPerm rows, which replace the DocType JSON permissions."""
 		frappe.db.delete("Custom DocPerm", {"parent": CHECKER_DOCTYPE})
@@ -159,13 +155,10 @@ class TestMovePostSchedulerCheckerAssignmentToProcessa(FrappeTestCase):
 		).insert()
 		frappe.clear_cache(doctype=CHECKER_DOCTYPE)
 
-	def ensure_role(self, role):
-		if not frappe.db.exists("Role", role):
-			frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
-
 	def create_user(self, email, roles):
 		for role in roles:
-			self.ensure_role(role)
+			if not frappe.db.exists("Role", role):
+				frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
 		frappe.get_doc(
 			{
 				"doctype": "User",
@@ -240,14 +233,19 @@ class TestMovePostSchedulerCheckerAssignmentToProcessa(FrappeTestCase):
 	def test_site_supervisor_limited_to_own_employee_can_write_other_managers_checker(self):
 		self.start_from_site_with_custom_docperm()
 		self.create_user(RESTRICTED_USER, [SITE_SUPERVISOR_ROLE])
-		frappe.get_doc(
+		user_permission = frappe.get_doc(
 			{
 				"doctype": "User Permission",
 				"user": RESTRICTED_USER,
 				"allow": "Employee",
 				"for_value": OWN_EMPLOYEE,
+				"apply_to_all_doctypes": 1,
 			}
-		).insert(ignore_links=True)
+		)
+		# No real employee is created, so insert() would fail on the link. Write the row directly.
+		user_permission.name = frappe.generate_hash(length=10)
+		user_permission.set_user_and_timestamp()
+		user_permission.db_insert()
 
 		execute()
 
