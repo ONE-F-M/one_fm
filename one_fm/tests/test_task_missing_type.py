@@ -23,7 +23,7 @@ def ensure_task_types():
 def make_untyped_task(subject, auto_repeat=None):
 	task = frappe.get_doc({"doctype": "Task", "subject": subject}).insert()
 	# The override now fills in a type, so blank it to reproduce the old data.
-	frappe.db.set_value("Task", task.name, {"type": None, "auto_repeat": auto_repeat}, update_modified=False)
+	frappe.db.set_value("Task", task.name, {"type": None, "is_routine_task": 0, "auto_repeat": auto_repeat}, update_modified=False)
 	return task.name
 
 
@@ -61,6 +61,7 @@ class TestTaskDefaultType(FrappeTestCase):
 	def test_a_task_saved_without_a_type_becomes_action(self):
 		task = frappe.get_doc({"doctype": "Task", "subject": "WI-005332 one-off"}).insert()
 		self.assertEqual(task.type, "Action")
+		self.assertEqual(frappe.db.get_value("Task", task.name, "is_routine_task"), 0)
 
 	def test_a_recurring_task_saved_without_a_type_becomes_routine(self):
 		task = frappe.get_doc({"doctype": "Task", "subject": "WI-005332 recurring"})
@@ -68,6 +69,7 @@ class TestTaskDefaultType(FrappeTestCase):
 		task.flags.ignore_links = True
 		task.insert()
 		self.assertEqual(task.type, "Routine")
+		self.assertEqual(frappe.db.get_value("Task", task.name, "is_routine_task"), 1)
 
 	def test_a_chosen_type_is_kept(self):
 		task = frappe.get_doc({"doctype": "Task", "subject": "WI-005332 typed", "type": "Routine"}).insert()
@@ -101,10 +103,13 @@ class TestRepairTaskTypesPatch(FrappeTestCase):
 		repair_task_types()
 		self.assertEqual(self.type_of(self.generated), "Routine")
 		self.assertEqual(self.type_of(self.template), "Routine")
+		self.assertEqual(frappe.db.get_value("Task", self.generated, "is_routine_task"), 1)
+		self.assertEqual(frappe.db.get_value("Task", self.template, "is_routine_task"), 1)
 
 	def test_raisers_one_off_task_becomes_action(self):
 		repair_task_types()
 		self.assertEqual(self.type_of(self.one_off), "Action")
+		self.assertEqual(frappe.db.get_value("Task", self.one_off, "is_routine_task"), 0)
 
 	def test_tasks_outside_the_raisers_open_todos_are_untouched(self):
 		repair_task_types()

@@ -68,4 +68,14 @@ def execute():
 
 	for task_type, names in ((RECURRING_TYPE, routine), (ONE_OFF_TYPE, action)):
 		if names:
-			frappe.db.set_value("Task", {"name": ["in", names]}, "type", task_type, update_modified=False)
+			# Task.is_routine_task is fetched from the Task Type on save; set it
+			# too so these rows match Tasks that were saved with the type.
+			frappe.db.set_value(
+				"Task",
+				{"name": ["in", names]},
+				{
+					"type": task_type,
+					"is_routine_task": frappe.db.get_value("Task Type", task_type, "is_routine_task"),
+				},
+				update_modified=False,
+			)

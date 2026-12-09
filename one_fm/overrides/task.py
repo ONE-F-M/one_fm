@@ -73,8 +73,13 @@ def set_default_task_type(doc):
     if doc.type:
         return
     task_type = "Routine" if doc.get("auto_repeat") else "Action"
-    if frappe.db.exists("Task Type", task_type):
-        doc.type = task_type
+    is_routine_task = frappe.db.get_value("Task Type", task_type, "is_routine_task")
+    if is_routine_task is None:
+        return
+    doc.type = task_type
+    # fetch_from (type.is_routine_task) has already run before validate, so
+    # keep the flag in step here instead of waiting for the next save.
+    doc.is_routine_task = is_routine_task
 
 
 def after_task_insert(doc):
