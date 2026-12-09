@@ -86,7 +86,7 @@ class TestSalarySlipDetailsOwner(FrappeTestCase):
 
 	def test_own_slip_is_returned(self):
 		res = self.call_as(self.user_a, self.slip_a)
-		self.assertEqual(res.get("http_status_code"), 200)
+		self.assertEqual(res.get("http_status_code"), 200, msg=dict(res))
 		self.assertEqual(res["data"]["name"], self.slip_a)
 		self.assertEqual(res["data"]["employee"], self.employee_a)
 
