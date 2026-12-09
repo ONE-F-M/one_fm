@@ -11,6 +11,9 @@ from frappe.utils import (
 from frappe.model.document import Document
 from frappe.query_builder.functions import Count
 from one_fm.one_fm.page.roster.roster import get_current_user_details
+from one_fm.operations.doctype.roster_client_day_off_checker.roster_client_day_off_checker import (
+	start_checker_process,
+)
 
 CHECKER_PROCESS = "Initiate Roster Day Off Checker Scheduler"
 
@@ -472,14 +475,6 @@ def generate_checker() -> None:
 	if not model:
 		frappe.throw(_("The Initiate Roster Day Off Checker Scheduler process is not active."))
 	frappe.enqueue(start_checker_process, queue="long", timeout=4000, model_name=model)
-
-
-def start_checker_process(model_name: str) -> None:
-	from processa.api.instances import start_process
-
-	# The role allowed to start the run cannot create checkers.
-	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
-	start_process(model_name)
 
 
 @frappe.whitelist()
