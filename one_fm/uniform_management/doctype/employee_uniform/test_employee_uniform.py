@@ -15,12 +15,12 @@ EMPLOYEE_UNIFORM_MODULE = "one_fm.uniform_management.doctype.employee_uniform.em
 class TestEmployeeUniform(unittest.TestCase):
 	def test_expiry_reminder_job_not_in_scheduler_events(self):
 		for frequency, entries in hooks.scheduler_events.items():
-			for entry in entries:
-				self.assertNotIn(
-					REMOVED_JOB,
-					str(entry),
-					"{0} list still schedules the removed uniform expiry job".format(frequency),
-				)
+			# str() also covers cron-style values, which are dicts of lists
+			self.assertNotIn(
+				REMOVED_JOB,
+				str(entries),
+				"{0} still schedules the removed uniform expiry job".format(frequency),
+			)
 
 	def test_expiry_reminder_function_removed_from_module(self):
 		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
