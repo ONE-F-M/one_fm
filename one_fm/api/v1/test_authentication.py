@@ -177,6 +177,9 @@ class TestUserLoginInProcessToken(FrappeTestCase):
 	def login(self, password=LOGIN_PASSWORD):
 		frappe.local.response = frappe._dict()
 		authentication.user_login(LOGIN_EMPLOYEE_ID, password)
+		if frappe.local.response.get("status_code") == 500:
+			last_error = frappe.get_all("Error Log", fields=["error"], order_by="creation desc", limit=1)
+			self.fail(f"user_login answered 500: {frappe.local.response.get('error')}\n{last_error}")
 		return frappe.local.response
 
 	def access_token(self, result):
