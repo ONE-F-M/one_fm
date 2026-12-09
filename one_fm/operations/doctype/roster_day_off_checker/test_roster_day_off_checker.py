@@ -145,9 +145,13 @@ class TestGenerateChecker(FrappeTestCase):
 	def test_user_without_system_manager_is_refused(self):
 		frappe.set_user("Guest")
 		# frappe.only_for returns early while frappe.flags.in_test is set.
-		with patch.object(frappe.flags, "in_test", False):
+		in_test = frappe.flags.in_test
+		frappe.flags.in_test = False
+		try:
 			with patch(f"{MODULE}.frappe.enqueue") as enqueue:
 				with self.assertRaises(frappe.PermissionError):
 					generate_checker()
+		finally:
+			frappe.flags.in_test = in_test
 
 		enqueue.assert_not_called()
