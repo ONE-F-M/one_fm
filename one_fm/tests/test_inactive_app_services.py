@@ -48,7 +48,9 @@ class TestInactiveAppServices(FrappeTestCase):
 		real_get_value = frappe.db.get_value
 
 		def get_value(doctype, *args, **kwargs):
-			if doctype == "Employee":
+			# Only the API's lookup of the session user's Employee; link/fetch lookups stay real.
+			filters = args[0] if args else kwargs.get("filters")
+			if doctype == "Employee" and isinstance(filters, dict) and "user_id" in filters:
 				return frappe._dict(name=TEST_EMPLOYEE, attendance_by_timesheet=0)
 			return real_get_value(doctype, *args, **kwargs)
 
