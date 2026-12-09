@@ -53,6 +53,8 @@ class TestInactiveAppServices(FrappeTestCase):
 				{"doctype": "User", "email": TEST_USER, "first_name": "WI4913", "send_welcome_email": 0}
 			).insert(ignore_permissions=True)
 
+		self.addCleanup(self._remove_test_data)
+
 		self._make_group(GROUP_ON, "Active")
 		self._make_group(GROUP_OFF, "Inactive")
 		self._make_service(SERVICE_A, GROUP_ON, "Active", auto_assign=1)
