@@ -116,4 +116,5 @@ class TestSalarySlipDetailsOwner(FrappeTestCase):
 		self.assertEqual(set(res["data"].keys()), ALLOWED_KEYS)
 
 	def test_method_is_not_guest_accessible(self):
-		self.assertNotIn(salary_slip_details, frappe.allowed_guest_methods)
+		with self.set_user("Guest"):
+			self.assertRaises(frappe.PermissionError, frappe.is_whitelisted, salary_slip_details)
