@@ -140,7 +140,7 @@ class TestUserLoginInProcessToken(FrappeTestCase):
 				"new_password": LOGIN_PASSWORD,
 			}).insert()
 		if not frappe.db.exists("OAuth Client", {"app_name": "OneFM"}):
-			frame_client = frappe.get_doc({
+			oauth_client = frappe.get_doc({
 				"doctype": "OAuth Client",
 				"app_name": "OneFM",
 				"scopes": "all openid",
@@ -149,7 +149,7 @@ class TestUserLoginInProcessToken(FrappeTestCase):
 				"grant_type": "Authorization Code",
 				"response_type": "Code",
 			})
-			frame_client.insert(ignore_permissions=True)
+			oauth_client.insert(ignore_permissions=True)
 		cls.client_id = frappe.db.get_value("OAuth Client", {"app_name": "OneFM"}, "client_id")
 
 	def setUp(self):
@@ -163,7 +163,6 @@ class TestUserLoginInProcessToken(FrappeTestCase):
 		post_patch = patch("requests.post")
 		self.post = post_patch.start()
 		self.addCleanup(post_patch.stop)
-		self.post_in_auth = patch("one_fm.api.v1.authentication.requests.post", self.post)
 		get_value_patch = patch("frappe.db.get_value", side_effect=_db_get_value)
 		get_value_patch.start()
 		self.addCleanup(get_value_patch.stop)
