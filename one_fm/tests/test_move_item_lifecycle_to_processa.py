@@ -31,7 +31,7 @@ class TestMoveItemLifecycleToProcessa(FrappeTestCase):
 		self.cleanup()
 
 	def cleanup(self):
-		frappe.delete_doc("Workflow", "Item", ignore_missing=True, ignore_permissions=True, force=True)
+		frappe.delete_doc("Workflow", "Item", ignore_missing=True, force=True)
 		frappe.db.delete("Item", {"name": ["in", ITEM_NAMES]})
 		names = frappe.get_all(
 			"Workflow Action", filters={"reference_name": ["like", f"{ACTION_MARKER}%"]}, pluck="name"
@@ -43,14 +43,10 @@ class TestMoveItemLifecycleToProcessa(FrappeTestCase):
 	def create_item_workflow(self):
 		for state in STATES:
 			if not frappe.db.exists("Workflow State", state):
-				frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": state}).insert(
-					ignore_permissions=True
-				)
+				frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": state}).insert()
 		for action in ("Submit", "Approve"):
 			if not frappe.db.exists("Workflow Action Master", action):
-				frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": action}).insert(
-					ignore_permissions=True
-				)
+				frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": action}).insert()
 		frappe.get_doc(
 			{
 				"doctype": "Workflow",
@@ -78,7 +74,7 @@ class TestMoveItemLifecycleToProcessa(FrappeTestCase):
 					},
 				],
 			}
-		).insert(ignore_permissions=True)
+		).insert()
 
 	def create_item_rows(self):
 		for name, state, disabled in ITEM_STATES:
@@ -110,7 +106,7 @@ class TestMoveItemLifecycleToProcessa(FrappeTestCase):
 				"permitted_roles": [{"role": "System Manager"}],
 			}
 		)
-		action.insert(ignore_permissions=True, ignore_mandatory=True, ignore_links=True)
+		action.insert(ignore_links=True)
 		return action.name
 
 	def test_patch_removes_item_workflow_and_is_rerunnable(self):
