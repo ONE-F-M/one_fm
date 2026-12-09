@@ -30,6 +30,14 @@ class TestEmployeeUniform(unittest.TestCase):
 		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
 		self.assertFalse(hasattr(module, REMOVED_JOB))
 
+	def test_on_cancel_not_defined_on_controller(self):
+		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
+		self.assertNotIn("on_cancel", vars(module.EmployeeUniform))
+
+	def test_cancel_stock_entry_removed_from_controller(self):
+		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
+		self.assertFalse(hasattr(module.EmployeeUniform, "cancel_stock_entry"))
+
 
 class TestEmployeeUniformReturnLogicRemoved(FrappeTestCase):
 	"""Return logic now lives in the Processa map; the controller only handles Issue."""

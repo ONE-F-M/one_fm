@@ -41,9 +41,25 @@ def hidden_app_services() -> set:
 	return services_hidden_by_role() | services_hidden_for_non_shift_workers()
 
 
+def active_app_services() -> set:
+	"""Names of App Services that are Active and whose App Service Group (if any) is Active.
+
+	Status is read live from the App Service and App Service Group records, never from the
+	copy stored on a User App Service Detail row."""
+	active_groups = {
+		group.name for group in frappe.get_all("App Service Group", filters={"status": "Active"}, fields=["name"])
+	}
+	return {
+		service.name
+		for service in frappe.get_all("App Service", filters={"status": "Active"}, fields=["name", "service_group"])
+		if not service.service_group or service.service_group in active_groups
+	}
+
+
 def get_user_app_service():
 	user_app_service =  frappe.get_doc("User App Service", {'user':frappe.session.user})
 	hidden = hidden_app_services()
+	active = active_app_services()
 	return  {
 		"name": user_app_service.name,
 		"employee": user_app_service.employee,
@@ -58,7 +74,7 @@ def get_user_app_service():
 			"service_group":i.service_group,
 			"service_group_status": i.service_group_status,
 			"service_group_icon": i.service_group_icon,
-		} for i in user_app_service.service_detail if i.service not in hidden]
+		} for i in user_app_service.service_detail if i.service not in hidden and i.service in active]
     }
 
 @frappe.whitelist()
@@ -138,11 +154,12 @@ def app_service() -> dict:
 			filters["assign_to_non_timesheet_employees"] = 1
 
 		hidden = hidden_app_services()
+		active = active_app_services()
 		app_service = [
 			service for service in frappe.db.get_all("App Service",
 				filters=filters,
 				fields=["name", "icon", "status", "service_group"])
-			if service.name not in hidden
+			if service.name not in hidden and service.name in active
 		]
 		for service in app_service:
 			service["name_ar"] = frappe.get_value("Translation", 
@@ -179,9 +196,11 @@ def user_app_service() -> dict:
 
 		roles = set(frappe.get_roles())
 		shift_hidden = services_hidden_for_non_shift_workers()
+		active = active_app_services()
 		auto_assign_services = [
 			service for service in frappe.db.get_all("App Service", filters=filters, fields=["name", "role"])
 			if (not service.role or service.role in roles) and service.name not in shift_hidden
+			and service.name in active
 		]
 
 		if not frappe.db.exists("User App Service", {"user":frappe.session.user}):

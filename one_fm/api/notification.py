@@ -20,6 +20,30 @@ def create_notification_log(subject, message, for_users, reference_doc, mobile_n
 		frappe.publish_realtime(event='eval_js', message="frappe.show_alert({message: '"+message+"', indicator: 'blue'})", user=user)
 	frappe.db.commit()
 
+def create_mobile_notification_log(subject, message, user, reference_doc):
+	"""
+	Save a mobile-flagged Notification Log linked to reference_doc.
+
+	Does not commit and never raises, so the caller's document save and push still go through.
+	"""
+	if not user:
+		return
+	try:
+		frappe.get_doc({
+			'doctype': 'Notification Log',
+			'subject': subject,
+			'email_content': message,
+			'for_user': user,
+			'document_type': reference_doc.doctype,
+			'document_name': reference_doc.name,
+			'from_user': reference_doc.modified_by,
+			'type': 'Alert',
+			'one_fm_mobile_app': 1
+		}).insert(ignore_permissions=True)
+	except Exception:
+		frappe.log_error(title="Mobile notification log")
+		return
+
 def get_employee_user_id(employee):
 	return frappe.get_value("Employee", {"name": employee}, "user_id")
 
