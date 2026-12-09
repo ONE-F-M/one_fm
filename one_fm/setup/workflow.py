@@ -50,6 +50,7 @@ def create_workflows():
 	create_workflow(get_workflow_json_file("on_the_job_training.json"))
 	create_workflow(get_workflow_json_file("temporary_deployment.json"))
 	create_workflow(get_workflow_json_file("formal_hearing.json"))
+	create_workflow(get_workflow_json_file("employee_resignation_withdrawal.json"))
 	create_workflow(get_workflow_json_file("employee_resignation_date_adjustment.json"))
 
 def delete_workflows():
@@ -94,4 +95,5 @@ def delete_workflows():
 	delete_workflow(get_workflow_json_file("contracts.json"))
 	delete_workflow(get_workflow_json_file("incident_form.json"))
 	delete_workflow(get_workflow_json_file("formal_hearing.json"))
+	delete_workflow(get_workflow_json_file("employee_resignation_withdrawal.json"))
 	delete_workflow(get_workflow_json_file("employee_resignation_date_adjustment.json"))
