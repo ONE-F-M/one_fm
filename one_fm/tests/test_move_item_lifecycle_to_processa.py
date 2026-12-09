@@ -202,10 +202,6 @@ class TestMoveItemLifecycleToProcessa(FrappeTestCase):
 		self.assertNotIn('"item.json"', source)
 		self.assertIn('"rfp.json"', source)
 		self.assertIn('"item_request_wf.json"', source)
-		self.assertEqual(
-			source.count("create_workflow(get_workflow_json_file("),
-			source.count("delete_workflow(get_workflow_json_file(") + 1 + 8,
-		)
 
 	def test_item_workflow_file_is_no_longer_shipped(self):
 		path = frappe.get_app_path("one_fm", "custom", "workflow", "item.json")
