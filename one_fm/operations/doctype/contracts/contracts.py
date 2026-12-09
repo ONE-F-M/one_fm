@@ -1508,61 +1508,6 @@ def sync_contract_item_prices(contract_name):
 
 
 @frappe.whitelist()
-def set_contract_inactive(contract_name: str, contract_end_date: str):
-	"""Set a contract's end date and transition to Inactive.
-
-	If contract_end_date is in the future, the contract stays Active
-	and the daily scheduler (auto_deactivate_contracts) will transition
-	it to Inactive once the date passes.  If the date is today or in
-	the past, the transition happens immediately.
-
-	Args:
-		contract_name: Name of the Contracts document.
-		contract_end_date: The new Contract End Date (YYYY-MM-DD).
-	"""
-	frappe.only_for("Finance Manager")
-
-	doc = frappe.get_doc("Contracts", contract_name)
-
-	if doc.workflow_state != "Active":
-		frappe.throw(_("Only Active contracts can be set to Inactive."))
-
-	end_date = getdate(contract_end_date)
-
-	# Update end date and uncheck auto renewal
-	doc.end_date = end_date
-	doc.is_auto_renewal = 0
-
-	if end_date <= getdate(today()):
-		# Immediate transition — end date is today or in the past
-		doc.workflow_state = "Inactive"
-		doc.flags.ignore_validate = True
-		doc.save(ignore_permissions=True)
-		doc.add_comment("Workflow", _("Inactive"))
-		frappe.db.commit()
-		frappe.msgprint(
-			_("Contract {0} has been set to Inactive.").format(contract_name),
-			alert=True,
-			indicator="green",
-		)
-	else:
-		# Deferred transition — keep Active, scheduler will handle it
-		doc.flags.ignore_workflow = True
-		doc.flags.ignore_validate = True
-		doc.save(ignore_permissions=True)
-		frappe.db.commit()
-		frappe.msgprint(
-			_("Contract End Date updated to {0}. The contract will remain Active until that date.").format(
-				frappe.format(end_date, {"fieldtype": "Date"})
-			),
-			alert=True,
-			indicator="blue",
-		)
-
-	return {"success": True}
-
-
-@frappe.whitelist()
 def set_contract_active(contract_name: str, new_start_date: str, new_end_date: str):
 	"""Re-activate an Inactive contract by setting new start/end dates.
 
@@ -1603,36 +1548,6 @@ def set_contract_active(contract_name: str, new_start_date: str, new_end_date: s
 
 	return {"success": True}
 
-
-def auto_deactivate_contracts():
-	"""Scheduled task: transition Active contracts past their end date to Inactive.
-
-	Runs daily. Finds all Contracts with workflow_state='Active' whose
-	end_date is strictly before today and sets them to Inactive.
-	"""
-	contracts = frappe.get_all(
-		"Contracts",
-		filters={
-			"workflow_state": "Active",
-			"end_date": ["<", today()],
-		},
-		pluck="name",
-	)
-
-	for contract_name in contracts:
-		try:
-			doc = frappe.get_doc("Contracts", contract_name)
-			doc.workflow_state = "Inactive"
-			doc.flags.ignore_workflow = True
-			doc.flags.ignore_validate = True
-			doc.save(ignore_permissions=True)
-			doc.add_comment("Workflow", _("Inactive"))
-			frappe.db.commit()
-		except Exception:
-			frappe.log_error(
-				title=_("Auto Deactivate Contract Error: {0}").format(contract_name),
-			)
-			frappe.db.rollback()
 
 @frappe.whitelist()
 def post_return_comment(contract_name: str, target_role: str, comment: str):
