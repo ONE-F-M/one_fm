@@ -3,6 +3,7 @@ import os
 from unittest.mock import patch
 
 import frappe
+from frappe.modules.patch_handler import get_patches_from_app
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.custom.custom_field.item import get_item_custom_fields
@@ -196,6 +197,13 @@ class TestMoveItemLifecycleToProcessa(FrappeTestCase):
 		self.assertEqual(doc.parent_item_group, "All Item Groups")
 		self.assertEqual(doc.is_stock_item, 0)
 		self.assertEqual(doc.description, "Test service")
+
+	def test_validate_item_is_a_document_hook_only(self):
+		self.assertNotIn(validate_item, frappe.whitelisted)
+
+	def test_old_item_workflow_patch_is_gone(self):
+		patches = [line.split()[0] for line in get_patches_from_app("one_fm")]
+		self.assertNotIn("one_fm.patches.v15_0.update_item_workflow", patches)
 
 	def test_workflow_setup_no_longer_names_item_json(self):
 		source = inspect.getsource(workflow_setup)
