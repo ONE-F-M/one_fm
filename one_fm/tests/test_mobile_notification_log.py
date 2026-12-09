@@ -1,6 +1,6 @@
 # Copyright (c) 2026, ONE FM and contributors
 # See license.txt
-"""WI-004914: leave and shift request events are saved as mobile-flagged Notification Logs."""
+"""Leave and shift request events are saved as mobile-flagged Notification Logs."""
 
 from unittest.mock import patch
 
@@ -26,14 +26,14 @@ class TestMobileNotificationLog(FrappeTestCase):
 		if not self.employee:
 			self.skipTest("No Employee with a user account on this site")
 
-		self.leave = self._insert_bare("Leave Application", "LA-WI004914-TEST", {
+		self.leave = self._insert_bare("Leave Application", f"LA-TEST-{frappe.generate_hash(length=8)}", {
 			"employee": self.employee.name,
 			"company": self.employee.company,
 			"from_date": nowdate(),
 			"to_date": nowdate(),
 			"status": "Open",
 		})
-		self.shift_request = self._insert_bare("Shift Request", "SR-WI004914-TEST", {
+		self.shift_request = self._insert_bare("Shift Request", f"SR-TEST-{frappe.generate_hash(length=8)}", {
 			"employee": self.employee.name,
 			"company": self.employee.company,
 			"from_date": nowdate(),
