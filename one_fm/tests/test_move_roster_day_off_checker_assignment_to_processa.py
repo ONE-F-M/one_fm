@@ -106,9 +106,7 @@ class TestMoveRosterDayOffCheckerAssignmentToProcessa(FrappeTestCase):
 	def test_rule_files_are_no_longer_shipped(self):
 		folder = frappe.get_app_path("one_fm", "custom", "assignment_rule")
 		shipped = [
-			file_name
-			for file_name in os.listdir(folder)
-			if file_name.startswith("roster_day_off_checker_")
+			file_name for file_name in os.listdir(folder) if file_name.startswith("roster_day_off_checker_")
 		]
 		self.assertEqual(shipped, [])
 
