@@ -276,11 +276,12 @@ def push_notification_rest_api_for_leave_application(employee_id, title, body, l
             token=deviceToken
         )
         res = messaging.send(message)
-        try:
-            from one_fm.api.notification import create_mobile_notification_log
-            create_mobile_notification_log(title, body, employee_data.user_id, frappe.get_doc("Leave Application", leave_id))
-        except Exception:
-            frappe.log_error(title="Mobile notification log")
+        if employee_data.user_id:
+            try:
+                from one_fm.api.notification import create_mobile_notification_log
+                create_mobile_notification_log(title, body, employee_data.user_id, frappe.get_doc("Leave Application", leave_id))
+            except Exception:
+                frappe.log_error(title="Mobile notification log")
         return v1_api.utils.response("success", 200, {'response': str(res)})
     except Exception as e:
         return v1_api.utils.response("error", 500, {}, str(e))
