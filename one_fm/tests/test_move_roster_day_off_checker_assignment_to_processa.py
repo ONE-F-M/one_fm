@@ -24,7 +24,7 @@ class TestMoveRosterDayOffCheckerAssignmentToProcessa(FrappeTestCase):
 
 	def cleanup(self):
 		for name in (*RULE_NAMES, OTHER_RULE):
-			frappe.delete_doc("Assignment Rule", name, ignore_missing=True, ignore_permissions=True)
+			frappe.delete_doc("Assignment Rule", name, ignore_missing=True)
 		frappe.db.delete("ToDo", {"reference_type": CHECKER_DOCTYPE, "reference_name": CHECKER_NAME})
 
 	def create_rule(self, name, document_type, field):
@@ -43,7 +43,7 @@ class TestMoveRosterDayOffCheckerAssignmentToProcessa(FrappeTestCase):
 				"field": field,
 				"assignment_days": [{"day": day} for day in DAYS],
 			}
-		).insert(ignore_permissions=True)
+		).insert()
 
 	def create_checker_rules(self):
 		self.create_rule(RULE_NAMES[0], CHECKER_DOCTYPE, "site_supervisor_user")
