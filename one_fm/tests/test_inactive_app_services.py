@@ -8,6 +8,7 @@ service_status copy held on the user's own User App Service row."""
 from unittest import mock
 
 import frappe
+from frappe.model.base_document import BaseDocument
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.api.v1 import configuration
@@ -31,9 +32,16 @@ class TestInactiveAppServices(FrappeTestCase):
 		commit.start()
 		self.addCleanup(commit.stop)
 
-		# No real Employee is created for the test user: skip link validation and answer the
-		# Employee lookup the API makes for the session user.
-		links = mock.patch("frappe.model.document.Document._validate_links")
+		# No real Employee is created for the test user: ignore only the missing Employee link
+		# (other links still validate and fetch_from values such as service_group are still set)
+		# and answer the Employee lookup the API makes for the session user.
+		real_invalid_links = BaseDocument.get_invalid_links
+
+		def get_invalid_links(doc, *args, **kwargs):
+			invalid, cancelled = real_invalid_links(doc, *args, **kwargs)
+			return [link for link in invalid if link[0] != "employee"], cancelled
+
+		links = mock.patch.object(BaseDocument, "get_invalid_links", new=get_invalid_links)
 		links.start()
 		self.addCleanup(links.stop)
 
@@ -103,7 +111,6 @@ class TestInactiveAppServices(FrappeTestCase):
 				],
 			}
 		)
-		doc.flags.ignore_links = True
 		doc.insert(ignore_permissions=True)
 
 	def _listed_in_user_list(self):
