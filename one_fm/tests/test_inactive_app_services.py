@@ -61,6 +61,13 @@ class TestInactiveAppServices(FrappeTestCase):
 		self._make_service(SERVICE_B, GROUP_ON, "Inactive", auto_assign=1)
 		self._make_service(SERVICE_C, GROUP_OFF, "Active", auto_assign=1)
 
+	def _remove_test_data(self):
+		# Tests share one transaction, so remove what each test created.
+		frappe.db.delete("User App Service Detail", {"parent": TEST_USER})
+		frappe.db.delete("User App Service", {"name": TEST_USER})
+		frappe.db.delete("App Service", {"name": ["in", [SERVICE_A, SERVICE_B, SERVICE_C]]})
+		frappe.db.delete("App Service Group", {"name": ["in", [GROUP_ON, GROUP_OFF]]})
+
 	def _make_group(self, name, status):
 		if frappe.db.exists("App Service Group", name):
 			frappe.db.set_value("App Service Group", name, "status", status)
