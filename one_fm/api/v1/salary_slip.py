@@ -1,6 +1,12 @@
 import frappe
 from frappe import _
-from one_fm.api.v1.utils import response
+from one_fm.api.v1.utils import response, get_own_employee, not_own_employee_response
+
+SALARY_SLIP_HR_ROLES = ("HR User", "HR Manager", "System Manager")
+SALARY_SLIP_DETAIL_FIELDS = [
+    "name", "employee", "employee_name", "start_date", "end_date", "posting_date",
+    "status", "currency", "gross_pay", "total_deduction", "net_pay",
+]
 
 @frappe.whitelist()
 def get_salary_slip_list(employee_id: str = None) -> dict:
@@ -53,14 +59,19 @@ def get_salary_slip_list(employee_id: str = None) -> dict:
 def salary_slip_details(salary_slip_id: str = None) -> dict:
     """This method gets the details of a salary slip.
 
+    Only the slip's own employee, or an HR User / HR Manager / System Manager who has
+    read permission on the slip, may read it. Anyone else gets 403 and no data.
+
     Args:
-        salary_slip_id (str, optional): [description]. Defaults to None.
+        salary_slip_id (str, optional): name of the Salary Slip. Defaults to None.
 
     Returns:
         dict: {
             message (str): Brief message indicating the response,
 			status_code (int): Status code of response.
-            data (dict): salary slip object.
+            data (dict): name, employee, employee_name, start_date, end_date, posting_date,
+                status, currency, gross_pay, total_deduction, net_pay, and the earnings and
+                deductions rows as {salary_component, amount}.
             error (str): Any error handled.
         }
     """
@@ -71,12 +82,32 @@ def salary_slip_details(salary_slip_id: str = None) -> dict:
         return response("Bad Request", 400, None, "salary_slip_id must be of type str.")
     
     try:
-        salary_slip_doc = frappe.get_doc("Salary Slip", salary_slip_id)
-        
-        if not salary_slip_doc:
+        slip = frappe.db.get_value("Salary Slip", salary_slip_id, SALARY_SLIP_DETAIL_FIELDS, as_dict=True)
+
+        if not slip:
             return response("Resource not found", 404, None, "No record found with id {salary_slip_id}".format(salary_slip_id=salary_slip_id))
-        
-        return response("Success", 200, salary_slip_doc.as_dict())
-    
+
+        own_employee = get_own_employee()
+        is_own_slip = bool(own_employee and own_employee.name == slip.employee)
+        is_hr_reader = (
+            not set(SALARY_SLIP_HR_ROLES).isdisjoint(frappe.get_roles())
+            and frappe.has_permission("Salary Slip", "read", doc=salary_slip_id)
+        )
+
+        if not (is_own_slip or is_hr_reader):
+            return not_own_employee_response()
+
+        data = dict(slip)
+        for table in ("earnings", "deductions"):
+            data[table] = frappe.get_all(
+                "Salary Detail",
+                filters={"parent": salary_slip_id, "parenttype": "Salary Slip", "parentfield": table},
+                fields=["salary_component", "amount"],
+                order_by="idx asc",
+            )
+
+        return response("Success", 200, data)
+
     except Exception as error:
+        frappe.log_error(title="API Salary Slip Details", message=frappe.get_traceback())
         return response("Internal Server Error", 500, None, error)
