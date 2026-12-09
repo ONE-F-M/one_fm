@@ -39,8 +39,15 @@ class TestEmployeeUniformReturnLogicRemoved(FrappeTestCase):
 		doc.type = doc_type
 		for key, value in kwargs.items():
 			doc.set(key, value)
-		doc.append("uniforms", {"item": "Test Uniform Item", "quantity": quantity, "rate": rate,
-			"expire_on": kwargs.get("item_expire_on")})
+		doc.append(
+			"uniforms",
+			{
+				"item": "Test Uniform Item",
+				"quantity": quantity,
+				"rate": rate,
+				"expire_on": kwargs.get("item_expire_on"),
+			},
+		)
 		return doc
 
 	def test_validate_return_without_reason_does_not_raise(self):
@@ -48,8 +55,9 @@ class TestEmployeeUniformReturnLogicRemoved(FrappeTestCase):
 		doc.validate()
 
 	def test_validate_return_item_expired_before_expiry_does_not_raise(self):
-		doc = self.make_doc("Return", reason_for_return="Item Expired",
-			returned_on="2024-01-01", item_expire_on="2024-06-01")
+		doc = self.make_doc(
+			"Return", reason_for_return="Item Expired", returned_on="2024-01-01", item_expire_on="2024-06-01"
+		)
 		doc.validate()
 
 	def test_validate_return_keeps_pay_back(self):
@@ -64,8 +72,10 @@ class TestEmployeeUniformReturnLogicRemoved(FrappeTestCase):
 
 	def test_on_submit_return_does_nothing(self):
 		doc = self.make_doc("Return", status="Draft", returned_on="2024-01-01")
-		with mock.patch(EMPLOYEE_UNIFORM_MODULE + ".make_stock_entry") as make_stock_entry, \
-			mock.patch.object(type(doc), "validate_handover_form") as validate_handover_form:
+		with (
+			mock.patch(EMPLOYEE_UNIFORM_MODULE + ".make_stock_entry") as make_stock_entry,
+			mock.patch.object(type(doc), "validate_handover_form") as validate_handover_form,
+		):
 			doc.on_submit()
 		make_stock_entry.assert_not_called()
 		validate_handover_form.assert_not_called()
