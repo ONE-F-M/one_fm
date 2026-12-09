@@ -5,12 +5,12 @@ from __future__ import unicode_literals
 from datetime import datetime
 import frappe
 from frappe.model.document import Document
-from frappe.utils import getdate, format_date
+from frappe.utils import getdate, format_date, format_time
 from frappe.workflow.doctype.workflow_action.workflow_action import apply_workflow
 from frappe import _
-from frappe.desk.form.assign_to import add, remove
+from frappe.desk.form.assign_to import add
 from one_fm.api.notification import create_notification_log, get_employee_user_id
-from one_fm.utils import has_super_user_role, get_approver
+from one_fm.utils import cancel_assignment, has_super_user_role, get_approver, send_push_notification
 
 class PermissionTypeandLogTypeError(frappe.ValidationError):
 	pass
@@ -45,6 +45,52 @@ class ShiftPermission(Document):
 	def on_update(self):
 		self.update_shift_assignment_checkin()
 		self.assign_to_owner()
+		self.queue_push_notification()
+
+	def queue_push_notification(self):
+		"""Push the change to the mobile app: the approver when it needs approval,
+		the employee when it is approved or rejected.
+
+		Runs from the controller so a decision taken on the desk reaches the app too, and
+		only when the state actually changes. Queued after commit so a Firebase failure or a
+		slow call never blocks or rolls back the save.
+		"""
+		if not self.has_value_changed("workflow_state"):
+			return
+
+		date = format_date(self.date)
+		if self.workflow_state == "Pending Approver":
+			recipient = self.shift_supervisor
+			title = _("Shift Permission for approval")
+			if self.log_type == "IN":
+				body = _("{0} asks to arrive late at {1} on {2}.").format(
+					self.emp_name, format_time(self.arrival_time), date
+				)
+			else:
+				body = _("{0} asks to leave early at {1} on {2}.").format(
+					self.emp_name, format_time(self.leaving_time), date
+				)
+		elif self.workflow_state in ("Approved", "Rejected"):
+			recipient = self.employee
+			title = _("Shift Permission {0}").format(_(self.workflow_state))
+			body = _("Your Shift Permission for {0} was {1} by {2}.").format(
+				date, _(self.workflow_state).lower(), self.approver_name
+			)
+		else:
+			return
+
+		if not recipient:
+			return
+
+		frappe.enqueue(
+			send_shift_permission_push,
+			queue="short",
+			enqueue_after_commit=True,
+			employee=recipient,
+			title=title,
+			body=body,
+			shift_permission=self.name,
+		)
 
 	# This method validates the shift details availability for employee
 	def check_shift_details_value(self):
@@ -126,7 +172,7 @@ class ShiftPermission(Document):
 		subject = _('Your shift permission {0} has been {1} by {2}'.format(self.name, self.workflow_state, self.approver_name))
 		if self.workflow_state == 'Approved':
 			if employee_user:
-				create_notification_log(subject, subject, [employee_user], self)
+				create_notification_log(subject, subject, [employee_user], self, mobile_notification=1)
 
 		if self.workflow_state == 'Rejected':
 			message = False
@@ -135,7 +181,7 @@ class ShiftPermission(Document):
 			if self.log_type == 'OUT':
 				message = _('Your shift permission has been rejected, Please make sure to checkout!')
 			if message and employee_user:
-				create_notification_log(subject, message, [employee_user], self)
+				create_notification_log(subject, message, [employee_user], self, mobile_notification=1)
 
 	def on_cancel(self):
 		if getdate(self.date) < getdate():
@@ -221,7 +267,7 @@ class ShiftPermission(Document):
 		if not self.get("__unsaved"):
 			if self.workflow_state == "Draft" and self.get_doc_before_save().workflow_state == "Pending Approver":
 				# Remove approver's assignment
-				remove(self.doctype, self.name, frappe.session.user, ignore_permissions=False)
+				cancel_assignment(self.doctype, self.name, frappe.session.user)
 
 				# Assign back to document owner
 				add({
@@ -233,7 +279,16 @@ class ShiftPermission(Document):
 
 			if self.workflow_state == "Pending Approver" and self.get_doc_before_save().workflow_state == "Draft":
 				# Remove doc owner's assignment
-				remove(self.doctype, self.name, self.owner, ignore_permissions=False)
+				cancel_assignment(self.doctype, self.name, self.owner)
+
+def send_shift_permission_push(employee, title, body, shift_permission):
+	"""Background job: deliver one Shift Permission push that opens the request when tapped.
+	Failures are logged, not raised."""
+	try:
+		send_push_notification(employee, title, body, data={"url": f"/shift-permission/{shift_permission}"})
+	except Exception:
+		frappe.log_error(title="Shift Permission Push", message=frappe.get_traceback())
+
 
 @frappe.whitelist()
 def fetch_approver(employee, date=None):
@@ -330,8 +385,12 @@ def create_checkin(shift_permission):
 		employee_checkin.shift_type = shift_assignment.shift_type
 		employee_checkin.shift_actual_start = shift_assignment.start_datetime
 		employee_checkin.shift_actual_end = shift_assignment.end_datetime
+		employee_checkin.actual_time = shift_assignment.start_datetime if employee_checkin.log_type == "IN" else shift_assignment.end_datetime
+		# Back-dated during the insert itself (see EmployeeCheckinOverride.before_insert), not with
+		# db_set afterwards: after_insert commits and queues after_insert_background, which updates
+		# this same row from a worker, and a later db_set re-reads the row FOR UPDATE and fails with
+		# "Record has changed since last read" (MariaDB 1020) whenever the worker gets there first.
+		employee_checkin.flags.backdated_creation = str(shift_assignment.start_datetime)+'.000000' if employee_checkin.log_type == "IN" else str(shift_assignment.end_datetime)+'.999999'
 		employee_checkin.flags.ignore_validate = True
 		employee_checkin.save(ignore_permissions=True)
-		employee_checkin.db_set('creation', str(shift_assignment.start_datetime)+'.000000' if employee_checkin.log_type == "IN" else str(shift_assignment.end_datetime)+'.999999')
-		employee_checkin.db_set('actual_time', shift_assignment.start_datetime if employee_checkin.log_type == "IN" else shift_assignment.end_datetime)
 		frappe.db.commit()

@@ -5,10 +5,9 @@
 from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
-from one_fm.hiring.utils import update_onboarding_doc, update_onboarding_doc_workflow_sate
+from one_fm.hiring.utils import update_onboarding_doc
 from frappe.utils import today
 from frappe import _
-from one_fm.processor import sendemail
 
 
 class WorkContract(Document):
@@ -28,57 +27,9 @@ class WorkContract(Document):
 		if self.workflow_state in progress_wf_list:
 			self.progress = progress_wf_list[self.workflow_state]
 
-	def after_insert(self):
-		update_onboarding_doc_workflow_sate(self)
-		update_onboarding_doc(self)
-
-	def on_update(self):
-		self.set_progress()
-		self.update_on_workflow_state()
-		update_onboarding_doc(self)
-
-	def update_on_workflow_state(self):
-		if self.workflow_state =='Submitted for Applicant Review':
-			self.validate_authorized_signatory()
-		if self.workflow_state == 'Awaiting Employee Received Copy':
-			self.validate_autority_signature()
-		if self.workflow_state == 'Completed':
-			self.validate_employee_signature()
-
-	def validate_autority_signature(self):
-		if not self.authorized_signatory_document:
-			frappe.throw(_("Please Attach Document from Authorized Signatory!"))
-
-	def validate_employee_signature(self):
-		if not self.employee_received_document:
-			frappe.throw(_("Please Attach Document from Employee!"))
-
-	def validate_attachments(self):
-		document_required = ["Civil ID Front","Civil ID Back","Passport Front","Passport Back"]
-		for applicant_docs in self.documents:
-			if applicant_docs.document_required in document_required and applicant_docs.attach:
-				document_required.remove(applicant_docs.document_required)
-		if len(document_required) > 0:
-			frappe.throw(_("Please Attach "+ ', '.join(str(x) for x in document_required)+" in Applicant Document!"))
-
-	def validate_authorized_signatory(self):
-		pass
-
-	def on_cancel(self):
-		if self.workflow_state == 'Applicant not Signed':
-			update_onboarding_doc(self, cancel_oe = True)
-		else:
-			update_onboarding_doc(self, True)
-
 	def on_trash(self):
 		if self.docstatus == 0:
 			update_onboarding_doc(self, True)
-
-	def check_for_applicant_signature(self):
-		if self.employee_signature:
-			return True
-		else:
-			return False
 
 	@frappe.whitelist()
 	def get_authorized_signatory(self):
@@ -109,20 +60,6 @@ class WorkContract(Document):
 					civil_id = auth_sign["civil_id_number"]
 					arabic_name = auth_sign["authorized_signatory_name_arabic"]
 			return civil_id, arabic_name
-
-@frappe.whitelist()
-def	fetch_authority_signature(doc):
-	signature = False
-	if doc.select_authorised_signatory_signed_work_contract and doc.pam_file_number:
-		pam_authorized_signatory = frappe.get_doc("PAM Authorized Signatory List",{'pam_file_number':doc.pam_file_number},["authorized_signatory"],as_dict = True)
-		pam_auth_sign = pam_authorized_signatory.as_dict()
-		for auth_sign in pam_auth_sign["authorized_signatory"]:
-			if doc.select_authorised_signatory_signed_work_contract == auth_sign["authorized_signatory_name_english"]:
-				signature = auth_sign["signature"]
-	if signature:
-		doc.authority_signature = signature
-	else:
-		frappe.msgprint(_("Not able to fetch any Authorized Signatory!"))
 
 @frappe.whitelist()
 def get_employee_details_for_wc(type, employee=False, onboard_employee=False):
@@ -164,37 +101,3 @@ def employee_details_for_wc(employee_or_oe):
 				details['effective_from'] = estimated_date_of_joining
 	details['working_hours'] = working_hours
 	return details
-
-
-def email_authority_for_signature(doc):
-	"""
-	This function is to notify the Authorized Signatory and request his action.
-	The Message sent through mail consist of 2 action: Approve and Reject.
-
-	Param: doc -> Work Contract Doc
-
-	It's a action that takes place on update of Leave Application.
-	"""
-	#If Leave Approver Exist
-	if doc.authorized_signatory_user_id:
-		parent_doc = frappe.get_doc('Work Contract', doc.name)
-		args = parent_doc.as_dict() #fetch fields from the doc.
-
-		#Fetch Email Template for Leave Approval. The email template is in HTML format.
-		email_template = frappe.get_doc("Email Template", "Work Contract Approval",)
-		message = frappe.render_template(email_template.response_html, args)
-		subject = email_template.subject
-		recipient= [doc.authorized_signatory_user_id]
-		#send Email notification
-		try:
-			sendemail(
-				recipients = recipient,
-				sender = frappe.get_doc('User', frappe.session.user).email,
-				subject = subject,
-				message = message,
-				reference_doctype = doc.doctype,
-				reference_name = doc.name,
-			)
-			frappe.msgprint(_("Email sent to {0}").format(doc.select_authorised_signatory_signed_work_contract))
-		except frappe.OutgoingEmailError:
-			pass

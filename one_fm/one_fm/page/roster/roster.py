@@ -3,21 +3,20 @@ import json
 from distutils.util import strtobool
 from collections import defaultdict
 from pandas.core.indexes.datetimes import date_range
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta
 from functools import reduce
 from operator import and_
 
 import frappe
 from frappe import _
 from frappe.utils import (
-	nowdate, add_to_date, cstr, cint, getdate, now, today, add_days, add_months,
+	nowdate, add_to_date, cstr, cint, getdate, now, today, add_days,
 	get_first_day, get_last_day, date_diff, get_last_day
 )
 from frappe.query_builder import DocType, Order
 
-from one_fm.one_fm.page.roster.employee_map  import CreateMap, PostMap, WEEKEND_RELIEVER_DAYS
+from one_fm.one_fm.page.roster.employee_map  import CreateMap, PostMap
 from one_fm.api.v1.utils import response
-from one_fm.operations.doctype.operations_shift.operations_shift import resolve_shift_timing
 
 
 
@@ -460,79 +459,18 @@ def is_roster_read_only(site: str = None) -> bool:
 	return is_site_roster_read_only(site)
 
 
-def get_employee_leave_attendance(employees, start_date):
-    """
-    Returns a dict of employees and their corresponding attendance dates if it falls on or after the start date,
-    including dates from approved Annual Leave applications (from_date >= start_date).
-    """
-    attendance_dict = {}
-    # Get attendance marked as On Leave
-    all_attendance = frappe.get_all(
-        "Attendance",
-        {
-            "attendance_date": [">=", start_date],
-            "employee": ["IN", employees],
-            "docstatus": 1,
-            "status": "On Leave"
-        },
-        ["attendance_date", "employee"]
-    )
-    for each in all_attendance:
-        attendance_dict.setdefault(each.employee, []).append(each.attendance_date)
-
-    # Get approved Annual Leave applications with from_date >= start_date
-    leave_applications = frappe.get_all(
-        "Leave Application",
-        {
-            "employee": ["IN", employees],
-            "from_date": [">=", start_date],
-            "leave_type": "Annual Leave",
-            "status": "Approved"
-        },
-        ["employee", "from_date", "to_date"]
-    )
-    for leave in leave_applications:
-        from_date = getdate(leave.from_date)
-        to_date = getdate(leave.to_date)
-        days_count = date_diff(to_date, from_date) + 1  # inclusive
-        leave_days = [add_days(from_date, i) for i in range(days_count)]
-        # Add leave days to attendance_dict, ensuring uniqueness
-        if leave.employee in attendance_dict:
-            attendance_dict[leave.employee].extend(leave_days)
-            # Make unique
-            attendance_dict[leave.employee] = list(sorted(set(attendance_dict[leave.employee])))
-        else:
-            attendance_dict[leave.employee] = leave_days
-
-    return attendance_dict
-
 @frappe.whitelist()
 def schedule_overtime(employees, shift, operations_role,start_date,end_date=None, selected_days_only=0,project_end_date=None):
 	try:
 		check_site_roster_permission(frappe.db.get_value("Operations Shift", shift, "site"))
-		employees = json.loads(employees)
-		if not employees:
-			frappe.throw("Employees must be selected.")
-
-		employee_list = list({obj["employee"] for obj in employees})
-		if cint(project_end_date) and not end_date:
-			project = frappe.db.get_value("Operations Shift", shift, ["project"])
-			if frappe.db.exists("Contracts", {"project": project}):
-				contract, end_date_val = frappe.db.get_value("Contracts", {"project": project}, ["name", "end_date"])
-				if not end_date_val:
-					frappe.throw("Please set contract end date for contract: {contract}".format(contract=contract))
-				else:
-					end_date = end_date_val
-
-		# extreme schedule
-		extreme_schedule(employees=employees, start_date=start_date, end_date=end_date, shift=shift,
-			operations_role=operations_role, otRoster="true", keep_days_off=0, day_off_ot=0,
-			employee_list=employee_list
-		)
+		run_roster_action("Schedule Overtime", {
+			"employees": employees, "shift": shift, "operations_role": operations_role, "start_date": start_date,
+			"end_date": end_date, "selected_days_only": selected_days_only, "project_end_date": project_end_date,
+		})
 		update_roster(key="roster_view")
-
 		response("success", 200, {"message":"Successfully scheduled overtime for employees"})
 	except Exception as e:
+		frappe.db.rollback()
 		frappe.log_error(message=frappe.get_traceback(), title="Schedule Overtime")
 		response("error", 200, None, str(e))
 
@@ -541,231 +479,22 @@ def schedule_overtime(employees, shift, operations_role,start_date,end_date=None
 def schedule_staff(employees, shift, operations_role, otRoster, start_date, project_end_date, keep_days_off=0, keep_days_off_ot=0, day_off_ot=None, end_date=None, selected_days_only=0):
 	try:
 		check_site_roster_permission(frappe.db.get_value("Operations Shift", shift, "site"))
-		_start_date = getdate(start_date)
-
-		validation_logs = []
-		day_off_ot_warning = ""
-		if cint(day_off_ot):
-			day_off_ot_allowed = frappe.db.get_value("Operations Shift", shift, "day_off_ot_allowed")
-			if not day_off_ot_allowed:
-				day_off_ot_warning = f"<br><br><b>Note:</b> This {shift} prohibits Day Off OT."
-
-		user, user_roles, user_employee = get_current_user_details()
-
-		employees = json.loads(employees)
-		if not employees:
-			frappe.throw("Employees must be selected.")
-
-		# Drop entries without a valid employee. These occur when an Over-Time-only cell
-		# (e.g. an Over-Time Client Event) is selected for a Basic action: such cells have an
-		# empty data-selectid, so the client sends an entry with a blank employee.
-		employees = [obj for obj in employees if obj.get("employee")]
-		if not employees:
-			frappe.throw(_("The selected cell cannot be scheduled as Basic. Use 'Change Employee Schedule (OT)' or 'Change Employee Schedule (Others)' for Over-Time / Client Event cells."))
-
-		employee_list = list({obj["employee"] for obj in employees})
-		employee_leave_attendance = get_employee_leave_attendance(employee_list,start_date)
-		if cint(project_end_date) and not end_date:
-			project = frappe.db.get_value("Operations Shift", shift, ["project"])
-			if frappe.db.exists("Contracts", {"project": project}):
-				contract, end_date_val = frappe.db.get_value("Contracts", {"project": project}, ["name", "end_date"])
-				if not end_date_val:
-					validation_logs.append("Please set contract end date for contract: {contract}".format(contract=contract))
-				else:
-					end_date = end_date_val
-					employees = []
-					list_of_date = date_range(start_date, end_date)
-					for obj in employee_list:
-						for day in list_of_date:
-							if  day.date() not in employee_leave_attendance.get(obj,[]):
-								employees.append({"employee": obj, "date": str(day.date())})
-
-			else:
-				validation_logs.append("No contract linked with project {project}".format(project=project))
-
-		elif end_date and not cint(project_end_date):
-			end_date_val = getdate(end_date)
-			employees = []
-			list_of_date = date_range(start_date, end_date_val)
-			for obj in employee_list:
-				for day in list_of_date:
-					if  day.date() not in employee_leave_attendance.get(obj,[]):
-						employees.append({"employee": obj, "date": str(day.date())})
-			end_date = end_date_val
-
-		elif not end_date and not cint(project_end_date) and cint(selected_days_only):
-			# If no end date and no project end date selected and selected_days_only is true
-			employees_valid_dates = []
-			for obj in employees:
-				if getdate(obj.get("date")) not in employee_leave_attendance.get(obj.get("employee"),[]):
-					employees_valid_dates.append({"employee": obj.get("employee"), "date": str(getdate(obj.get("date")))})
-			employees = employees_valid_dates
-
-		elif not cint(project_end_date) and not end_date and not cint(selected_days_only):
-			end_date_val =  getdate(employees[-1].get("date")) if employees else get_last_day(getdate(start_date))
-			employees = []
-			list_of_date = date_range(start_date, end_date_val)
-			for obj in employee_list:
-				for day in list_of_date:
-					if  day.date() not in employee_leave_attendance.get(obj,[]):
-						employees.append({"employee": obj, "date": str(day.date())})
-			end_date = end_date_val
-
-		elif cint(project_end_date) and end_date:
-			validation_logs.append("Please select either the project end date or set a custom date. You cannot set both!")
-
-		emp_tuple = str(employee_list).replace("[", "(").replace("]",")")
-
-		if "Projects Manager" not in user_roles and "Operations Manager" not in user_roles:
-			all_employee_shift_query = frappe.db.sql("""
-				SELECT DISTINCT es.shift, s.supervisor
-				FROM `tabEmployee Schedule` es JOIN `tabOperations Shift` s ON es.shift = s.name
-				WHERE
-				es.date BETWEEN "{start_date}" AND "{end_date}"
-				AND es.employee_availability="Working" AND es.employee IN {emp_tuple}
-				GROUP BY es.shift
-			""".format(start_date=start_date, end_date=end_date, emp_tuple=emp_tuple), as_dict=1)
-
-		# Evaluate final acceptance conditions for creating Employee Schedule
-		
-		# Derive the calendar month from the dates being scheduled — end_date is empty
-		# for Day Off OT / Selected-Days mode and get_last_day("") wrongly returns the
-		# CURRENT month, so the day-off count would be taken from the wrong month.
-		assigned_dates = [getdate(e.get("date")) for e in employees if e.get("date")]
-		ref_date = min(assigned_dates) if assigned_dates else getdate(start_date)
-		month_start = get_first_day(ref_date)
-		month_end = get_last_day(ref_date)
-		
-		for obj in employee_list:
-			rdo_count = frappe.db.count("Employee Schedule", filters={
-				"employee": obj,
-				"employee_availability": "Day Off",
-				"date": ["between", [month_start, month_end]]
-			})
-
-			# Check if we are actively overwriting an existing Day Off
-			# "When Employee Availability=Day Off and Keep Days Off is unchecked"
-			obj_dates = [getdate(e.get("date")) for e in employees if e.get("employee") == obj]
-			overwritten_rdo_count = 0
-			if obj_dates:
-				overwritten_rdo_count = frappe.db.count("Employee Schedule", filters={
-					"employee": obj,
-					"employee_availability": "Day Off",
-					"date": ["in", obj_dates]
-				})
-
-			# Evaluate complex condition: Does Days after Joining Date or Days before Relieving Date
-			# exceed Majority days AND Approved Leave=0 AND Total Rostered Day Offs=0?
-			# Expanded: For overwriting, check if Total Rostered Day Offs <= 1.
-			is_violating_rdo_policy = False
-			if rdo_count == 0 or (rdo_count <= 1 and overwritten_rdo_count > 0 and not cint(keep_days_off)):
-				emp_details = frappe.db.get_value("Employee", obj, ["date_of_joining", "relieving_date"], as_dict=True)
-				if emp_details:
-					month_days = date_diff(month_end, month_start) + 1
-					majority_days = (month_days // 2) + 1
-					
-					doj = emp_details.get("date_of_joining")
-					relieving_date = emp_details.get("relieving_date")
-					
-					days_after_joining = month_days
-					if doj and getdate(doj) > month_start:
-						if getdate(doj) <= month_end:
-							days_after_joining = date_diff(month_end, getdate(doj)) + 1
-						else:
-							days_after_joining = 0
-							
-					days_before_relieving = month_days
-					if relieving_date and getdate(relieving_date) < month_end:
-						if getdate(relieving_date) >= month_start:
-							days_before_relieving = date_diff(getdate(relieving_date), month_start) + 1
-						else:
-							days_before_relieving = 0
-							
-					exceeds_majority = (days_after_joining > majority_days) or (days_before_relieving > majority_days)
-					
-					leave_count = frappe.db.count("Leave Application", filters={
-						"employee": obj,
-						"leave_type": "Annual Leave",
-						"status": "Approved",
-						"from_date": ["<=", month_end],
-						"to_date": [">=", month_start]
-					})
-					
-					if exceeds_majority and (leave_count == 0):
-						is_violating_rdo_policy = True				
-
-			# Execute new overwrite condition check explicitly
-			if overwritten_rdo_count > 0 and not cint(keep_days_off):
-				if rdo_count <= 1 and is_violating_rdo_policy:
-					validation_logs.append(f"<li><b>{obj}</b>'s total scheduled day off for this full calendar month will be less than 1. Please assign a day off before overwriting.</li>")
-
-				existing_rdos = frappe.get_all("Employee Schedule", filters={
-					"employee": obj,
-					"employee_availability": "Day Off",
-					"date": ["in", obj_dates]
-				}, pluck="name")
-				if existing_rdos:
-					has_reliever = frappe.db.exists("Employee Schedule", {
-						"relieving_employee_schedule": ["in", existing_rdos],
-						"docstatus": ["!=", 2]
-					})
-					if has_reliever:
-						validation_logs.append("<li>A Reliever is currently set for this day. Please adjust the shift of the reliever before re-assigning the original staff to Working to the selected Operations Shift.</li>")
-
-			pref = frappe.db.get_value("Employee", obj, "custom_day_off_preference")			
-			if cint(day_off_ot) and pref == "Day Off":
-				emp_name = frappe.db.get_value("Employee", obj, "employee_name") or obj
-				obj_dates = [getdate(e.get("date")) for e in employees if e.get("employee") == obj]
-				if obj_dates:
-					from_date = min(obj_dates).strftime("%Y-%m-%d")
-					to_date = max(obj_dates).strftime("%Y-%m-%d")
-				else:
-					from_date = getdate(start_date).strftime("%Y-%m-%d")
-					to_date = getdate(end_date).strftime("%Y-%m-%d") if end_date else from_date
-				
-				import urllib.parse
-				query_params = {
-					"employee": obj,
-					"employee_name": emp_name,
-					"purpose": "Day Off Overtime",
-					"from_date": from_date,
-					"to_date": to_date,
-					"status": "Draft"
-				}
-				link = "/app/shift-request/new?" + urllib.parse.urlencode(query_params)
-				shift_req_link = f"<a href='{link}' target='_blank' style='text-decoration: underline; font-weight: bold;'>Shift Request</a>"
-				
-				validation_logs.append(f"<li><b>{obj}</b>'s Day Off Preference has been set as 'Day Off'. Please assign other employee or create {shift_req_link} for Day Off OT.</li>")
-
-			if cint(day_off_ot) and pref == "Day Off OT":
-				if rdo_count == 0 and is_violating_rdo_policy:
-					validation_logs.append(f"<li><b>{obj}</b>'s total scheduled day off for this full calendar month is 0. Please assign a day off.</li>")
-
-
-		if len(validation_logs) > 0:
-			msg = "<ul style='padding-left: 20px;'>" + "".join([log if log.startswith("<li>") else f"<li>{log}</li>" for log in validation_logs]) + "</ul>"
-			frappe.log_error(message=msg, title="Roster Schedule Validation")
-			frappe.throw(msg, title="Roster Schedule")
-		else:
-			# extreme schedule
-			extreme_schedule(employees=employees, start_date=start_date, end_date=end_date, shift=shift,
-				operations_role=operations_role, otRoster=otRoster, keep_days_off=keep_days_off, keep_days_off_ot=keep_days_off_ot, day_off_ot=day_off_ot,
-				employee_list=employee_list, day_off_ot_warning=day_off_ot_warning
-			)
-			update_roster(key="roster_view")
-
-			response("success", 200, {"message":"Successfully rostered employees"})
+		run_roster_action("Schedule Staff", {
+			"employees": employees, "shift": shift, "operations_role": operations_role, "otRoster": otRoster,
+			"start_date": start_date, "project_end_date": project_end_date, "keep_days_off": keep_days_off,
+			"keep_days_off_ot": keep_days_off_ot, "day_off_ot": day_off_ot, "end_date": end_date,
+			"selected_days_only": selected_days_only,
+		})
+		update_roster(key="roster_view")
+		response("success", 200, {"message":"Successfully rostered employees"})
 	except Exception as e:
+		frappe.db.rollback()
 		frappe.log_error(message=frappe.get_traceback(), title="Schedule Roster")
 		response("error", 200, None, str(e))
 
 @frappe.whitelist()
 def update_others_schedule(employees: str, day_off_ot: int, category: str):
-	"""
-	Update the Day Off OT status on Employee Schedule records for
-	Client Event or On-the-job Training entries.
-	All updates are transactional — if any record fails, the entire batch is rolled back.
-	"""
+	"""Set Day Off OT on Client Event or On-the-job Training schedules, all or none."""
 	try:
 		user, user_roles, user_employee = get_current_user_details()
 		allowed_roles = {"Operations Manager", "Projects Manager", "Site Supervisor", "Shift Manager", "Shift Supervisor"}
@@ -778,64 +507,14 @@ def update_others_schedule(employees: str, day_off_ot: int, category: str):
 
 		check_employee_roster_permission(employees_list)
 
-		day_off_ot = cint(day_off_ot)
-
-		# Map category to employee_availability value
-		availability_map = {
-			"Client Event": "Client Event",
-			"On-the-job Training": "On-the-job Training"
-		}
-		expected_availability = availability_map.get(category)
-		if not expected_availability:
-			frappe.throw(_("Invalid category. Must be 'Client Event' or 'On-the-job Training'."))
-
-		updated_count = 0
-		errors = []
-
-		for entry in employees_list:
-			employee = entry.get("employee")
-			schedule_date = entry.get("date")
-
-			if not employee or not schedule_date:
-				errors.append(f"Missing employee or date in entry: {entry}")
-				continue
-
-			# Find the matching Employee Schedule record
-			schedule_name = frappe.db.get_value(
-				"Employee Schedule",
-				{
-					"employee": employee,
-					"date": schedule_date,
-					"employee_availability": expected_availability,
-					"roster_type": "Basic"
-				},
-				"name"
-			)
-
-			if not schedule_name:
-				emp_name = frappe.db.get_value("Employee", employee, "employee_name") or employee
-				errors.append(
-					f"No {category} schedule found for {emp_name} on {schedule_date}."
-				)
-				continue
-
-			# Update day_off_ot
-			frappe.db.set_value("Employee Schedule", schedule_name, "day_off_ot", day_off_ot)
-			updated_count += 1
-
-		if errors:
-			frappe.db.rollback()
-			error_msg = "<ul>" + "".join([f"<li>{e}</li>" for e in errors]) + "</ul>"
-			frappe.throw(error_msg, title=_("Schedule Update Failed"))
-
-		# Commit and notify
-		frappe.db.commit()
+		result = run_roster_action("Others", {"employees": employees, "day_off_ot": day_off_ot, "category": category})
 		update_roster(key="roster_view")
 
 		response("success", 200, {
-			"message": f"Successfully updated Day Off OT for {updated_count} schedule(s)."
+			"message": f"Successfully updated Day Off OT for {cint(result.get('updated_count'))} schedule(s)."
 		})
 	except Exception as e:
+		frappe.db.rollback()
 		frappe.log_error(message=frappe.get_traceback(), title="Update Others Schedule")
 		response("error", 200, None, str(e))
 
@@ -843,367 +522,37 @@ def update_roster(key):
 	frappe.publish_realtime(key, "Success")
 
 
-def extreme_schedule(employees, shift, operations_role, otRoster, start_date, end_date, keep_days_off, day_off_ot,
-	employee_list, selected_reliever=None, keep_days_off_ot=0, day_off_ot_warning=""):
-	if not employees:
-		frappe.throw("Please select employees before rostering")
-		return
-	creation = now()
-	owner = frappe.session.user
-	operations_shift_doc = frappe.get_doc("Operations Shift", shift, ignore_permissions=True)
-	operations_role_doc = frappe.get_doc("Operations Role", operations_role, ignore_permissions=True)
-	day_off_ot = cint(day_off_ot)
-	# roster_type is driven solely by whether the OT (second-shift) dialog was used.
-	# day_off_ot is an independent flag: a Day Off OT first shift is still "Basic".
-	roster_type = "Over-Time" if otRoster == "true" else "Basic"
-
-	# WI-001687: OT scheduling is no longer blocked for shifts without
-	# 'Double Shift OT Allowed'. Selection is unrestricted (a soft warning is
-	# shown client-side); non-compliant OT is tracked via the Roster Double
-	# Shift OT Checker (WI-001688) rather than blocked here.
-
-	# check for end date
-	if end_date:
-		end_date_val = getdate(end_date)
-		start_date_val = getdate(start_date)
-        # Build a map of selected employees
-		employee_set = list(set(i["employee"] for i in employees))
-		new_employees = []
-		for emp in employee_set:
-			current = start_date_val
-			while current <= end_date_val:
-				new_employees.append({"employee": emp,"date": str(current)})
-				current += timedelta(days=1)
-		if new_employees:
-			employees = new_employees.copy()
+ROSTER_GENERATOR_MODEL = "Employee Schedule Generator - v1"
 
 
-	# if keeps_days_off is checked
-	if cint(keep_days_off):
-		days_off_list = frappe.db.get_list("Employee Schedule", filters={
-			"employee":["IN", [i["employee"] for i in employees]],
-			"date": ["IN", [i["date"] for i in employees]],
-			"employee_availability": "Day Off"
-		}, fields=["name", "employee", "date"])
-		days_off_dict = {}
-		if days_off_list:
-			# build a dict in the form {"hr-emp-0002:["2023-01-01,]}
-			for i in days_off_list:
-				if days_off_dict.get(i.employee):
-					days_off_dict[i.employee].append(str(i.date))
-				else:
-					days_off_dict[i.employee] = [str(i.date)]
-			new_employees = []
-			if employees and len(days_off_dict):
-				for i in employees:
-					if not (i.get("date") in days_off_dict.get(i.get("employee"),[])):
-						new_employees.append(i)
-				if new_employees:
-					employees = new_employees.copy()
+def run_roster_action(request_kind, data):
+	"""Run one Roster page action as an instance of the generator map and return its final task data.
 
-	# if keeps_days_off_ot is checked
-	if cint(keep_days_off_ot):
-		day_off_ot_list = frappe.db.get_list("Employee Schedule", filters={
-			"employee": ["IN", [i["employee"] for i in employees]],
-			"date": ["IN", [i["date"] for i in employees]],
-			"roster_type": "Basic",
-			"day_off_ot": 1
-		}, fields=["employee", "date"])
-
-		# Build a quick lookup map for (employee, date) → True if day_off_ot is set
-		day_off_ot_map = {(i.employee, str(i.date)): True for i in day_off_ot_list}
-
-		# Inject day_off_ot = 1 into employees if Basic schedule has it
-		for i in employees:
-			if day_off_ot_map.get((i["employee"], i["date"])):
-				i["day_off_ot"] = 1
-
-	employees_list_db = frappe.db.get_list("Employee", filters={"name": ["IN", employee_list]}, fields=["name", "employee_name", "department","date_of_joining", "relieving_date"], ignore_permissions=True)
-	employees_dict = {}
-	for i in employees_list_db:
-		employees_dict[i.name] = i
-
-	# make data structure for the roster
-	shift_start_time, shift_end_time = frappe.db.get_value("Operations Shift", shift, ["start_time", "end_time"])
-
-	# WI-001832: the hours are resolved per date rather than once for the whole batch. A post
-	# with a Friday override runs different hours that day, so one pair of times for the
-	# range would have written the default over every Friday in it.
-	timing_cache = {}
-
-	def schedule_timing(date):
-		"""(shift_type, start_datetime, end_datetime) this post resolves to on one date."""
-		if date not in timing_cache:
-			timing = resolve_shift_timing(operations_shift_doc, date)
-			end_date = add_days(date, 1) if timing.start_time > timing.end_time else date
-			timing_cache[date] = (
-				timing.shift_type,
-				datetime.strptime(f"{date} {timing.start_time}", "%Y-%m-%d %H:%M:%S"),
-				datetime.strptime(f"{end_date} {timing.end_time}", "%Y-%m-%d %H:%M:%S"),
-			)
-		return timing_cache[date]
-
-	employees_date_dict = {}
-	for i in employees:
-		# Ensure employee exists in employees_dict and has date_of_joining
-		employee_detail = employees_dict.get(i.get("employee"))
-		if employee_detail and employee_detail.get("date_of_joining"):
-			joining_date = getdate(employee_detail.get("date_of_joining"))
-			current_date = getdate(i.get("date"))
-			relieving_date = employee_detail.get("relieving_date")
-
-			if joining_date <= current_date and (not relieving_date or current_date <= getdate(relieving_date)):
-				day_shift_type, day_start, day_end = schedule_timing(i["date"])
-				employees_date_dict.setdefault(i["employee"], []).append({
-					"date": i["date"],
-					"shift_type": day_shift_type,
-					"start_datetime": day_start,
-					"end_datetime": day_end,
-					"day_off_ot": i.get("day_off_ot")
-				})
-		else:
-			# Log or handle cases where employee details or date_of_joining is missing
-			frappe.log_error(message=f"Employee {i.get('employee')} missing details or date_of_joining.", title="Extreme Schedule Data Prep")
-
-
-	# check for intersection schedules
-	error_msg = """"""
-	checklist = []
-	for emp, dates in employees_date_dict.items():
-		datelist = [i["date"] for i in dates]
-		if (len(datelist)==1):datelist.append(datelist[0]) # This creates a tuple of (date, date) if only one date, which might not be what SQL IN expects for a single value.
-		date_tuple_str = f"('{datelist[0]}')" if len(datelist) == 1 else str(tuple(datelist))
-		intersect_query = frappe.db.sql(f"""
-			SELECT DISTINCT name, date, start_datetime, end_datetime, shift_type, employee_availability, roster_type
-			FROM
-			`tabEmployee Schedule` WHERE employee="{emp}" AND date IN {date_tuple_str}
-			AND NOT roster_type="{roster_type}"
-		""", as_dict=1)
-		if intersect_query:
-			for iq in intersect_query:
-				if not iq.name in checklist:
-					if iq.employee_availability=="Working":
-						for d_item in dates:
-							if d_item["date"] == str(iq.date):
-								if (d_item["start_datetime"] <= iq.start_datetime and iq.end_datetime <= d_item["end_datetime"] and iq.end_datetime.date()==d_item["end_datetime"].date()) or \
-								   (iq.start_datetime >= d_item["start_datetime"] and  d_item["end_datetime"] <= iq.end_datetime and iq.end_datetime.date()==d_item["end_datetime"].date()) or \
-								   (d_item["start_datetime"] >= iq.start_datetime and iq.end_datetime >= d_item["end_datetime"] and iq.end_datetime.date()==d_item["end_datetime"].date()):
-									error_msg += f"{emp}, {iq.date}, Requested: <b>{d_item['start_datetime'].strftime('%d-%m-%Y %-I %p')} to {d_item['end_datetime'].strftime('%d-%m-%Y %-I %p')}</b>, Existing: <b>{iq.start_datetime.strftime('%d-%m-%Y %-I %p')} to {iq.end_datetime.strftime('%d-%m-%Y %-I %p')} ({iq.roster_type})</b><hr>\n"
-					checklist.append(iq.name)
-	if error_msg:
-		error_head = f"""
-			Some of the schedules you requested with shift <b>{shift}: {shift_start_time} - {shift_end_time}</b> intersect with existing schedule shift time.<br>
-			Below list shows: Employee, Date, Requested Schedule and Existing Schedule.
-			<hr>
-		"""
-		frappe.throw(error_head+error_msg)
-
-
-	query = """
-		INSERT INTO `tabEmployee Schedule` (`name`, `employee`, `employee_name`, `department`, `date`, `shift`, `site`, `project`, `shift_type`, `employee_availability`,
-		`operations_role`, `post_abbrv`, `roster_type`, `day_off_ot`, `start_datetime`, `end_datetime`, `owner`, `modified_by`, `creation`, `modified`,
-		`is_relieving_schedule`, `relieving_employee_schedule`)
-		VALUES
+	The map runs inside this request. A refused request raises, and the caller rolls back so
+	neither the schedules nor the instance are kept. The result is the data of the last
+	completed task of this instance (BPMN Activity Log).
 	"""
-	can_create = False
-	omitted_days = set()
-	inserted_names = []
+	from processa.processa_engine.instances.starting import start_process
 
-	# Create a temporary structure to count new schedules per day from the current batch
-	daily_add_count = defaultdict(int)
-	for emp, date_values in employees_date_dict.items():
-		for dateval in date_values:
-			daily_add_count[dateval.get("date")] +=1
+	try:
+		started = start_process(ROSTER_GENERATOR_MODEL, initial_data=frappe.as_json({**data, "request_kind": request_kind}))
+	except Exception:
+		# A script re-throws a refusal as a plain ValidationError, which queues the same message twice.
+		seen = set()
+		frappe.local.message_log = [
+			m for m in frappe.local.message_log
+			if not (m.get("message") in seen or seen.add(m.get("message")))
+		]
+		raise
+	log = frappe.get_all(
+		"BPMN Activity Log",
+		filters={"instance": started["instance"], "action": "Completed"},
+		fields=["data"],
+		order_by="creation desc",
+		limit=1,
+	)
+	return frappe._dict(frappe.parse_json(log[0].data) or {}) if log else frappe._dict()
 
-	query_values = [] # Prepare placeholder rows for bulk insert
-	query_params = [] # Flat parameter list bound to those placeholders
-	skipped_ot_no_basic = []
-	skipped_ot_overlap = []
-
-
-	for employee_name_iter, date_values in employees_date_dict.items():
-		for datevalue in date_values:
-			current_processing_date = datevalue.get("date")
-
-			# For each date, check overfill status
-			post_data = validate_overfilled_post([current_processing_date], operations_shift_doc.name, operations_role_doc.name)
-			post_number = post_data.get("post_number", 0)
-			schedule_data = post_data.get("schedule_dict", {})
-
-			if roster_type == "Over-Time":
-				# Query for existing Basic schedule for this employee and date
-				basic_schedule = frappe.db.get_value(
-					"Employee Schedule",
-					{
-						"employee": employee_name_iter,
-						"date": current_processing_date,
-						"roster_type": "Basic",
-						"employee_availability": "Working"
-					},
-					["start_datetime", "end_datetime"]
-				)
-				if not basic_schedule:
-					skipped_ot_no_basic.append(f"{employee_name_iter} on {current_processing_date}")
-					continue
-
-				# Check for overlap
-				ot_start = datevalue.get("start_datetime")
-				ot_end = datevalue.get("end_datetime")
-				basic_start = basic_schedule[0]
-				basic_end = basic_schedule[1]
-
-				# If Over-Time overlaps with Basic, skip scheduling Over-Time
-				if not (ot_end <= basic_start or ot_start >= basic_end):
-					skipped_ot_overlap.append(f"{employee_name_iter} on {current_processing_date}")
-					continue
-
-			# if current_processing_date not in omitted_days:
-			already_scheduled = int(schedule_data.get(current_processing_date, 0))
-			num_to_add_this_day = daily_add_count[current_processing_date]
-
-			if already_scheduled + num_to_add_this_day > post_number:
-				omitted_days.add(current_processing_date)
-
-
-			employee_doc = employees_dict.get(employee_name_iter)
-			name = f"{datevalue['date']}_{employee_name_iter}_{roster_type}"
-			inserted_names.append(name)
-			day_off_ot_val = datevalue.get('day_off_ot') or day_off_ot
-			# Values are bound as parameters, never interpolated: an employee name
-			# carrying an apostrophe (e.g. "Timothy Kamnong'Ona") used to close the
-			# string literal and fail the whole INSERT with a SQL syntax error.
-			query_values.append("(%s, %s, %s, %s, %s, %s, %s, %s, %s, 'Working', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, NULL)")
-			query_params.extend([
-				name, employee_name_iter, employee_doc.employee_name, employee_doc.department,
-				datevalue['date'], operations_shift_doc.name, operations_shift_doc.site,
-				operations_shift_doc.project,
-				datevalue.get('shift_type') or operations_shift_doc.shift_type,
-				operations_role_doc.name, operations_role_doc.post_abbrv, roster_type,
-				cint(day_off_ot_val), datevalue.get('start_datetime'), datevalue.get('end_datetime'),
-				owner, owner, creation, creation,
-			])
-			can_create = True
-
-
-	if query_values:
-		query += ",\n".join(query_values)
-		query += f"""
-			ON DUPLICATE KEY UPDATE
-			modified_by = VALUES(modified_by),
-			modified = VALUES(modified),
-			operations_role = VALUES(operations_role),
-			post_abbrv = VALUES(post_abbrv),
-			roster_type = VALUES(roster_type),
-			shift = VALUES(shift),
-			project = VALUES(project),
-			site = VALUES(site),
-			/* reference_docname is assigned before reference_doctype: MariaDB evaluates this
-			   list left to right, so the docname guard has to read reference_doctype while it
-			   still holds the pre-update value. The Client Event guard is unchanged; the OJT
-			   branch keys on reference_doctype so a Shift Request reference is never touched. */
-			reference_docname = IF(employee_availability = 'Client Event' OR reference_doctype = 'On the Job Training', NULL, reference_docname),
-			reference_doctype = IF(employee_availability = 'Client Event' OR reference_doctype = 'On the Job Training', NULL, reference_doctype),
-			client_event = IF(employee_availability = 'Client Event', NULL, client_event),
-			event_staff = IF(employee_availability = 'Client Event', NULL, event_staff),
-			event_location = IF(employee_availability = 'Client Event', NULL, event_location),
-			is_event_schedule = IF(employee_availability = 'Client Event', 0, is_event_schedule),
-			/* Every row this statement touches becomes "Working" below, and a Working schedule
-			   must never carry an OJT link: it would be dropped by the Roster Post Actions fill
-			   checker, which reads the post as short-staffed and raises a "not filled" document
-			   every day. Unconditional, so it also self-heals rows left stale by earlier writes. */
-			on_the_job_training = NULL,
-			shift_type = VALUES(shift_type),
-			day_off_ot = VALUES(day_off_ot),
-			employee_availability = "Working",
-			start_datetime= VALUES(start_datetime),
-			end_datetime= VALUES(end_datetime),
-			is_relieving_schedule = 0,
-			relieving_employee_schedule = NULL,
-			is_day_off_reliever = 0,
-			is_weekend_reliever = 0,
-			is_annual_leave_reliever = 0,
-			leave_application = NULL
-		"""
-		if can_create:
-			frappe.db.sql(query, values=query_params)
-			frappe.db.commit()
-
-			# WI-002283: these rows were written by the INSERT above, not through the
-			# ORM, so before_insert never ran and the DSOT gate never saw them. A second
-			# shift has to wait for approval however it was rostered.
-			if roster_type == "Over-Time":
-				from one_fm.operations.doctype.employee_schedule.employee_schedule import (
-					hold_overtime_for_approval,
-				)
-
-				pending = hold_overtime_for_approval(inserted_names)
-				frappe.db.commit()
-
-				if pending:
-					pending_msg = _(
-						"Notice: The requested Double Shift Overtime (DSOT) is currently Pending Approval. "
-						"It is shown on the Roster UI in the Pending colour until it has been approved or rejected by the authorized user."
-					)
-					pending_rows = frappe.get_all(
-						"Employee Schedule",
-						filters={"name": ["in", pending]},
-						fields=["employee_name", "date"],
-					)
-					if pending_rows:
-						details = "<br>".join(
-							f"{row.get('employee_name')} on {row.get('date')}" for row in pending_rows
-						)
-						pending_msg = f"{pending_msg}<br><br>{details}"
-					frappe.msgprint(pending_msg, title=_("DSOT Pending Approval"), indicator="orange")
-
-
-	if skipped_ot_no_basic:
-		frappe.msgprint("Over-Time schedule was not created for the following because no Basic schedule exists:<br>" + "<br>".join(skipped_ot_no_basic))
-	if skipped_ot_overlap:
-		frappe.msgprint("Over-Time schedule was not created for the following because it overlaps with Basic schedule:<br>" + "<br>".join(skipped_ot_overlap))
-
-
-	if omitted_days:
-		omitted_days_str = ", ".join(datetime.strptime(date, "%Y-%m-%d").strftime("%d-%m-%Y") for date in sorted(set(omitted_days)))
-		title = "This action has overfilled the post for the following dates."
-		msg = f"""
-		<b>Role: {operations_role_doc.post_abbrv}</b> ({operations_role_doc.name}) <br>
-		<b>Shift:</b> {operations_shift_doc.name}<br>
-		<b>Dates:</b> {omitted_days_str}
-		{day_off_ot_warning}
-		"""
-		frappe.msgprint(_(msg), _(title))
-	elif day_off_ot_warning:
-		frappe.msgprint(_(day_off_ot_warning.replace("<br><br><b>Note:</b> ", "")), _("Day Off OT Warning"))
-
-
-	frappe.enqueue(update_employee_shift, employees=list(employees_date_dict.keys()), shift=shift, owner=owner, creation=creation)
-
-
-def validate_overfilled_post(date_list_str, operations_shift_name, operations_role):
-	cond = ""
-	schedule_dict = {}
-	base_query = f""" SELECT date ,count(name) as schedule_count from `tabEmployee Schedule`  WHERE shift = "{operations_shift_name}" and employee_availability = "Working" """
-	post_number_res = frappe.db.sql(f""" SELECT count(name) as post_number from `tabOperations Post` where status = 'Active' and site_shift = '{operations_shift_name}' and post_template = '{operations_role}' """,as_dict=1)
-	post_number = post_number_res[0].get("post_number") if post_number_res else 0
-
-	if not date_list_str: # Handle empty date list
-		return { "schedule_dict": schedule_dict, "post_number": post_number }
-
-	if len(date_list_str) == 1:
-		cond = f" AND date = '{date_list_str[0]}'"
-	elif len(date_list_str) > 1:
-		# Correctly format tuple for SQL IN clause
-		cond = f" AND date in {str(tuple(date_list_str))}"
-
-	full_query = base_query + cond + " GROUP BY date" if cond else base_query + " GROUP BY date"
-
-	schedule_number_res = frappe.db.sql(full_query,as_dict=1)
-	for each_item in schedule_number_res:
-		schedule_dict[each_item.get("date").strftime("%Y-%m-%d")] = each_item.schedule_count
-
-
-	return { "schedule_dict": schedule_dict, "post_number": post_number }
 
 def update_employee_shift(employees, shift, owner, creation):
 	"""Update employee assignment"""
@@ -1269,82 +618,18 @@ def update_employee_shift(employees, shift, owner, creation):
 
 
 @frappe.whitelist()
-def schedule_leave(employees, leave_type, start_date, end_date):
-	try:
-		employees_list = json.loads(employees)
-		check_employee_roster_permission(employees_list)
-
-		for employee_item in employees_list:
-			for date_item in pd.date_range(start=start_date, end=end_date):
-				date_str = cstr(date_item.date())
-				if frappe.db.exists("Employee Schedule", {"employee": employee_item["employee"], "date": date_str}):
-					roster = frappe.get_doc("Employee Schedule", {"employee": employee_item["employee"], "date": date_str})
-					roster.shift = None
-					roster.shift_type = None
-					roster.project = None
-					roster.site = None
-				else:
-					roster = frappe.new_doc("Employee Schedule")
-					roster.employee = employee_item["employee"]
-					roster.date = date_str
-				roster.employee_availability = leave_type
-				roster.save(ignore_permissions=True)
-		frappe.db.commit()
-	except Exception as e:
-		frappe.log_error(message=frappe.get_traceback(), title="Schedule Leave Error")
-		response("error", 500, None, str(e))
-
-
-@frappe.whitelist(allow_guest=True)
 def unschedule_staff(employees, roster_type, start_date=None, end_date=None, never_end=0, selected_days_only=0):
 	try:
-		_start_date = getdate(start_date) if start_date else None
-		stop_date = getdate(end_date) if end_date else None
-
-		employees = json.loads(employees)
-		check_employee_roster_permission(employees)
-		employee_list = list({obj["employee"] for obj in employees})
-
-		if not employees:
-			response("Error", 400, None, {"message": "Employees must be selected."})
-
-		if not selected_days_only and not _start_date:
-			frappe.throw("Must provide a start date if selected days are not targetted")
-
-		if _start_date:
-			employees = [i for i in employees if getdate(i["date"])>=_start_date]
-
-		if end_date:
-			end_date_val = getdate(end_date)
-			employees = []
-			list_of_date = date_range(start_date, end_date_val)
-			for obj in employee_list:
-				for day in list_of_date:
-					employees.append({"employee": obj, "date": str(day.date())})
-			end_date = end_date_val
-
-		# If roster type is "Basic" then delete Basic/Over-Time schedules otherwise delete only target roster type schedules
-		roster_type_query = "roster_type in ('Basic', 'Over-Time')" if roster_type == "Basic" else f"roster_type = '{roster_type}'"
-
-		# check if no end date
-		if cint(never_end) == 1:
-			employees_to_delete = []
-			for i in employees:
-				if not i["employee"] in employees_to_delete:
-					employees_to_delete.append(i["employee"])
-			# delete all schedules greater than start date
-			employees_to_delete=str(tuple(employees_to_delete)).replace(",)", ")")
-			frappe.db.sql(f"""
-				DELETE FROM `tabEmployee Schedule` WHERE employee IN {employees_to_delete} and date>="{start_date}" and {roster_type_query}
-			""")
-		else:
-			for i in employees:
-				frappe.db.sql(f"""
-					DELETE FROM `tabEmployee Schedule` WHERE employee="{i["employee"]}" and date="{i["date"]}" and {roster_type_query}
-				""")
+		check_employee_roster_permission(json.loads(employees))
+		run_roster_action("Unschedule", {
+			"employees": employees, "roster_type": roster_type, "start_date": start_date, "end_date": end_date,
+			"never_end": never_end, "selected_days_only": selected_days_only,
+		})
+		update_roster(key="roster_view")
 		response("Success", 200, {"message":"Staff(s) unscheduled successfully"})
 	except Exception as e:
-		frappe.throw(str(e))
+		frappe.db.rollback()
+		frappe.log_error(message=frappe.get_traceback(), title="Unschedule Staff")
 		response("Error", 200, None, str(e))
 
 
@@ -2003,683 +1288,52 @@ def delete_existing_post_schedules(date_str_arg,post_name_arg):
 	except:
 		frappe.log_error(message=frappe.get_traceback(), title="Error Deleting Post Schedules")
 
-def check_day_off_preference_validation(employees, date_list, attempt_type="Day Off", is_update=False):
-	"""
-	Validates if an employee can be rostered for Day Off or Day Off OT based on their preference
-	and current Rostered Day Off (RDO) count for the calendar months of the given dates.
-	
-	args:
-		employees: list of employee names/dicts
-		date_list: list of dates being scheduled
-		attempt_type: 'Day Off' or 'Day Off OT'
-		is_update: True if updating an existing schedule, False if creating new
-	"""
-	if not employees or not date_list:
-		return
-
-	# Normalize employees to a list of dicts with 'employee' and 'date'
-	extracted_emps = []
-	for emp in employees:
-		if isinstance(emp, dict):
-			extracted_emps.append(emp.get("employee"))
-			if "date" in emp and emp["date"] not in date_list:
-				date_list.append(getdate(emp["date"]))
-		else:
-			extracted_emps.append(emp)
-			
-	employee_names = list(set(extracted_emps))
-	if not employee_names:
-		return
-
-	# Fetch preferences and dates for all employees in one go
-	preferences = frappe.get_all(
-		"Employee", 
-		filters={"name": ["in", employee_names]}, 
-		fields=["name", "employee_name", "custom_day_off_preference", "date_of_joining", "relieving_date"]
-	)
-	pref_map = {p.name: p for p in preferences}
-
-	# Identify calendar months involved
-	month_ranges = {}
-	for d in date_list:
-		dt = getdate(d)
-		month_key = (dt.year, dt.month)
-		if month_key not in month_ranges:
-			month_ranges[month_key] = {"start": get_first_day(dt), "end": get_last_day(dt)}
-
-	# Gather RDO count per employee per month
-	errors = []
-	for emp in employee_names:
-		emp_data = pref_map.get(emp)
-		if not emp_data:
-			continue
-		pref = emp_data.get("custom_day_off_preference")
-		if not pref:
-			continue # Optional: default behavior if no preference is set
-
-		for month_key, m_range in month_ranges.items():
-			month_start = m_range["start"]
-			month_end = m_range["end"]
-			
-			# Get total RDO for this month
-			rdo_count = frappe.db.count("Employee Schedule", filters={
-				"employee": emp,
-				"employee_availability": "Day Off",
-				"date": ["between", [month_start, month_end]]
-			})
-
-			if pref == "Day Off":
-				if attempt_type == "Day Off":
-					pass # Allowed
-
-			elif pref == "Day Off OT":
-				if attempt_type == "Day Off":
-					if rdo_count > 0:
-						
-						month_days = date_diff(month_end, month_start) + 1
-						majority_days = (month_days // 2) + 1
-						
-						doj = emp_data.get("date_of_joining")
-						relieving_date = emp_data.get("relieving_date")
-						
-						days_after_joining = month_days
-						if doj and getdate(doj) > month_start:
-							if getdate(doj) <= month_end:
-								days_after_joining = date_diff(month_end, getdate(doj)) + 1
-							else:
-								days_after_joining = 0
-								
-						days_before_relieving = month_days
-						if relieving_date and getdate(relieving_date) < month_end:
-							if getdate(relieving_date) >= month_start:
-								days_before_relieving = date_diff(getdate(relieving_date), month_start) + 1
-							else:
-								days_before_relieving = 0
-								
-						exceeds_majority = (days_after_joining > majority_days) or (days_before_relieving > majority_days)
-						
-						# Approved Annual Leave in this month
-						leave_count = frappe.db.count("Leave Application", filters={
-							"employee": emp,
-							"leave_type": "Annual Leave",
-							"status": "Approved",
-							"from_date": ["<=", month_end],
-							"to_date": [">=", month_start]
-						})
-						
-						condition_met = exceeds_majority and (leave_count == 0) and (rdo_count == 0)
-						
-						if not condition_met:
-							emp_name = emp_data.get("employee_name") or emp
-							emp_dates = [getdate(e) for e in date_list if e]
-							if emp_dates:
-								from_date = min(emp_dates).strftime("%Y-%m-%d")
-								to_date = max(emp_dates).strftime("%Y-%m-%d")
-							else:
-								from_date = getdate().strftime("%Y-%m-%d")
-								to_date = getdate().strftime("%Y-%m-%d")
-							
-							import urllib.parse
-							query_params = {
-								"employee": emp,
-								"employee_name": emp_name,
-								"purpose": "Assign Day Off",
-								"from_date": from_date,
-								"to_date": to_date,
-								"status": "Draft"
-							}
-							link = "/app/shift-request/new?" + urllib.parse.urlencode(query_params)
-							shift_req_link = f"<a href='{link}' target='_blank' style='text-decoration: underline; font-weight: bold;'>Shift Request</a>"
-							
-							errors.append(f"<li><b>{emp}</b>'s Day Off Preference has been set as 'Day Off OT'. Please create {shift_req_link} for Day Off.</li>")
-
-	if errors:
-		msg = "<ul style='padding-left: 20px;'>" + "".join(errors) + "</ul>"
-		frappe.throw(msg, title="Day Off Preference Validation Mismatch")
-							
-				
-def check_client_day_off_eligibility(employee, date_str):
-	"""
-	Check whether an employee is eligible to receive a 'Client Day Off' on a given date.
-	Eligibility requires that the mandatory Day Off quota has been fully rostered
-	within the applicable period (weekly or monthly).
-
-	Returns:
-		(True, None)              – eligible, proceed with Client Day Off.
-		(False, error_message)    – not eligible, surface error_message as msgprint.
-	"""
-	emp_data = frappe.db.get_value(
-		"Employee", employee, ["day_off_category", "number_of_days_off"]
-	)
-	if not emp_data:
-		return True, None
-		
-	day_off_category, number_of_days_off = emp_data
-
-	if not day_off_category or not number_of_days_off:
-		# No quota configured — allow Client Day Off
-		return True, None
-
-	number_of_days_off = cint(number_of_days_off)
-	current_date = getdate(date_str)
-
-	if day_off_category == "Monthly":
-		period_start = get_first_day(current_date)
-		period_end = get_last_day(current_date)
-		error_msg = _("Total day off for this calendar month has not been utilized fully. Please assign a Day Off first.")
-	else:  # Weekly
-		# Week starts on Sunday: align using the same logic as get_week_start_end in utils.py
-		week_day_map = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 6, 6: 0}  # Mon=0..Sun=6 → 1..0
-		start_offset = week_day_map[current_date.weekday()]
-		period_start = add_days(current_date, -start_offset)
-		period_end = add_days(period_start, 6)
-		error_msg = _("Total day off for this week has not been utilized fully. Please assign a Day Off first.")
-
-	# Count existing 'Day Off' schedules in the period (excluding the current date being set)
-	existing_day_offs = frappe.db.count(
-		"Employee Schedule",
-		{
-			"employee": employee,
-			"employee_availability": "Day Off",
-			"date": ["between", [period_start, period_end]],
-		}
-	)
-
-	if existing_day_offs >= number_of_days_off:
-		return True, None
-
-	return False, error_msg
-
-
 @frappe.whitelist()
 def dayoff(employees, client_day_off=0, selected_dates=0, selected_reliever=None, repeat=0, repeat_freq=None, week_days=[], repeat_till=None, project_end_date=None):
 	try:
-		creation = now()
-		owner = frappe.session.user
-		roster_type = "Basic"
-		employee_availability = "Client Day Off" if cint(client_day_off) else "Day Off"
-
-		query_values_dayoff = []
-		roster_list=[]
-
-		if not repeat_till and not cint(project_end_date) and not cint(selected_dates):
-			frappe.throw(_("Please select either a repeat till date, check the project end date option, or select specific dates."))
-
-		from one_fm.api.mobile.roster import month_range
-		
-		# Validate Day Off creation/update before proceeding
-		validation_dates = []
-		if cint(selected_dates):
-			validation_dates = [emp["date"] for emp in json.loads(employees)]
-		else:
-			# If recurring, checking all dates could be expensive or complex upfront.
-			# Let's check against the start dates at least, or ideally after gathering all target dates.
-			pass # We will do a generic check or let the loop handle it
-			
-		# To accurately check, we need the full list of dates being processed for each employee.
-		# We'll collect all dates into a dict of {employee: [dates]} to pass to validation.
-		emp_date_map = frappe._dict()
-		employees_list = json.loads(employees)
-		check_employee_roster_permission(employees_list)
-
-		is_weekend_reliever = False
-		if selected_reliever:
-			if selected_reliever in [e["employee"] for e in employees_list]:
-				frappe.throw(_("An employee cannot be assigned as their own reliever."))
-			reliever_is_wknd, reliever_is_glbl = frappe.db.get_value("Employee", selected_reliever, ["custom_is_weekend_reliever", "custom_is_reliever"])
-			is_weekend_reliever = cint(reliever_is_wknd) and not cint(reliever_is_glbl)
-
-		if cint(selected_dates):
-			for emp in employees_list:
-				emp_date_map.setdefault(emp["employee"], []).append(emp["date"])
-		else:
-			effective_end_date = None
-			if repeat_till and not cint(project_end_date):
-				effective_end_date = getdate(repeat_till)
-			for emp in employees_list:
-				current_employee_date = getdate(emp["date"])
-				# Resolve effective_end_date per employee if project_end_date is checked
-				emp_end_date = effective_end_date
-				if cint(project_end_date) and not (repeat_till and not cint(project_end_date)):
-					project_val = frappe.db.get_value("Employee", emp["employee"], "project")
-					if project_val and frappe.db.exists("Contracts", {"project": project_val}):
-						contract, contract_end_date = frappe.db.get_value("Contracts", {"project": project_val}, ["name", "end_date"])
-						if contract_end_date:
-							emp_end_date = getdate(contract_end_date)
-
-				if emp_end_date:
-					if repeat and repeat_freq == "Weekly":
-						for date_iter in pd.date_range(start=current_employee_date, end=emp_end_date):
-							if getdate(date_iter).strftime("%A") in week_days and getdate(date_iter) > getdate(today()):
-								emp_date_map.setdefault(emp["employee"], []).append(str(date_iter.date()))
-					elif repeat and repeat_freq == "Monthly":
-						for date_iter in month_range(current_employee_date, emp_end_date):
-							if getdate(date_iter) > getdate(today()):
-								emp_date_map.setdefault(emp["employee"], []).append(str(date_iter.date()))
-
-		# Now validate all collected dates per employee
-		for emp_mapped, dates_mapped in emp_date_map.items():
-			if selected_reliever and is_weekend_reliever:
-				for expected_date in dates_mapped:
-					if getdate(expected_date).strftime("%A") not in ["Friday", "Saturday"]:
-						frappe.throw("Validation Error: Weekend Relievers can only be assigned on Fridays and Saturdays.")
-
-			check_day_off_preference_validation([emp_mapped], dates_mapped, attempt_type=employee_availability, is_update=False)
-
-		if cint(selected_dates):
-			# Build employee -> project lookup for Day Off schedules
-			emp_project_map = {}
-			for employee_item in employees_list:
-				if employee_item["employee"] not in emp_project_map:
-					emp_project_map[employee_item["employee"]] = frappe.db.get_value("Employee", employee_item["employee"], "project") or ""
-			for employee_item in employees_list:
-				date_val = employee_item["date"]
-				start_date_val = getdate(date_val)
-				month_end_date = get_last_day(start_date_val)
-				emp_query = f"""
-					   SELECT *
-					   FROM `tabEmployee Schedule`
-					   WHERE `employee` = "{employee_item["employee"]}" AND `date` = "{date_val}"
-				   """
-				try:
-					roster_data = frappe.db.sql(emp_query, as_dict=True)[0]
-				except IndexError: # Handle case where query returns no results
-					roster_data = get_shift_details_of_employee(employee_item["employee"],date_val)
-				roster_list.append(roster_data)
-
-				if getdate(date_val) > getdate(today()):
-					# --- Client Day Off eligibility check ---
-					if cint(client_day_off):
-						eligible, msg = check_client_day_off_eligibility(employee_item["employee"], date_val)
-						if not eligible:
-							emp_name = frappe.db.get_value("Employee", employee_item["employee"], "employee_name") or employee_item["employee"]
-							frappe.msgprint(
-								_("{0} ({1}) on {2}: {3}").format(emp_name, employee_item["employee"], date_val, msg),
-								title=_("Client Day Off Warning"),
-								indicator="orange"
-							)
-					# ----------------------------------------
-					name = f"{date_val}_{employee_item['employee']}_{roster_type}"
-					emp_proj = emp_project_map.get(employee_item["employee"], "")
-					query_values_dayoff.append(f"""(
-						"{name}", "{employee_item["employee"]}", "{date_val}", "", "", "{emp_proj}",
-						"", "{employee_availability}", "", "", "Basic",
-						0, "{owner}", "{owner}", "{creation}", "{creation}"
-					)""")
-					update_day_off_ot_doc = frappe.db.get_value("Employee Schedule",
-					{
-						"employee": employee_item["employee"],
-						"day_off_ot": 1,
-						"date": ["between", [start_date_val, month_end_date]],
-					}, "name") # Get name for set_value
-					if update_day_off_ot_doc:
-						frappe.db.set_value("Employee Schedule", update_day_off_ot_doc, "day_off_ot", 0)
-		else: # Not selected_dates
-			# Build employee -> project lookup for Day Off schedules
-			emp_project_map_repeat = {}
-			for emp_item in json.loads(employees):
-				if emp_item["employee"] not in emp_project_map_repeat:
-					emp_project_map_repeat[emp_item["employee"]] = frappe.db.get_value("Employee", emp_item["employee"], "project") or ""
-			effective_end_date = None
-			if repeat_till and not cint(project_end_date):
-				effective_end_date = getdate(repeat_till)
-
-			for employee_item in json.loads(employees):
-				current_employee_date = getdate(employee_item["date"])
-
-				if cint(project_end_date) and not (repeat_till and not cint(project_end_date)): # Only if project_end_date is sole determinant
-					project_val = frappe.db.get_value("Employee", employee_item["employee"], "project")
-					if project_val and frappe.db.exists("Contracts", {"project": project_val}):
-						contract, contract_end_date = frappe.db.get_value("Contracts", {"project": project_val}, ["name", "end_date"])
-						if not contract_end_date:
-							frappe.throw(_("No end date set for contract {contract}".format(contract=contract)))
-						effective_end_date = getdate(contract_end_date)
-					elif not project_val : # No project for employee
-						 frappe.throw(_("Employee {0} has no project assigned to determine project end date.".format(employee_item["employee"])))
-					else: # No contract for project
-						frappe.throw(_("No contract linked with project {project} to determine project end date.".format(project=project_val)))
-
-				if not effective_end_date: # If still no end date after potentially checking project end date
-					frappe.throw(_("An end date for the Day Off repetition must be established."))
-
-
-				if repeat and repeat_freq == "Weekly":
-					for date_iter in pd.date_range(start=current_employee_date, end=effective_end_date):
-						month_end_date_iter = get_last_day(getdate(date_iter))
-						if getdate(date_iter).strftime("%A") in week_days and getdate(date_iter) > getdate(today()):
-							# --- Client Day Off eligibility check (Weekly repeat) ---
-							if cint(client_day_off):
-								eligible, msg = check_client_day_off_eligibility(employee_item["employee"], str(date_iter.date()))
-								if not eligible:
-									emp_name = frappe.db.get_value("Employee", employee_item["employee"], "employee_name") or employee_item["employee"]
-									frappe.msgprint(
-										_("{0} ({1}) on {2}: {3}").format(emp_name, employee_item["employee"], str(date_iter.date()), msg),
-										title=_("Client Day Off Warning"),
-										indicator="orange"
-									)
-							# ---------------------------------------------------------
-							name = f"{date_iter.date()}_{employee_item['employee']}_{roster_type}"
-							emp_proj_weekly = emp_project_map_repeat.get(employee_item["employee"], "")
-							query_values_dayoff.append(f"""(
-								"{name}", "{employee_item["employee"]}", "{date_iter.date()}", "", "", "{emp_proj_weekly}",
-								"", "{employee_availability}", "", "", "Basic",
-								0, "{owner}", "{owner}", "{creation}", "{creation}"
-							)""")
-							# Roster data for reliever assignment (if any)
-							emp_query_weekly = f"SELECT * FROM `tabEmployee Schedule` WHERE `name` = '{name}'"
-							try: roster_data_weekly = frappe.db.sql(emp_query_weekly, as_dict=True)[0]
-							except IndexError: roster_data_weekly = get_shift_details_of_employee(employee_item["employee"],date_iter.date())
-							if roster_data_weekly not in roster_list: roster_list.append(roster_data_weekly)
-
-							update_day_off_ot_doc_weekly = frappe.db.get_value("Employee Schedule",
-							{
-								"employee": employee_item["employee"],
-								"day_off_ot": 1,
-								"date": ["between", [date_iter.date(), month_end_date_iter]],
-							}, "name")
-							if update_day_off_ot_doc_weekly:
-								frappe.db.set_value("Employee Schedule", update_day_off_ot_doc_weekly, "day_off_ot", 0)
-
-				elif repeat and repeat_freq == "Monthly":
-					for date_iter in month_range(current_employee_date, effective_end_date):
-						month_end_date_iter = get_last_day(getdate(date_iter))
-						if getdate(date_iter) > getdate(today()):
-							# --- Client Day Off eligibility check (Monthly repeat) ---
-							if cint(client_day_off):
-								eligible, msg = check_client_day_off_eligibility(employee_item["employee"], str(date_iter.date()))
-								if not eligible:
-									emp_name = frappe.db.get_value("Employee", employee_item["employee"], "employee_name") or employee_item["employee"]
-									frappe.msgprint(
-										_("{0} ({1}) on {2}: {3}").format(emp_name, employee_item["employee"], str(date_iter.date()), msg),
-										title=_("Client Day Off Warning"),
-										indicator="orange"
-									)
-							# ----------------------------------------------------------
-							name = f"{date_iter.date()}_{employee_item['employee']}_{roster_type}"
-							emp_proj_monthly = emp_project_map_repeat.get(employee_item["employee"], "")
-							query_values_dayoff.append(f"""(
-								"{name}", "{employee_item["employee"]}", "{date_iter.date()}", "", "", "{emp_proj_monthly}",
-								"", "{employee_availability}", "", "", "Basic",
-								0, "{owner}", "{owner}", "{creation}", "{creation}"
-							)""")
-							# Roster data for reliever assignment
-							emp_query_monthly = f"SELECT * FROM `tabEmployee Schedule` WHERE `name` = '{name}'"
-							try: roster_data_monthly = frappe.db.sql(emp_query_monthly, as_dict=True)[0]
-							except IndexError: roster_data_monthly = get_shift_details_of_employee(employee_item["employee"],date_iter.date())
-							if roster_data_monthly not in roster_list: roster_list.append(roster_data_monthly)
-
-							update_day_off_ot_doc_monthly = frappe.db.get_value("Employee Schedule",
-							{
-								"employee": employee_item["employee"],
-								"day_off_ot": 1,
-								"date": ["between", [date_iter.date(), month_end_date_iter]],
-							}, "name")
-							if update_day_off_ot_doc_monthly:
-								frappe.db.set_value("Employee Schedule", update_day_off_ot_doc_monthly, "day_off_ot", 0)
-
-		if query_values_dayoff:
-			query_main = """
-				INSERT INTO `tabEmployee Schedule` (`name`, `employee`, `date`, `shift`, `site`, `project`, `shift_type`, `employee_availability`,
-				`operations_role`, `post_abbrv`, `roster_type`, `day_off_ot`, `owner`, `modified_by`, `creation`, `modified`)
-				VALUES
-			"""
-			query_main += ",\n".join(query_values_dayoff)
-			query_main += f"""
-				ON DUPLICATE KEY UPDATE
-				modified_by = VALUES(modified_by),
-				modified = "{creation}",
-				operations_role = "",
-				post_abbrv = "",
-				roster_type = "Basic",
-				shift = "",
-				project = VALUES(project),
-				site = "",
-				shift_type = "",
-				day_off_ot = 0,
-				client_event = "",
-				reference_doctype = "",
-				reference_docname = "",
-				event_staff = "",
-				event_location = "",
-				is_event_schedule = 0,
-				on_the_job_training = NULL,
-				is_annual_leave_reliever = 0,
-				leave_application = NULL,
-				employee_availability = "{employee_availability}"
-			"""
-			frappe.db.sql(query_main)
-			# NOTE: commit is deferred until reliever validation passes
-
-		if selected_reliever:
-			if frappe.db.exists("Employee", selected_reliever):
-				reliever_roster_assignment(selected_reliever, roster_list)
-			else:
-				frappe.msgprint(f"Reliever with Employee ID {selected_reliever} not found.")
-
-		# Commit only after all validations (including reliever) have passed
-		frappe.db.commit()
-
+		check_employee_roster_permission(json.loads(employees))
+		run_roster_action("Day Off", {
+			"employees": employees, "client_day_off": client_day_off, "selected_dates": selected_dates,
+			"selected_reliever": selected_reliever, "repeat": repeat, "repeat_freq": repeat_freq,
+			"week_days": week_days, "repeat_till": repeat_till, "project_end_date": project_end_date,
+		})
+		update_roster(key="roster_view")
 		return response("success", 200, {"message":"Days Off set successfully."})
-	except frappe.ValidationError as e:
-		# Return as HTTP 200 so the JS callback fires and error_handler(res) shows the message.
-		# HTTP 500 would route to the jQuery AJAX error handler, bypassing our callback entirely.
-		frappe.db.rollback()
-		return response("error", 200, None, str(e))
 	except Exception as e:
+		# HTTP 200 so the JS callback fires and error_handler(res) shows the message.
 		frappe.db.rollback()
-		frappe.log_error(message=frappe.get_traceback(), title="Day Off Error")
+		if not isinstance(e, frappe.ValidationError):
+			frappe.log_error(message=frappe.get_traceback(), title="Day Off Error")
 		return response("error", 200, None, str(e))
-
-
-def get_relief_type_flags(date):
-	"""Day Off modal relief type, by the covered day's weekday: Friday/Saturday is weekend relief."""
-	is_weekend = getdate(date).weekday() in WEEKEND_RELIEVER_DAYS
-	return {"is_day_off_reliever": cint(not is_weekend), "is_weekend_reliever": cint(is_weekend)}
-
-
-def reliever_roster_assignment(reliver_emp_name, roster_list_arg):
-	day_off_ot = 0
-	keep_days_off = 0
-	employee_list_for_extreme = [reliver_emp_name]
-	otRoster = "false"
-	
-	# Validate that the reliever has at least 1 Day Off in the month, subject to new conditions
-	emp_data = frappe.db.get_value("Employee", reliver_emp_name, ["employee_name", "date_of_joining", "relieving_date"], as_dict=True)
-	if emp_data:
-		joining_date = getdate(emp_data.get("date_of_joining")) if emp_data.get("date_of_joining") else None
-		relieving_date = getdate(emp_data.get("relieving_date")) if emp_data.get("relieving_date") else None
-		reliever_name = emp_data.get("employee_name") or reliver_emp_name
-		
-		months_checked = set()
-		for roster_data_item in roster_list_arg:
-			if roster_data_item and roster_data_item.get("date"):
-				date_val_str = roster_data_item["date"].strftime("%Y-%m-%d") if isinstance(roster_data_item["date"], (datetime, pd.Timestamp)) else cstr(roster_data_item["date"])
-				current_date = getdate(date_val_str)
-				
-				month_start = get_first_day(current_date)
-				month_end = get_last_day(current_date)
-				month_key = (month_start, month_end)
-				
-				if month_key not in months_checked:
-					# 1. Total Rostered Day Offs = 0
-					day_off_count = frappe.db.count("Employee Schedule", {
-						"employee": reliver_emp_name,
-						"employee_availability": "Day Off",
-						"date": ["between", [month_start, month_end]]
-					})
-					
-					# 2. Approved Annual Leave = 0
-					annual_leave_count = frappe.db.count("Leave Application", {
-						"employee": reliver_emp_name,
-						"leave_type": "Annual Leave",
-						"status": "Approved",
-						"from_date": ["<=", month_end],
-						"to_date": [">=", month_start]
-					})
-					
-					# 3. Does Days after Joining Date or Days before Relieving Date exceed the Majority days of the Calendar Month?
-					# Calculate the active period within this specific month
-					active_start = max(month_start, joining_date) if joining_date else month_start
-					active_end = min(month_end, relieving_date) if relieving_date else month_end
-					
-					active_days_in_month = date_diff(active_end, active_start) + 1
-					total_days_in_month = date_diff(month_end, month_start) + 1
-					majority_days = total_days_in_month / 2.0
-					
-					exceeds_majority = active_days_in_month > majority_days
-					
-					if day_off_count == 0 and annual_leave_count == 0 and exceeds_majority:
-						raise frappe.ValidationError(_("{0} total scheduled day off for this full calender month is 0. Please assign a day off.").format(reliever_name))
-					
-					months_checked.add(month_key)
-
-	for roster_data_item in roster_list_arg:
-		if roster_data_item and roster_data_item.get("shift") and roster_data_item.get("operations_role") and \
-		   roster_data_item.get("start_datetime") and roster_data_item.get("end_datetime") and roster_data_item.get("date"):
-
-			shift_val = roster_data_item["shift"]
-			operations_role_val = roster_data_item["operations_role"]
-
-			# Ensure date is correctly formatted string YYYY-MM-DD
-			date_val_str = roster_data_item["date"].strftime("%Y-%m-%d") if isinstance(roster_data_item["date"], (datetime, pd.Timestamp)) else cstr(roster_data_item["date"])
-
-			employees_for_extreme = [{"employee":reliver_emp_name,"date":date_val_str}]
-
-			# For reliever assignment, roster only for the specific day-off date
-			# and do not expand to a date range based on start/end datetimes.
-			extreme_schedule(
-				employees=employees_for_extreme,
-				shift=shift_val,
-				operations_role=operations_role_val,
-				otRoster=otRoster,
-				start_date=date_val_str,
-				end_date=None,
-				keep_days_off=keep_days_off,
-				day_off_ot=day_off_ot,
-				employee_list=employee_list_for_extreme,
-				selected_reliever=reliver_emp_name,
-			)
-			# Find the newly created schedule for the reliever and update relieving flags
-			reliever_sch_name = f"{date_val_str}_{reliver_emp_name}_{'Basic' if otRoster == 'false' else 'Over-Time'}"
-			original_rdo_name = roster_data_item.get("name")
-			if original_rdo_name:
-				frappe.db.set_value("Employee Schedule", reliever_sch_name, {
-					"is_relieving_schedule": 1,
-					"relieving_employee_schedule": original_rdo_name,
-					**get_relief_type_flags(date_val_str),
-				})
-		else:
-			frappe.log_error(message=f"Skipping reliever assignment due to incomplete roster_data: {roster_data_item}", title="Reliever Assignment")
-
-
-def get_shift_details_of_employee(emp_name_arg, date_arg):
-	emp_project, emp_site, emp_shift, designation = frappe.db.get_value("Employee", emp_name_arg, ["project", "site", "shift", "designation"])
-	if not emp_shift:
-		frappe.log_error(message=f"Employee {emp_name_arg} has no default shift assigned.", title="Get Shift Details")
-		return None # Or raise error, or return a default structure
-
-	operations_shift_doc = frappe.get_doc("Operations Shift",emp_shift, ignore_permissions=True)
-
-	# Ensure date_arg is a string in "YYYY-MM-DD" format for strptime
-	date_str = cstr(date_arg)
-	if isinstance(date_arg, datetime): date_str = date_arg.strftime("%Y-%m-%d")
-	elif isinstance(date_arg, pd.Timestamp): date_str = date_arg.strftime("%Y-%m-%d")
-
-
-	start_datetime = datetime.strptime(f"{date_str} {operations_shift_doc.start_time}", "%Y-%m-%d %H:%M:%S")
-	end_datetime = datetime.strptime(f"{date_str} {operations_shift_doc.end_time}", "%Y-%m-%d %H:%M:%S")
-
-	operation_role_name = frappe.get_value(
-		"Operations Role",
-		filters={
-			"shift": emp_shift,
-			"project": emp_project,
-			"post_name": designation
-		},
-		fieldname="name"
-	)
-	# If no specific role found, maybe a default or log
-	if not operation_role_name:
-		# Fallback: try finding a role only by shift if the specific one isn"t found
-		operation_role_name = frappe.get_value("Operations Role", {"shift": emp_shift, "status":"Active"}, "name")
-		if not operation_role_name:
-			frappe.log_error(message=f"No matching Operations Role for emp {emp_name_arg}, shift {emp_shift}, designation {designation}, project {emp_project}", title="Get Shift Details")
-			return {
-				"date": getdate(date_str),
-				"shift": emp_shift,
-				"operations_role": None,
-				"start_datetime":start_datetime,
-				"end_datetime":end_datetime
-			}
-
-
-	dict_value = {"date":getdate(date_str),"shift":emp_shift,"operations_role":operation_role_name,"start_datetime":start_datetime,"end_datetime":end_datetime}
-	return dict_value
 
 
 ROSTER_EDIT_ROLES = ("Operations Manager", "Site Supervisor", "Shift Manager", "Shift Supervisor", "Projects Manager", "System Manager")
+
+
+AL_RELIEF_SCRIPT = "Roster - Assign Annual Leave Reliever"
 
 
 class AnnualLeaveReliefOvertimeError(frappe.ValidationError):
 	"""The reliever has Over-Time schedules in the relief range and cancel_overtime was not set."""
 
 
-def validate_al_relief(employee, from_date, to_date, leave_application=None):
-	"""Shared role, leave and covered-post checks for annual leave relief.
-
-	Without leave_application, the covered employee's approved leave spanning the range is used.
-	Returns (leave, post) as dicts.
-	"""
+def check_al_relief_permission(employee):
+	"""Only roster editors with roster permission on the employee may assign an annual leave reliever."""
 	if not set(ROSTER_EDIT_ROLES) & set(frappe.get_roles()):
 		frappe.throw(_("You are not permitted to assign an annual leave reliever."), frappe.PermissionError)
 	check_employee_roster_permission([{"employee": employee}])
-
-	from_date, to_date = getdate(from_date), getdate(to_date)
-	if from_date > to_date:
-		frappe.throw(_("From Date cannot be after To Date."))
-	if from_date <= getdate(today()):
-		frappe.throw(_("Annual leave relief can only be assigned for future dates."))
-
-	if not leave_application:
-		leave_application = frappe.db.get_value("Leave Application", {
-			"employee": employee,
-			"docstatus": 1,
-			"status": "Approved",
-			"from_date": ["<=", from_date],
-			"to_date": [">=", to_date],
-		}, "name")
-		if not leave_application:
-			frappe.throw(_("{0} has no approved leave application covering {1} to {2}.").format(employee, from_date, to_date))
-
-	leave = frappe.db.get_value(
-		"Leave Application", leave_application,
-		["name", "employee", "leave_type", "docstatus", "status", "from_date", "to_date"], as_dict=True,
-	)
-	if not leave or leave.employee != employee:
-		frappe.throw(_("Leave Application {0} does not belong to {1}.").format(leave_application, employee))
-	if leave.docstatus != 1 or leave.status != "Approved":
-		frappe.throw(_("Leave Application {0} is not approved.").format(leave_application))
-	if not (getdate(leave.from_date) <= from_date and to_date <= getdate(leave.to_date)):
-		frappe.throw(_("Leave Application {0} does not cover {1} to {2}.").format(leave_application, from_date, to_date))
-
-	post = frappe.db.get_value(
-		"Employee", employee,
-		["employee_name", "project", "site", "shift", "custom_operations_role_allocation"], as_dict=True,
-	)
-	missing = [label for fieldname, label in (
-		("project", _("Project")), ("site", _("Site")), ("shift", _("Shift")),
-		("custom_operations_role_allocation", _("Operations Role")),
-	) if not post.get(fieldname)]
-	if missing:
-		frappe.throw(_("{0} has no {1} on the Employee record, so the covered post is unknown.").format(employee, ", ".join(missing)))
-
-	return leave, post
 
 
 @frappe.whitelist()
 def get_al_relief_context(employee: str, from_date: str, to_date: str, leave_application: str | None = None) -> dict:
 	"""Covered employee, leave and post shown in the Assign Annual Leave Reliever dialog."""
-	leave, post = validate_al_relief(employee, from_date, to_date, leave_application)
+	from one_fm.one_fm.processa_rules import site_rules
+
+	check_al_relief_permission(employee)
+	rules = site_rules(AL_RELIEF_SCRIPT)
+	if not rules:
+		frappe.throw(_("Server Script {0} is missing. Import the Employee Schedule Generator process.").format(AL_RELIEF_SCRIPT))
+	leave, post = rules["check_al_relief"](employee, from_date, to_date, leave_application)
 	return {
 		"employee": employee,
 		"employee_name": post.employee_name,
@@ -2767,77 +1421,21 @@ def get_al_relievers_query(doctype, txt, searchfield, start, page_len, filters):
 def assign_annual_leave_reliever(employee: str, leave_application: str, from_date: str, to_date: str, reliever: str, cancel_overtime: int = 0) -> dict:
 	"""Roster `reliever` on the on-leave `employee`'s post for every day from from_date to to_date.
 
-	Each day's Basic schedule of the reliever is created or updated (never duplicated) and
-	marked is_annual_leave_reliever with the leave_application; the day off / weekend relief
-	flags and the relieving link are cleared.
-
-	Over-Time contract: if the reliever has Over-Time schedules in the range (not Rejected)
-	and cancel_overtime is 0, nothing is written and AnnualLeaveReliefOvertimeError is raised
-	(response exc_type "AnnualLeaveReliefOvertimeError", message lists the dates). Call again
-	with cancel_overtime=1 to delete them and proceed.
+	Over-Time contract: if the reliever has Over-Time in the range and cancel_overtime is 0,
+	nothing is written and AnnualLeaveReliefOvertimeError is raised. Call again with
+	cancel_overtime=1 to delete it and proceed.
 
 	Returns {"schedules": [names], "deleted_overtime": [names]}.
 	"""
-	leave, post = validate_al_relief(employee, from_date, to_date, leave_application)
-	from_date, to_date = getdate(from_date), getdate(to_date)
-
-	if reliever == employee:
-		frappe.throw(_("An employee cannot be assigned as their own reliever."))
-	if not frappe.db.exists("Employee", {"name": reliever, "status": "Active", "shift_working": 1}):
-		frappe.throw(_("Reliever {0} must be an active shift-working employee.").format(reliever))
-
-	overtime = frappe.get_all(
-		"Employee Schedule",
-		filters={
-			"employee": reliever,
-			"roster_type": "Over-Time",
-			"date": ["between", [from_date, to_date]],
-			"workflow_state": ["!=", "Rejected"],
-		},
-		fields=["name", "date"],
-		order_by="date asc",
-	)
-	if overtime and not cint(cancel_overtime):
-		frappe.throw(
-			_("{0} has overtime on {1}. Confirm to cancel it and assign the relief.").format(
-				reliever, ", ".join(cstr(row.date) for row in overtime)
-			),
-			exc=AnnualLeaveReliefOvertimeError,
-			title=_("Reliever Has Overtime"),
-		)
-	for row in overtime:
-		frappe.delete_doc("Employee Schedule", row.name, ignore_permissions=True)
-
-	operations_shift = frappe.db.get_value("Operations Shift", post.shift, "shift_type")
-	post_abbrv = frappe.db.get_value("Operations Role", post.custom_operations_role_allocation, "post_abbrv")
-	schedules = []
-	for day in pd.date_range(from_date, to_date):
-		day = day.date()
-		existing = frappe.db.get_value("Employee Schedule", {"employee": reliever, "date": day, "roster_type": "Basic"}, "name")
-		schedule = frappe.get_doc("Employee Schedule", existing) if existing else frappe.new_doc("Employee Schedule")
-		schedule.update({
-			"employee": reliever,
-			"date": day,
-			"roster_type": "Basic",
-			"employee_availability": "Working",
-			"project": post.project,
-			"site": post.site,
-			"shift": post.shift,
-			"shift_type": operations_shift,
-			"operations_role": post.custom_operations_role_allocation,
-			"post_abbrv": post_abbrv,
-			"is_annual_leave_reliever": 1,
-			"leave_application": leave.name,
-			"is_day_off_reliever": 0,
-			"is_weekend_reliever": 0,
-			"is_relieving_schedule": 0,
-			"relieving_employee_schedule": None,
-		})
-		schedule.save(ignore_permissions=True)
-		schedules.append(schedule.name)
-
-	# The request commits once on success; any throw above rolls the whole range back.
-	return {"schedules": schedules, "deleted_overtime": [row.name for row in overtime]}
+	check_al_relief_permission(employee)
+	# Any exception rolls the whole request back, the instance included.
+	result = run_roster_action("Annual Leave Relief", {
+		"employee": employee, "leave_application": leave_application, "from_date": from_date,
+		"to_date": to_date, "reliever": reliever, "cancel_overtime": cancel_overtime,
+	})
+	if result.get("overtime_conflict"):
+		frappe.throw(result.overtime_conflict, exc=AnnualLeaveReliefOvertimeError, title=_("Reliever Has Overtime"))
+	return result.get("al_relief")
 
 
 @frappe.whitelist()
@@ -2961,253 +1559,6 @@ def get_employee_detail(employee_pk):
 	return None
 
 
-def create_employee_schedule():
-    """
-    Generate employee schedules for the month after the next.
-    """
-    today_date = getdate(nowdate())
-    target_month_start = get_first_day(add_months(today_date, 1))
-    target_month_end = get_last_day(add_months(today_date, 1))
-    weeks = split_into_weeks_with_sunday_as_first_day(target_month_start, target_month_end)
-
-    shifts_with_auto_roster = frappe.get_all(
-        "Operations Shift",
-        filters={"automate_roster": 1},
-        fields=["name"]
-    )
-    shift_names = [shift["name"] for shift in shifts_with_auto_roster]
-
-    if not shift_names:
-        return
-
-    employees = frappe.get_all(
-        "Employee",
-        filters={
-            "shift": ["in", shift_names],
-            "status": "Active"
-        },
-        fields=[
-            "name", "employee_name", "department", "day_off_category", "number_of_days_off",
-            "custom_operations_role_allocation", "shift", "date_of_joining", "relieving_date"
-        ]
-    )
-
-    leave_dates_by_employee = get_leave_dates_by_employee_during_date_range(target_month_start, target_month_end)
-
-    for emp in employees:
-        if not emp.shift or not emp.custom_operations_role_allocation:
-            frappe.log_error(
-                message=f"Missing shift or operations role for employee {emp.name}",
-                title="Employee Schedule Creation Error"
-            )
-            continue
-
-        try:
-            shift_doc = frappe.get_doc("Operations Shift", emp.shift, ignore_permissions=True)
-            role_doc = frappe.get_doc("Operations Role", emp.custom_operations_role_allocation, ignore_permissions=True)
-        except frappe.DoesNotExistError:
-            frappe.log_error(
-                message=f"Invalid shift or operations role for employee {emp.name}",
-                title="Employee Schedule Creation Error"
-            )
-            continue
-
-        leave_dates = set(map(getdate, leave_dates_by_employee.get(emp.name, [])))
-        day_off_category = emp.day_off_category
-        num_days_off = emp.number_of_days_off or 0
-
-        if day_off_category == "Weekly":
-            for week in weeks:
-                process_schedule_range(emp, week["start"], week["end"], leave_dates, num_days_off, day_off_category, shift_doc, role_doc)
-
-        elif day_off_category == "Monthly":
-            process_schedule_range(emp, target_month_start, target_month_end, leave_dates, num_days_off, day_off_category, shift_doc, role_doc)
-
-    frappe.db.commit()
-
-
-def process_schedule_range(emp, range_start, range_end, leave_dates, num_days_off, day_off_category, shift_doc, role_doc):
-    start_date = max(range_start, emp.date_of_joining or date.min)
-    end_date = min(range_end, emp.relieving_date or date.max)
-
-    total_days_in_range = date_diff(get_last_day(end_date), get_first_day(start_date)) + 1 if day_off_category == "Monthly" else 7 # total days in month/week
-    active_days = date_diff(end_date, start_date) + 1 # active days within the company considering joining/relieving date
-    leave_in_range = {d for d in leave_dates if start_date <= d <= end_date}
-
-    actual_working_days = active_days - len(leave_in_range)
-	
-    if actual_working_days <= 0:
-        return
-	
-    calculated_no_of_days_off = round(actual_working_days / total_days_in_range * num_days_off)
-
-    for day_offset in range(active_days):
-        current_date = add_days(start_date, day_offset)
-        if current_date in leave_in_range:
-            continue
-
-        availability = determine_availability(
-            current_date,
-            start_date,
-            active_days,
-            day_off_category,
-            calculated_no_of_days_off
-        )
-
-        create_or_update_schedule_for_employee(emp, current_date, availability, shift_doc, role_doc)
-
-
-def create_or_update_schedule_for_employee(employee, date_val, availability, operations_shift_doc, operations_role_doc):
-	"""
-	Create or update an Employee Schedule record for the given employee and date.
-	"""
-	try:
-		date_str = cstr(date_val)
-		name = f"{date_str}_{employee.name}_Basic"
-
-		existing_schedule_name = frappe.get_value(
-			"Employee Schedule",
-			{"employee": employee.name, "date": date_str, "roster_type": "Basic", "shift_type": operations_shift_doc.shift_type},
-			"name"
-		)
-
-		creation_ts = now()
-		owner_user = frappe.session.user
-
-		# Ensure start_time and end_time are valid time strings
-		start_time_str = str(operations_shift_doc.start_time)
-		end_time_str = str(operations_shift_doc.end_time)
-
-		start_datetime = datetime.strptime(f"{date_str} {start_time_str}", "%Y-%m-%d %H:%M:%S")
-		# Handle overnight shifts for end_datetime
-		end_datetime_date_part = date_val
-		if operations_shift_doc.start_time > operations_shift_doc.end_time: # Overnight shift
-			end_datetime_date_part = add_days(date_val, 1)
-		end_datetime = datetime.strptime(f"{cstr(end_datetime_date_part)} {end_time_str}", "%Y-%m-%d %H:%M:%S")
-
-		day_off_ot = 1 if availability == "Day Off OT" else 0
-
-		schedule_values = {
-			"employee_availability": availability if availability != "Day Off OT" else "Working", # "Working" if Day Off OT
-			"date": date_str,
-			"shift": operations_shift_doc.name,
-			"site": operations_shift_doc.site,
-			"project": operations_shift_doc.project,
-			"shift_type": operations_shift_doc.shift_type,
-			"operations_role": operations_role_doc.name,
-			"post_abbrv": operations_role_doc.post_abbrv,
-			"roster_type": "Basic",
-			"day_off_ot": day_off_ot,
-			"start_datetime": start_datetime,
-			"end_datetime": end_datetime,
-			"owner": owner_user,
-			"modified_by": owner_user,
-			"creation": creation_ts,
-			"modified": creation_ts
-		}
-
-		if existing_schedule_name:
-			frappe.db.set_value("Employee Schedule", existing_schedule_name, schedule_values)
-		else:
-			# Create a new record
-			new_schedule_doc = frappe.new_doc("Employee Schedule")
-			new_schedule_doc.name = name
-			new_schedule_doc.employee = employee.name
-			new_schedule_doc.employee_name = employee.employee_name
-			new_schedule_doc.department = employee.department
-			new_schedule_doc.update(schedule_values)
-			new_schedule_doc.insert(ignore_permissions=True)
-
-	except Exception as e:
-		frappe.log_error(message=f"Error for employee {employee.name} on {date_str}: {str(e)} \nTraceback: {frappe.get_traceback()}", title="Employee Schedule Error")
-
-def get_leave_dates_by_employee_during_date_range(start_date, end_date):
-    leave_applications = frappe.db.sql("""
-        SELECT employee, from_date, to_date
-        FROM `tabLeave Application`
-        WHERE leave_type IN ('Annual Leave', 'Leave Without Pay')
-		AND status = 'Approved'
-        AND (
-            (from_date <= %(end_date)s)
-            AND
-            (to_date >= %(start_date)s)
-        )
-    """, { "start_date": start_date, "end_date": end_date }, as_dict=True)
-
-    leave_dates_by_employee = {}
-
-    for row in leave_applications:
-        employee = row.employee
-        from_date = getdate(row.from_date)
-        to_date = getdate(row.to_date)
-        
-        days_count = date_diff(to_date, from_date) + 1  # inclusive
-        leave_days = [(add_days(from_date, i)) for i in range(days_count)]
-
-        if employee not in leave_dates_by_employee:
-            leave_dates_by_employee[employee] = set()
-
-        leave_dates_by_employee[employee].update(leave_days)
-
-    return leave_dates_by_employee
-
-def determine_availability(current_date, start_date, total_days, day_off_category, num_days_off):
-    """
-    Determine the availability of an employee based on day-off category and number of days off.
-    """
-    if day_off_category == "Weekly":
-        # Weekly schedule logic
-        day_of_week = current_date.weekday()
-        week_day_index = (day_of_week + 1) % 7  # Sunday = 0
-        return "Working" if week_day_index < (7 - num_days_off) else "Day Off OT"
-
-    elif day_off_category == "Monthly":
-        # Monthly schedule logic
-        day_index = date_diff(current_date, start_date)
-        return "Working" if day_index < total_days - num_days_off else "Day Off OT"
-
-    return "Working"  # Default to working if no category matches
-
-def split_into_weeks_with_sunday_as_first_day(start_date, end_date):
-    """
-    Splits a given date range into weeks, with each week starting on Sunday.
-
-    Args:
-        start_date (str or datetime.date): The starting date of the range.
-        end_date (str or datetime.date): The ending date of the range.
-
-    Returns:
-        list[dict]: A list of dictionaries, each containing:
-            - "start" (datetime.date): Start date of the week (clipped to `start_date` if necessary).
-            - "end" (datetime.date): End date of the week (clipped to `end_date` if necessary).
-    """
-    start = getdate(start_date)
-    end = getdate(end_date)
-
-    weekday = start.weekday()  # Monday=0 ... Sunday=6
-    days_to_sunday = (weekday + 1) % 7
-    start_sunday = add_days(start, -days_to_sunday)
-
-    week_ranges = []
-
-    current = start_sunday
-    while current <= end:
-        week_start = current
-        week_end = add_days(week_start, 6)
-
-        actual_start = max(week_start, start)
-        actual_end = min(week_end, end)
-
-        week_ranges.append({
-            "start": getdate(actual_start),
-            "end": getdate(actual_end)
-        })
-
-        current = add_days(week_end, 1)
-
-    return week_ranges
-
-
 @frappe.whitelist()
 def get_employee_details(employee_id):
 	try:
@@ -3293,72 +1644,15 @@ def get_all_projects():
 
 @frappe.whitelist()
 def suspend_employee_action(employees, selected_dates=0, repeat=0, repeat_freq=None, repeat_till=None, project_end_date=0, week_days=None):
-	from dateutil.relativedelta import relativedelta
 	try:
-		employees = json.loads(employees)
-		check_employee_roster_permission(employees)
-
-		if week_days:
-			week_days = json.loads(week_days)
-		
-		for employee_item in employees:
-			emp_name = employee_item["employee"]
-			base_date = getdate(employee_item["date"])
-			
-			if cint(selected_dates):
-				target_dates = [base_date]
-			else:
-				# Find end date
-				if cint(project_end_date):
-					proj = frappe.db.get_value("Employee", emp_name, "project")
-					if proj:
-						end_date = frappe.db.get_value("Project", proj, "expected_end_date")
-					if not proj or not end_date:
-						end_date = get_last_day(base_date) # Fallback to end of month
-				elif repeat_till:
-					end_date = getdate(repeat_till)
-				else:
-					end_date = base_date
-				
-				target_dates = []
-				if repeat_freq == "Weekly" and week_days:
-					for date_item in pd.date_range(start=base_date, end=end_date):
-						if date_item.strftime("%A") in week_days:
-							target_dates.append(date_item.date())
-				elif repeat_freq == "Monthly":
-					current_date = base_date
-					while current_date <= getdate(end_date):
-						target_dates.append(current_date)
-						current_date = current_date + relativedelta(months=1)
-				else:
-					target_dates = [base_date]
-
-			for target_date in target_dates:
-				date_str = str(target_date)
-				sch = frappe.db.get_value("Employee Schedule", {"employee": emp_name, "date": date_str, "roster_type": "Basic"}, "name")
-				if sch:
-					doc = frappe.get_doc("Employee Schedule", sch)
-					# WI-001694: route through the suspension approval workflow;
-					# Employee Availability stays unchanged until an authorised role approves.
-					doc.workflow_state = "Pending Suspension"
-					doc.save(ignore_permissions=True)
-				else:
-					emp_doc = frappe.get_doc("Employee", emp_name)
-					doc = frappe.new_doc("Employee Schedule")
-					doc.employee = emp_name
-					doc.employee_name = emp_doc.employee_name
-					doc.department = emp_doc.department
-					doc.date = date_str
-					# WI-001694: created pending approval; availability becomes Suspended on approve.
-					doc.employee_availability = "Working"
-					doc.workflow_state = "Pending Suspension"
-					doc.roster_type = "Basic"
-					doc.start_datetime = f"{date_str} 00:00:00"
-					doc.end_datetime = f"{date_str} 23:59:59"
-					doc.insert(ignore_permissions=True)
-		frappe.db.commit()
+		check_employee_roster_permission(json.loads(employees))
+		run_roster_action("Suspend", {
+			"employees": employees, "selected_dates": selected_dates, "repeat": repeat, "repeat_freq": repeat_freq,
+			"repeat_till": repeat_till, "project_end_date": project_end_date, "week_days": week_days,
+		})
 		response("Success", 200, {"message": "Suspension logic scheduled successfully."})
 	except Exception as e:
+		frappe.db.rollback()
 		frappe.log_error(message=frappe.get_traceback(), title="Suspend Employee Error")
 		response("Error", 200, None, str(e))
 

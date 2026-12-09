@@ -81,22 +81,11 @@ class TestTheRuleItself(FrappeTestCase):
 		self.assertNotIn(PENDING_DSOT, HIDDEN_FROM_ROSTER)
 		self.assertEqual(set(NOT_A_WORKED_SHIFT), {PENDING_DSOT, DSOT_REJECTED})
 
-	def test_both_states_exist_on_the_workflow(self):
+	def test_both_states_exist(self):
 		"""Every one of these is a string comparison; the wrong case filters nothing."""
-		workflow = frappe.db.get_value(
-			"Workflow", {"document_type": "Employee Schedule", "is_active": 1}, "name"
-		)
-		if not workflow:
-			self.skipTest("no active Employee Schedule workflow on this site")
-
-		states = frappe.get_all(
-			"Workflow Document State",
-			filters={"parent": workflow, "parenttype": "Workflow"},
-			pluck="state",
-		)
 		for state in NOT_A_WORKED_SHIFT:
 			with self.subTest(state=state):
-				self.assertIn(state, states)
+				self.assertTrue(frappe.db.exists("Workflow State", state))
 
 
 class TestTheThreeShapesAgree(FrappeTestCase):
@@ -443,57 +432,3 @@ class TestTheMissedAssignmentEmailLeavesThemAlone(FrappeTestCase):
 		"""The other half, and the one that matters most: this job's whole purpose is to
 		notice a missing Shift Assignment, and an over-broad guard would silence it."""
 		self.assertIn(self.blank, self.reported)
-
-
-class TestThePostActionsJobCarriesTheFilter(FrappeTestCase):
-	"""The daily job that decides which operations roles are unfilled or over-filled.
-
-	Its Employee Schedule query is raw SQL behind four joins and an EXISTS against live
-	Contracts, so a fixture that reaches it would be most of a contract. The query is
-	caught on its way to the database instead, which is what actually has to carry the
-	filter - an f-string that lost it would otherwise still run, and still count a double
-	shift nobody has approved as a filled post.
-	"""
-
-	@classmethod
-	def setUpClass(cls):
-		super().setUpClass()
-		cls.skip = not has_workflow_state_column()
-
-	def setUp(self):
-		if self.skip:
-			self.skipTest("run bench migrate - the Employee Schedule workflow is not installed")
-
-	def test_the_query_it_runs_excludes_them(self):
-		from one_fm.one_fm.doctype.roster_post_actions import roster_post_actions
-
-		class Caught(Exception):
-			pass
-
-		seen = []
-		original = frappe.db.sql
-
-		def spy(query, *args, **kwargs):
-			text = str(query)
-			if "tabEmployee Schedule" in text:
-				seen.append(text)
-				# Nothing past this point is under test, and the rest of the job writes
-				# documents.
-				raise Caught
-			if "tabPost Schedule" in text:
-				# Answered without touching the database: it reads a month of live post
-				# schedules across four joins, and the job runs it twice before it ever
-				# reaches the query under test.
-				return []
-			return original(query, *args, **kwargs)
-
-		frappe.db.sql = spy
-		try:
-			roster_post_actions.create_roster_post_actions()
-		except Caught:
-			pass
-		finally:
-			frappe.db.sql = original
-
-		self.assertTrue(seen, "the job never queried Employee Schedule")
-		self.assertIn(worked_shift_sql(), seen[0])

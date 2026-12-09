@@ -143,13 +143,9 @@ one_fm.patches.v15_0.create_absentees_report_process_task
 one_fm.patches.v15_0.add_github_issue_url_in_hd_ticket
 one_fm.patches.v15_0.create_enrollment_status_process_task
 one_fm.patches.v15_0.create_loan_application_process_task 
-one_fm.patches.v15_0.add_loan_application_assignment_rule 
-one_fm.patches.v15_0.add_loan_application_workflow
 one_fm.patches.v15_0.add_loan_product_property_setter
 one_fm.patches.v15_0.update_expired_leave_policy_assignments
-one_fm.patches.v15_0.add_contract_compliance_checker_assignment_rule
 one_fm.patches.v15_0.create_loan_management_process
-one_fm.patches.v15_0.add_loan_disbursement_assignment_rule
 one_fm.patches.v15_0.approve_pending_attendance_check
 one_fm.patches.v15_0.create_loan_process_task
 one_fm.patches.v15_0.create_preparation_process_tasks
@@ -311,7 +307,6 @@ one_fm.patches.v15_0.process_task_for_wiki_employee_task
 one_fm.patches.v15_0.retire_remind_annual_leave_employees_to_helpdesk_user #2026-11-29
 one_fm.patches.v15_0.add_assignment_rule_returning_to_operations_supervisor_of_client_event #2
 one_fm.patches.v15_0.add_assignment_rule_assigning_operations_manager_for_approval_client_event #2
-one_fm.patches.v15_0.add_attendance_amendment_assignment_workflow #1
 one_fm.patches.v15_0.add_assignment_rule_for_erf_process_task_based
 one_fm.patches.v15_0.add_assignment_rule_erf_bulk_recruitment
 one_fm.patches.v15_0.add_workflow_client_interview_shortlist
@@ -347,7 +342,6 @@ one_fm.patches.v15_0.check_po_kwd_rates
 one_fm.patches.v15_0.add_hr_settings_custom_fields #1-2
 one_fm.patches.v15_0.populate_abbreviation_data #1-2
 one_fm.patches.v15_0.rename_accommodation_hierarchy #1-2
-one_fm.patches.v15_0.add_roster_client_day_off_checker_assignment_rules
 one_fm.patches.v15_0.add_hd_ticket_doctype_related_fields #2
 one_fm.patches.v15_0.populate_site_transport_stop_location_name
 one_fm.patches.v15_0.delete_attendance_checks_mar18_2026 #2
@@ -365,7 +359,6 @@ one_fm.patches.v15_0.delete_pending_off_day_attendance_checks
 one_fm.patches.v15_0.add_stock_entry_custom_fields
 one_fm.patches.v15_0.setup_interview_console #2026-04-02
 one_fm.patches.v15_0.add_interview_round_property_setter #2026-04-02
-one_fm.patches.v15_0.add_contract_compliance_checker_project_manager_assignment_rule #1
 one_fm.patches.v15_0.update_workflow_client_interview_shortlist #2026-04-05
 one_fm.patches.v15_0.add_hd_ticket_type_custom_field #2026-04-05
 one_fm.patches.v15_0.add_assignment_rule_process_change_request_business_analyst #2026-04-05
@@ -757,7 +750,25 @@ one_fm.patches.v15_0.disable_leave_application_workflow_and_assignment_rules #20
 one_fm.patches.v15_0.add_leave_cancellation_workflow_actions
 one_fm.patches.v15_0.retire_initiate_end_leave_python_jobs
 one_fm.patches.v15_0.remove_accommodation_patrolling #2026-11-30 deletes the records; cannot be reversed
+one_fm.patches.v15_0.remove_contract_compliance_checker_assignment_rule #2026-12-02 the Processa map Contract Compliance Checker Lifecycle - v1 assigns the checker
+one_fm.patches.v15_0.move_loan_disbursement_assignment_to_processa
+one_fm.patches.v15_0.move_loan_booking_assignment_to_processa
+one_fm.patches.v15_0.move_loan_application_lifecycle_to_processa
+one_fm.patches.v15_0.move_roster_client_day_off_checker_assignment_to_processa
+one_fm.patches.v15_0.move_bank_account_lifecycle_to_processa
+one_fm.patches.v15_0.move_duty_commencement_lifecycle_to_processa
+one_fm.patches.v15_0.deactivate_employee_id_workflow_add_legal_user_perm
+one_fm.patches.v15_0.move_work_contract_lifecycle_to_processa
+one_fm.patches.v15_0.move_onboard_employee_lifecycle_to_processa
+one_fm.patches.v15_0.move_employee_schedule_approvals_to_processa #2026-12-05 retire the suspension Workflow and DSOT crons; Shift Manager writes Employee Schedule
+one_fm.patches.v15_0.move_default_shift_checker_to_processa
+one_fm.patches.v15_0.retire_project_manpower_request_workflow #2026-12-07 Workflow off, 2 stale v1 Processa instances cancelled; no replay
+one_fm.patches.v15_0.add_attendance_request_app_service
+one_fm.patches.v15_0.add_shift_permission_app_service #WI-005191
+one_fm.patches.v15_0.delete_job_opening_client_script
+one_fm.patches.v15_0.move_roster_post_actions_to_processa
+one_fm.patches.v15_0.add_todo_allocated_to_date_index
+one_fm.patches.v15_0.remove_employee_daily_action_custom_fields
 one_fm.patches.v15_0.repair_missing_leave_attendance #2026-12-06 WI-005237 approved leaves over 20 days that never got Attendance
 one_fm.patches.v15_0.repair_hd_ticket_description_cid_images #2026-12-07 WI-005259 email inline images broken on the edit ticket page
-one_fm.patches.v15_0.add_todo_allocated_to_date_index
 one_fm.patches.v15_0.reset_pmr_pr01270_to_in_process #2026-12-08 HD-1958022 WI-005331 unlink HR-EMP-04670/04671 from PR01270 and reopen it from Completed to In Process

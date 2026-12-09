@@ -26,6 +26,7 @@ from one_fm.one_fm.doctype.demand_letter.demand_letter import get_demand_letter,
 # exactly as the Select option is, because a comparison against any other casing
 # silently never matches and the blocker it guards quietly stops working.
 NOT_RETURNED_FROM_LEAVE = "Not Returned from Leave"
+POST_SCHEDULER_CHECKER_PROCESS_ID = "initiate_post_scheduler_checker_scheduler_5dbd39a0"
 
 
 class EmployeeOverride(EmployeeMaster):
@@ -1031,14 +1032,19 @@ def run_roster_checker(projects):
     """Re-run the roster checkers over the projects whose roster just lost rows."""
     if not projects:
         return
-    # Imported here rather than at module scope: post_scheduler_checker imports from the
-    # operations tree, and Employee is loaded early enough that a top-level import of it
-    # closes a cycle.
-    from one_fm.operations.doctype.post_scheduler_checker.post_scheduler_checker import (
-        schedule_roster_checker,
-    )
 
-    schedule_roster_checker(projects=sorted(projects))
+    model = frappe.db.get_value(
+        "BPMN Process Model", {"process_id": POST_SCHEDULER_CHECKER_PROCESS_ID, "is_active": 1}, "name"
+    )
+    if not model:
+        return
+
+    from processa.processa_engine.instances.starting import start_process
+    from processa.utils.session import as_user
+
+    # Only System Manager may write a Post Scheduler Checker, and this job runs as whoever saved the employee.
+    with as_user("Administrator"):
+        start_process(model, initial_data=frappe.as_json({"projects": sorted(projects)}))
 
 
 def clear_roster_for_non_return(employee, from_date, recheck=True):
@@ -1146,8 +1152,8 @@ def enqueue_clear_roster_for_non_returned_employees():
 def projects_with_checker_for_today(projects):
     """The projects that already have today's Post Scheduler Checker.
 
-    schedule_roster_checker names it "{project}-{date}", so its existence means the scheduled
-    04:10 run has already built it, and only a re-run would show the cleared roster.
+    The checker is named "{project}-{date}", so its existence means today's scheduled run
+    has already built it, and only a re-run would show the cleared roster.
     """
     today_str = str(getdate(today()))
     return {
@@ -1167,7 +1173,7 @@ def clear_roster_for_non_returned_employees():
     that employee and does not stop the others.
 
     The roster checker is re-run only for projects whose checker for today already exists,
-    i.e. when this job finished after the 04:10 run. Otherwise the 04:10 run builds today's
+    i.e. when this job finished after today's scheduled run. Otherwise that run builds today's
     checker over the cleared roster anyway, and running it here as well would delete and
     rebuild the checker, which re-fires its assignment rules and notifies the project manager
     and site supervisor twice.

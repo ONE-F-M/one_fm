@@ -9,9 +9,6 @@ from frappe import _
 from frappe.utils import cstr, add_days, getdate, get_last_day
 from frappe.query_builder.functions import Coalesce
 from one_fm.operations.doctype.operations_shift.operations_shift import resolve_shift_timing
-from one_fm.utils import get_week_start_end, get_month_start_end
-from one_fm.processor import sendemail
-from one_fm.operations.doctype.employee_schedule import dsot_notification
 
 # WI-002283: the state a second, overtime schedule waits in while somebody decides
 # whether the employee may work twice that day. Approving lands on Active rather than a
@@ -42,6 +39,9 @@ WORKING = "Working"
 # The Roster Matrix hides only Rejected (employee_map.HIDDEN_FROM_ROSTER) and draws
 # Pending DSOT Approval in its own colour.
 NOT_A_WORKED_SHIFT = (PENDING_DSOT, DSOT_REJECTED)
+
+# The Server Script of the Employee Schedule Generator map that holds the double-shift rule.
+HOLD_DOUBLE_SHIFTS_SCRIPT = "Employee Schedule - Hold Double Shifts"
 
 
 def has_workflow_state_column() -> bool:
@@ -98,117 +98,14 @@ def worked_shift_sql(alias: str = "es") -> str:
 	return f"ifnull({alias}.workflow_state, '') not in ({states})"
 
 
-def hold_overtime_for_approval(names):
-	"""Put bulk-created overtime schedules into the DSOT gate (WI-002283).
-
-	The roster writes Employee Schedule rows with one raw INSERT rather than through the
-	ORM - deliberately, it can be hundreds of rows - so before_insert never runs for them
-	and set_dsot_state never sees them. They arrived with no workflow_state at all and
-	went straight to a Shift Assignment, which is the whole thing this story exists to
-	stop.
-
-	Same test as set_dsot_state, asked once for the batch: an overtime schedule for
-	somebody already working a basic shift that day is a double shift. A state already
-	set is left alone, so re-running the roster over a decided request does not drag it
-	back to Pending.
-
-	WI-002437: except a Rejected one. The roster names its rows
-	"<date>_<employee>_<roster type>", so re-rostering overtime for a day already refused
-	writes over the same row rather than making a new one - and its ON DUPLICATE KEY
-	UPDATE does not touch workflow_state. Without this the row stayed Rejected, was
-	skipped here, and was then filtered out of the Shift Assignment job for being
-	Rejected: the supervisor's new request vanished with no way to tell why.
-
-	Only for the rows the caller just wrote, which is the whole reason this cannot drag a
-	decided request back: it is handed the names of that one INSERT.
-	"""
-	names = [name for name in (names or []) if name]
-	if not names:
-		return []
-
-	candidates = frappe.get_all(
-		"Employee Schedule",
-		filters={
-			"name": ["in", names],
-			"roster_type": OVERTIME,
-			"employee_availability": WORKING,
-			"workflow_state": ["in", [None, "", DSOT_REJECTED]],
-		},
-		fields=["name", "employee", "date"],
-	)
-	if not candidates:
-		return []
-
-	# One query for the whole batch rather than an exists() per row: the roster writes
-	# these hundreds at a time.
-	working_that_day = {
-		(row.employee, row.date)
-		for row in frappe.get_all(
-			"Employee Schedule",
-			filters={
-				"employee": ["in", list({c.employee for c in candidates})],
-				"date": ["in", list({c.date for c in candidates})],
-				"roster_type": BASIC,
-				"employee_availability": WORKING,
-			},
-			fields=["employee", "date"],
-		)
-	}
-
-	pending = [c for c in candidates if (c.employee, c.date) in working_that_day]
-
-	# One request per employee per roster run: the outcome email waits until every row
-	# carrying the same dsot_request has been decided. A re-requested Rejected row keeps
-	# its old name and creation, so neither can identify the request it now belongs to.
-	requests = {}
-	for row in pending:
-		request = requests.setdefault(row.employee, frappe.generate_hash(length=12))
-		frappe.db.set_value(
-			"Employee Schedule",
-			row.name,
-			{"workflow_state": PENDING_DSOT, "dsot_request": request},
-			update_modified=False,
-		)
-		frappe.get_doc("Employee Schedule", row.name).request_dsot_approval()
-
-	pending = [row.name for row in pending]
-
-	# Assignments are per row; the email is not. It goes out once the transaction commits.
-	dsot_notification.queue(pending)
-
-	return pending
-
-
-def dsot_settings():
-	"""Who decides a DSOT request, from Operation Settings."""
-	return frappe.db.get_value(
-		"Operation Settings",
-		"Operation Settings",
-		["dsot_approver", "default_operation_manager"],
-		as_dict=True,
-	) or frappe._dict()
-
-
-def may_decide_dsot(user=None) -> bool:
-	"""Is this user allowed to approve or reject a DSOT request (WI-002283)?
-
-	The workflow gates its transitions by role, but the criteria name people: the DSOT
-	Approver chosen in Operation Settings, and - when that is blank - the Operation
-	Manager named there. So the roles decide who is offered the buttons and this decides
-	who may actually use them.
-	"""
-	user = user or frappe.session.user
-	if user == "Administrator" or "System Manager" in frappe.get_roles(user):
-		return True
-
-	settings = dsot_settings()
-	return user in {settings.get("dsot_approver"), settings.get("default_operation_manager")} - {None, ""}
-
-
 class EmployeeSchedule(Document):
 	def before_save(self):
 		"""Enforce read-only for non-System Managers"""
 		if not self.is_new():
+			# Processa map steps (roster actions, approvals) write as the acting user.
+			if frappe.flags.get("bpmn_engine_action"):
+				return
+
 			# Allow programmatic updates (ignore_permissions=True)
 			if frappe.flags.in_patch or frappe.flags.in_install or frappe.flags.in_migrate:
 				return
@@ -217,16 +114,6 @@ class EmployeeSchedule(Document):
 			if getattr(self.flags, "ignore_permissions", False):
 				return
 			
-			# WI-001694: allow suspension-workflow transitions (Approve/Reject) by the
-			# approver roles even though they aren't System Managers.
-			if self._is_suspension_workflow_transition():
-				return
-
-			# WI-002283: and the DSOT decision, which is gated on the people named in
-			# Operation Settings rather than on a role.
-			if self._is_dsot_workflow_transition():
-				return
-
 			# The On the Job Training process map maintains the trainee's schedules as the
 			# Supervisor or Project Manager acting on that OJT.
 			if self._is_ojt_schedule_update():
@@ -280,37 +167,6 @@ class EmployeeSchedule(Document):
 			return False
 
 		return bool(frappe.has_permission("Event Staff", "write", self.event_staff))
-
-	def _is_suspension_workflow_transition(self):
-		"""WI-001694: True when this save advances the suspension workflow_state and
-		the user holds one of the approver roles."""
-		prev_state = frappe.db.get_value("Employee Schedule", self.name, "workflow_state")
-		if self.get("workflow_state") == prev_state:
-			return False
-		approver_roles = {"Operations Manager", "Operations Admin", "General Manager", "System Manager"}
-		return bool(approver_roles & set(frappe.get_roles()))
-
-	def _is_dsot_workflow_transition(self) -> bool:
-		"""WI-002283: is this save the DSOT decision, made by somebody entitled to make it?
-
-		The workflow offers Approve and Reject to the operations roles, but the criteria
-		name people - the DSOT Approver in Operation Settings, or the Operation Manager
-		there when no approver is set. Somebody holding the role but named nowhere is
-		refused here rather than in the workflow, so the message says why.
-		"""
-		previous = frappe.db.get_value("Employee Schedule", self.name, "workflow_state")
-		if previous != PENDING_DSOT or self.get("workflow_state") == previous:
-			return False
-
-		if not may_decide_dsot():
-			frappe.throw(
-				_("Only the DSOT Approver or the Operation Manager named in Operation "
-				  "Settings can decide this overtime request."),
-				title=_("Not the DSOT Approver"),
-			)
-
-		return True
-
 	def handle_suspension_workflow(self):
 		"""WI-001694: apply the suspension workflow side-effects.
 
@@ -340,7 +196,6 @@ class EmployeeSchedule(Document):
 		self.set_dsot_state()
 
 	def on_update(self):
-		self.handle_dsot_decision()
 		previous_doc =  self.get_doc_before_save()
 		if previous_doc and previous_doc.employee_availability != "Day Off" and self.employee_availability == "Day Off":
 			start_date = self.date
@@ -356,191 +211,27 @@ class EmployeeSchedule(Document):
 			if employee_schedule:
 				frappe.db.set_value("Employee Schedule", employee_schedule.name, "day_off_ot", 0)
 
-		if self.employee_availability == "Suspended":
-			ot_schedules = frappe.get_all("Employee Schedule", filters={"employee": self.employee, "date": self.date, "roster_type": "Over-Time"})
-			for ot in ot_schedules:
-				frappe.delete_doc("Employee Schedule", ot.name, ignore_permissions=True)
-
-		# WI-001694: once the suspension request is decided - Approve (-> Suspended) or
-		# Reject (-> Active) - the approvers' pending request is resolved, so the
-		# assignment and Workflow Action are cleared. Done here rather than in validate so
-		# nothing is removed unless the state change actually persisted.
-		if (
-			previous_doc
-			and previous_doc.get("workflow_state") == "Pending Suspension"
-			and self.get("workflow_state") in ("Suspended", "Active")
-		):
-			self.clear_suspension_approval_requests()
-
 	def set_dsot_state(self):
-		"""Hold a second overtime shift for approval (WI-002283).
+		"""Hold an Over-Time schedule inserted through the ORM when the Hold Double Shifts
+		script says it is a double shift. The roster's bulk writes are held by the map itself.
 
-		An overtime schedule for somebody already working a basic shift that day is a
-		double shift, and somebody has to say yes to it. One raised for a day the
-		employee is not already working is ordinary overtime and goes through untouched.
-
-		WI-002437: written after the insert, not before it. Setting the field on the
-		document made Frappe's own workflow validation refuse the save outright -
-		"Workflow State transition not allowed from Active to Pending DSOT Approval",
-		because on an insert there is no before-state to transition from and the first
-		state is the only one a new document may carry. Every double shift raised through
-		the ORM failed at the supervisor with that message, and none ever reached the
-		approver; the roster's own path only worked because it writes its rows with raw
-		SQL and then calls hold_overtime_for_approval, which is exactly what this now does
-		for a single one.
-
-		Written rather than saved, so it cannot be talked out of the state by a later
-		save: the workflow decides when it leaves.
+		Written after the insert: a new document may not carry a workflow state other than the
+		first one. The approval map starts On Update from the state written here.
 		"""
 		if self.roster_type != OVERTIME or self.get("workflow_state") == PENDING_DSOT:
 			return
 
-		if not self.has_working_basic_schedule():
+		from one_fm.one_fm.processa_rules import site_rules
+
+		rules = site_rules(HOLD_DOUBLE_SHIFTS_SCRIPT)
+		if not rules:
+			frappe.throw(_("Server Script {0} is missing. Import the Employee Schedule Generator process.").format(HOLD_DOUBLE_SHIFTS_SCRIPT))
+		if not rules["is_double_shift"](self.employee, self.date, self.name):
 			return
 
 		self.db_set(
 			{"workflow_state": PENDING_DSOT, "dsot_request": self.name}, update_modified=False
 		)
-		self.request_dsot_approval()
-
-	def has_working_basic_schedule(self) -> bool:
-		"""Is the employee already working a basic shift on this date?"""
-		return bool(frappe.db.exists("Employee Schedule", {
-			"employee": self.employee,
-			"date": self.date,
-			"roster_type": BASIC,
-			"employee_availability": WORKING,
-			"name": ["!=", self.name or ""],
-		}))
-
-	def handle_dsot_decision(self):
-		"""Assign the approver, and tidy up once they have decided (WI-002283)."""
-		if self.is_new():
-			return
-
-		previous = self.get_doc_before_save()
-		was = previous.get("workflow_state") if previous else None
-		now = self.get("workflow_state")
-
-		if was == now:
-			return
-
-		if now == PENDING_DSOT:
-			self.request_dsot_approval()
-		elif was == PENDING_DSOT:
-			self.clear_suspension_approval_requests()
-			# The requestor is told what happened to the shifts they asked for, once per
-			# request: the email goes when the last pending row of the request is decided.
-			dsot_notification.queue_outcome([self.name])
-			if now == ACTIVE:
-				self.create_dsot_shift_assignment()
-
-	def request_dsot_approval(self):
-		"""Put the request in front of the DSOT Approver, if there is one.
-
-		With nobody configured the request still stands and still blocks the Shift
-		Assignment - it simply waits for the Operation Manager to find it, which is what
-		the criteria ask for. Nothing is assigned to nobody.
-		"""
-		approver = dsot_settings().get("dsot_approver")
-		if not approver:
-			return
-
-		from frappe.desk.form.assign_to import add as add_assignment
-
-		try:
-			add_assignment({
-				"doctype": self.doctype,
-				"name": self.name,
-				"assign_to": [approver],
-				"description": _("Approve or reject overtime for {0} on {1}").format(
-					self.employee_name or self.employee, self.date
-				),
-				# Naming the approver as assigner is what silences the per-row email:
-				# assign_to.add() ignores a "notify" argument and always calls
-				# notify_assignment(), which returns early when assigner and assignee
-				# are the same user. The ToDo, share and follow are unaffected.
-				"assigned_by": approver,
-			})
-			dsot_notification.queue([self.name])
-		except Exception:
-			# A schedule that saved must not be undone because the notification failed.
-			frappe.log_error(
-				title="Could not assign the DSOT approver",
-				message=frappe.get_traceback(),
-			)
-
-	def create_dsot_shift_assignment(self):
-		"""Give an approved overtime shift its Shift Assignment now (WI-002283).
-
-		Only for today. Shift Assignment refuses a start date in the future outright -
-		"Shift cannot be created for date greater than today" - so approving tomorrow's
-		overtime raised that at the approver, over an approval that had in fact saved.
-		A future date needs nothing done to it: overtime_shift_assignment runs every five
-		minutes over that day's schedules, and by then this one is Active and no longer
-		filtered out.
-
-		Reuses the same builder the job uses, so an assignment made here is the one the
-		job would have made. Logged rather than raised: the approval itself has already
-		saved, and losing it because the assignment failed would leave nobody able to tell
-		what had been decided.
-		"""
-		from one_fm.api.tasks import create_overtime_shift_assignment
-
-		if self.employee_availability != WORKING:
-			return
-
-		if getdate(self.date) != getdate():
-			return
-
-		if frappe.db.exists("Shift Assignment", {
-			"employee": self.employee,
-			"start_date": self.date,
-			"roster_type": OVERTIME,
-			"docstatus": 1,
-		}):
-			return
-
-		# Passed as a dict, not as self. The builder reads `checkin_location`, which is not
-		# a field on Employee Schedule - a _dict answers None, a Document raises
-		# AttributeError. The nightly job feeds it get_all() rows, so a dict is also what
-		# it has always been given.
-		schedule = frappe._dict(self.as_dict())
-		schedule.doctype = self.doctype
-
-		# frappe.throw() queues its message for the browser before it raises, so catching
-		# the exception is not enough to keep a failure here from surfacing as a red popup
-		# on top of an approval that succeeded. Anything the attempt queued is dropped.
-		messages_before = len(frappe.message_log)
-		try:
-			create_overtime_shift_assignment(schedule, self.date)
-		except Exception:
-			frappe.log_error(
-				title="Could not create the Shift Assignment for an approved DSOT",
-				message=frappe.get_traceback(),
-			)
-		finally:
-			del frappe.message_log[messages_before:]
-
-	def clear_suspension_approval_requests(self):
-		"""WI-001694: drop the pending approval request for a decided suspension.
-
-		Clearing every assignment on the schedule is safe: no Assignment Rule targets
-		Employee Schedule, so the only assignments it can carry are the ones this workflow
-		creates. Failure to tidy up must not undo an approval that already saved, so this
-		is logged rather than raised.
-		"""
-		from frappe.desk.form.assign_to import clear as clear_assignments
-		from frappe.workflow.doctype.workflow_action.workflow_action import clear_workflow_actions
-
-		try:
-			clear_workflow_actions(self.doctype, self.name)
-			clear_assignments(self.doctype, self.name, ignore_permissions=True)
-		except Exception:
-			frappe.log_error(
-				title="Could not clear suspension approval requests",
-				message=frappe.get_traceback(),
-			)
 
 	def validate(self):
 		self.handle_suspension_workflow()
@@ -589,8 +280,6 @@ class EmployeeSchedule(Document):
 			self.shift_type = ''
 			self.start_datetime = ''
 			self.end_datetime = ''
-
-		# validate_operations_post_overfill({self.date: 1}, self.shift)
 
 	def apply_shift_timing_override(self):
 		"""Take the Shift Type the post resolves to on this row's date (WI-001832).
@@ -643,82 +332,6 @@ class EmployeeSchedule(Document):
 			if old_doc and old_doc.employee_availability == "On-the-job Training":
 				frappe.throw(_("Cannot change availability to 'Working' while an OJT record is linked. To change to 'Working', please delete this schedule and create a new one through Roster."))
 
-	def validate_offs(self):
-		"""
-		Validate if the employee is has exceeded weekly or monthly off schedule.
-		:return:
-		"""
-		if self.employee_availability in ['Day Off', 'Working']:
-			stopthrow = False
-			offs = self.get_off_category()
-			daterange = self.get_daterange(offs.category, str(self.date))
-			querystring = """
-				SELECT COUNT(name) as cnt FROM `tabEmployee Schedule`
-					WHERE
-				employee='{self.employee}' AND employee_availability='{self.employee_availability}'
-				AND date BETWEEN '{daterange.start}' AND '{daterange.end}'
-			""".format(self=self, daterange=daterange)
-			total_schedule = frappe.db.sql(querystring, as_dict=1)[0].cnt
-			msg = f"{self.employee_name} - {self.employee} has exceeded '{self.employee_availability}' for {offs.category} on {self.date} between {daterange.start} and {daterange.end}. Off days is {offs.days} day(s)."
-			if ((self.employee_availability == 'Day Off') and (total_schedule >= offs.days)):
-				stopthrow = True
-			else:
-				if ((offs.category == 'Monthly') and (total_schedule > (int(daterange.end.split('-')[2])-offs.days))):
-					stopthrow = True
-				elif ((offs.category == 'Weekly') and (total_schedule > (7-offs.days))):
-					stopthrow = True
-			if stopthrow:
-				frappe.enqueue(
-					sendemail,
-					recipients=[frappe.session.user],
-					subject=frappe._('Employee Schedule Error'),
-					message=msg
-				)
-				frappe.throw(_(msg))
-	def get_off_category(self):
-		days_off = frappe.db.get_values("Employee", self.employee, ["day_off_category", "number_of_days_off"])[0]
-		return frappe._dict({'category': days_off[0], 'days':days_off[1]})
-
-	def get_daterange(self, category, datestr):
-		if category == "Monthly":
-			return get_month_start_end(datestr)
-		return get_week_start_end(datestr)
-
-def is_operations_post_overfill(date, operations_shift, new_roster=0):
-	operations_post_overfill = False
-	# Fetch total number of active operations post for the operations shift
-	no_of_posts = frappe.db.count("Operations Post", {'site_shift': operations_shift, 'status': 'Active'})
-
-	# Fetch employee scedules for the operations_shift and date
-	staffs_rostered = frappe.db.count("Employee Schedule",
-		{'date': getdate(date), 'employee_availability': 'Working', 'shift': operations_shift}
-	)
-
-	'''
-		If number of post less than the total of staff rostered and new roster,
-		then the post is overfilled else not
-	'''
-	total_staffs_rostered = staffs_rostered + new_roster
-	if no_of_posts < total_staffs_rostered:
-		operations_post_overfill = True
-	return {"operations_post_overfill": operations_post_overfill, "overfilled_by": total_staffs_rostered-no_of_posts}
-
-def validate_operations_post_overfill(no_of_schedules_on_date, operations_shift):
-	dates = False
-	for datevalue in no_of_schedules_on_date:
-		operations_post_overfill = is_operations_post_overfill(datevalue, operations_shift, no_of_schedules_on_date[datevalue])
-		if operations_post_overfill['operations_post_overfill']:
-			if not dates:
-				dates = str(datevalue)+"({0})".format(operations_post_overfill['overfilled_by'])
-			else:
-				dates += ', '+str(datevalue)+"({0})".format(operations_post_overfill['overfilled_by'])
-	if dates:
-		msg = _(
-			'The Operation post is overfilled by rostering employees for the operations shift {0} on {1}'
-			.format(operations_shift, dates)
-		)
-		frappe.throw(msg)
-
 @frappe.whitelist()
 def get_operations_posts(doctype, txt, searchfield, start, page_len, filters):
 	shift = filters.get('shift')
@@ -728,76 +341,3 @@ def get_operations_posts(doctype, txt, searchfield, start, page_len, filters):
 		WHERE site_shift="{shift}"
 	""".format(shift=shift))
 	return operations_roles
-
-
-def expired_dsot_requests() -> list:
-	"""Pending DSOT requests whose shift has already finished.
-
-	The finish is read off end_datetime, which the schedule rolls onto the next day when
-	the shift runs past midnight, so an overnight request is judged against its real end
-	rather than against its date.
-
-	Not every schedule carries one, though - 65,534 rows on this site have none - and a
-	plain "end_datetime < now" does not leave those alone. Frappe writes the comparison
-	as ifnull(end_datetime, '0001-01-01 00:00:00'), so a missing end time reads as year
-	one and is always in the past: a request with no end_datetime was rejected the moment
-	this ran, whatever day it was for. It has to be asked for explicitly, and judged on
-	the day it was for instead - once that day is over the hours are gone either way.
-	"""
-	# A list of conditions, not a dict: two of them are on end_datetime, and the second
-	# would replace the first as a dict key.
-	names = frappe.get_all(
-		"Employee Schedule",
-		filters=[
-			["workflow_state", "=", PENDING_DSOT],
-			["end_datetime", "is", "set"],
-			["end_datetime", "<", frappe.utils.now_datetime()],
-		],
-		pluck="name",
-	)
-	names += frappe.get_all(
-		"Employee Schedule",
-		filters=[
-			["workflow_state", "=", PENDING_DSOT],
-			["end_datetime", "is", "not set"],
-			["date", "<", frappe.utils.today()],
-		],
-		pluck="name",
-	)
-	return names
-
-
-def reject_expired_dsot_requests():
-	"""Reject overtime requests nobody answered before the shift ended (WI-002283).
-
-	A request that outlives its own shift cannot be approved into anything useful - the
-	hours are gone - so it is closed rather than left waiting. The shift end is read off
-	end_datetime, which the schedule already rolls onto the next day when the shift runs
-	past midnight, so an overnight request is judged against its real finish rather than
-	against its date. Where a schedule has no end_datetime, the date is used instead.
-
-	Rejected under Administrator, because nobody decided it.
-	"""
-	expired = expired_dsot_requests()
-
-	for name in expired:
-		try:
-			schedule = frappe.get_doc("Employee Schedule", name)
-			schedule.workflow_state = DSOT_REJECTED
-			schedule.flags.ignore_permissions = True
-			schedule.save(ignore_permissions=True)
-			frappe.db.set_value(
-				"Employee Schedule", name, "modified_by", "Administrator", update_modified=False
-			)
-		except Exception:
-			# One stuck request must not stop the rest being closed.
-			frappe.log_error(
-				title=f"Could not reject the expired DSOT request {name}",
-				message=frappe.get_traceback(),
-			)
-			continue
-
-	if expired:
-		frappe.db.commit()
-
-	return len(expired)

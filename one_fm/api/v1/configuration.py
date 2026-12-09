@@ -26,9 +26,24 @@ def services_hidden_by_role() -> set:
 	}
 
 
+# App Services that only make sense for shift-working employees (Employee.shift_working).
+SHIFT_WORKING_ONLY_SERVICES = {"Shift Permission"}
+
+
+def services_hidden_for_non_shift_workers() -> set:
+	"""Shift-only App Services, hidden when the session user's employee is not shift working."""
+	if frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "shift_working"):
+		return set()
+	return set(SHIFT_WORKING_ONLY_SERVICES)
+
+
+def hidden_app_services() -> set:
+	return services_hidden_by_role() | services_hidden_for_non_shift_workers()
+
+
 def get_user_app_service():
 	user_app_service =  frappe.get_doc("User App Service", {'user':frappe.session.user})
-	hidden = services_hidden_by_role()
+	hidden = hidden_app_services()
 	return  {
 		"name": user_app_service.name,
 		"employee": user_app_service.employee,
@@ -122,7 +137,7 @@ def app_service() -> dict:
 		else:
 			filters["assign_to_non_timesheet_employees"] = 1
 
-		hidden = services_hidden_by_role()
+		hidden = hidden_app_services()
 		app_service = [
 			service for service in frappe.db.get_all("App Service",
 				filters=filters,
@@ -163,9 +178,10 @@ def user_app_service() -> dict:
 			filters["assign_to_non_timesheet_employees"] = 1
 
 		roles = set(frappe.get_roles())
+		shift_hidden = services_hidden_for_non_shift_workers()
 		auto_assign_services = [
 			service for service in frappe.db.get_all("App Service", filters=filters, fields=["name", "role"])
-			if not service.role or service.role in roles
+			if (not service.role or service.role in roles) and service.name not in shift_hidden
 		]
 
 		if not frappe.db.exists("User App Service", {"user":frappe.session.user}):
@@ -177,10 +193,13 @@ def user_app_service() -> dict:
             }).insert(ignore_permissions=True)
 			frappe.db.commit()
 		else:
-			# A role-gated service reaches users who gained the role after their list was created.
+			# A role-gated or shift-only service reaches users who qualified after their list was created.
 			user_app_service = frappe.get_doc("User App Service", {"user": frappe.session.user})
 			assigned = {row.service for row in user_app_service.service_detail}
-			missing = [i.name for i in auto_assign_services if i.role and i.name not in assigned]
+			missing = [
+				i.name for i in auto_assign_services
+				if (i.role or i.name in SHIFT_WORKING_ONLY_SERVICES) and i.name not in assigned
+			]
 			if missing:
 				for service in missing:
 					user_app_service.append("service_detail", {"service": service})

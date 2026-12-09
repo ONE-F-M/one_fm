@@ -1,3 +1,5 @@
+import os
+
 import frappe
 
 from one_fm.custom.workflow.workflow import create_workflow, get_workflow_json_file
@@ -17,6 +19,10 @@ def execute():
 	States: Active -> Pending Suspension -> (Approve) Suspended / (Reject) Active.
 	Employee Availability is only changed to "Suspended" on approval.
 	"""
+
+	# The Employee Schedule Approval map replaced this Workflow and its file.
+	if not os.path.exists(frappe.get_app_path("one_fm", "custom", "workflow", "employee_schedule.json")):
+		return
 
 	create_workflow(get_workflow_json_file("employee_schedule.json"))
 	frappe.clear_cache(doctype="Employee Schedule")

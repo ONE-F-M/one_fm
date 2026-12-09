@@ -6,9 +6,10 @@ from erpnext.setup.doctype.employee.employee import is_holiday
 from hrms.hr.utils import validate_active_employee
 from hrms.hr.doctype.attendance_request.attendance_request import AttendanceRequest
 
-from frappe.desk.form.assign_to import add, remove
+from frappe.desk.form.assign_to import add
+from one_fm.api.api import push_notification_to_employee
 from one_fm.utils import (
-	send_workflow_action_email, workflow_approve_reject, get_approver, has_super_user_role
+	send_workflow_action_email, workflow_approve_reject, get_approver, has_super_user_role, cancel_assignment
 )
 
 
@@ -167,6 +168,46 @@ class AttendanceRequestOverride(AttendanceRequest):
 			send_workflow_action_email(self, [self.approver_user])
 		if self.workflow_state in ['Rejected', 'Approved', 'Cancelled']:
 			workflow_approve_reject(self, recipients=None)
+		self.queue_push_notification()
+
+	def queue_push_notification(self):
+		"""Push the change to the mobile app: the approver when it needs approval,
+		the employee when it is approved or rejected.
+
+		Runs only when the state actually changes, since send_notification is called
+		from more than one save hook. Queued after commit so a Firebase failure or a
+		slow call never blocks or rolls back the save.
+		"""
+		if not self.has_value_changed("workflow_state"):
+			return
+
+		if self.workflow_state == "Pending Approval":
+			recipient = self.approver
+			title = _("Attendance Request for approval")
+			body = _("{0} submitted a {1} request from {2} to {3}.").format(
+				self.employee_name, _(self.reason), format_date(self.from_date), format_date(self.to_date)
+			)
+		elif self.workflow_state in ("Approved", "Rejected"):
+			recipient = self.employee
+			title = _("Attendance Request {0}").format(_(self.workflow_state))
+			body = _("Your {0} request from {1} to {2} was {3}.").format(
+				_(self.reason), format_date(self.from_date), format_date(self.to_date), _(self.workflow_state).lower()
+			)
+		else:
+			return
+
+		if not recipient:
+			return
+
+		frappe.enqueue(
+			send_attendance_request_push,
+			queue="short",
+			enqueue_after_commit=True,
+			employee=recipient,
+			title=title,
+			body=body,
+			attendance_request=self.name,
+		)
 
 	def validate_if_attendance_not_applicable(self, attendance_date):
 		# Check if attendance_date is a Holiday
@@ -208,7 +249,7 @@ class AttendanceRequestOverride(AttendanceRequest):
 		if not self.get("__unsaved"):
 			if self.workflow_state == "Draft" and self.get_doc_before_save().workflow_state == "Pending Approval":
 				# Remove approver's assignment
-				remove(self.doctype, self.name, frappe.session.user, ignore_permissions=False)
+				cancel_assignment(self.doctype, self.name, frappe.session.user)
 
 				# Assign back to document owner
 				add({
@@ -219,7 +260,15 @@ class AttendanceRequestOverride(AttendanceRequest):
 				})
 			if self.workflow_state == "Pending Approval" and self.get_doc_before_save().workflow_state == "Draft":
 				# Remove doc owner's assignment
-				remove(self.doctype, self.name, self.owner, ignore_permissions=False)
+				cancel_assignment(self.doctype, self.name, self.owner)
+
+def send_attendance_request_push(employee, title, body, attendance_request):
+	"""Background job: deliver one Attendance Request push. Failures are logged, not raised."""
+	try:
+		push_notification_to_employee(employee, title, body, f"/attendance-request/{attendance_request}")
+	except Exception:
+		frappe.log_error(title="Attendance Request Push", message=frappe.get_traceback())
+
 
 def check_for_attendance(doc):
 	att = frappe.get_list("Attendance", {"employee": doc.employee, "attendance_date":["between", [doc.from_date, doc.to_date]]}, ['status'])

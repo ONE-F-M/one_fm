@@ -24,21 +24,8 @@ class EmployeeID(Document):
 		if self.workflow_state in progress_wf_list:
 			self.progress = progress_wf_list[self.workflow_state]
 
-	def after_insert(self):
-		update_onboarding_doc(self)
-
-	def on_submit(self):
-		update_onboarding_doc(self)
-
 	def before_cancel(self):
 		self.set_progress()
-
-	def on_update_after_submit(self):
-		self.set_progress()
-		update_onboarding_doc(self)
-
-	def on_cancel(self):
-		update_onboarding_doc(self, True)
 
 	def on_trash(self):
 		if self.docstatus == 0:
