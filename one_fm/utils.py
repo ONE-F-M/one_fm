@@ -1072,7 +1072,6 @@ def before_insert_item(doc, method):
     if not doc.item_code and doc.item_id:
         doc.item_code = get_item_code(doc.subitem_group, doc.item_group, doc.item_id)
 
-@frappe.whitelist()
 def validate_item(doc, method):
     final_description = doc.description
     if not doc.item_barcode:
