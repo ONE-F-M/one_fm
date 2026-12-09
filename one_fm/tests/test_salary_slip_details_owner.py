@@ -2,10 +2,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.api.v1.salary_slip import salary_slip_details
-from one_fm.one_fm.doctype.employee_resignation.test_employee_resignation_api import (
-	_make_employee,
-	_make_user,
-)
+from one_fm.one_fm.doctype.employee_resignation.test_employee_resignation_api import _make_user
 
 ALLOWED_KEYS = {
 	"name",
@@ -22,6 +19,24 @@ ALLOWED_KEYS = {
 	"earnings",
 	"deductions",
 }
+
+
+def _make_employee(suffix, user_id):
+	# The shared _make_employee needs a Company, which a bare test site does not have.
+	# db_insert skips the mandatory-field and link checks; only user_id matters here.
+	name = f"TEST-SLIP-EMP-{suffix}"
+	if not frappe.db.exists("Employee", name):
+		employee = frappe.get_doc({
+			"doctype": "Employee",
+			"employee_name": f"Test Employee {suffix}",
+			"first_name": "Test",
+			"last_name": suffix,
+			"status": "Active",
+			"user_id": user_id,
+		})
+		employee.name = name
+		employee.db_insert()
+	return name
 
 
 def _make_slip(employee, employee_name):
@@ -62,6 +77,8 @@ class TestSalarySlipDetailsOwner(FrappeTestCase):
 		frappe.local.response = frappe._dict()
 		for slip in (self.slip_a, self.slip_b):
 			frappe.db.delete("Salary Slip", {"name": slip})
+		for employee in (self.employee_a, self.employee_b):
+			frappe.db.delete("Employee", {"name": employee})
 
 	def call_as(self, user, slip_id):
 		frappe.local.response = frappe._dict()
