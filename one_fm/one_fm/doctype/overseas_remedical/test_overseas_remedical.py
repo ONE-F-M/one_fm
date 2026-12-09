@@ -1,32 +1,27 @@
 # Copyright (c) 2026, ONE FM and Contributors
 # See license.txt
 
-from unittest.mock import patch
+import os
 
-import frappe
+from frappe.model.document import Document
 from frappe.tests.utils import FrappeTestCase
+
+from one_fm.one_fm.doctype.overseas_remedical import overseas_remedical
+from one_fm.one_fm.doctype.overseas_remedical.overseas_remedical import OverseasRemedical
 
 
 class TestOverseasRemedical(FrappeTestCase):
-	@patch("processa.processa_engine.triggers.on_doc_event")
-	def test_saving_leaves_the_tracker_sync_to_the_process_map(self, _trigger):
-		Details = frappe.qb.DocType("Candidate Country Process Details")
-		rows = (
-			frappe.qb.from_(Details)
-			.select(Details.parent, Details.name, Details.status)
-			.where(Details.process_name == "Remedical results")
-			.where(Details.status != "Fit")
-			.limit(1)
-		).run(as_dict=True)
-		if not rows:
-			self.skipTest("No Candidate Country Process with a Remedical results tracker row")
+	def test_controller_has_no_lifecycle_hooks(self):
+		"""The lifecycle lives in the process map and site scripts, not in Python."""
+		self.assertTrue(issubclass(OverseasRemedical, Document))
+		for hook in ("validate", "on_update", "update_tracker_status"):
+			self.assertNotIn(hook, vars(OverseasRemedical), f"{hook} must not be defined on the controller")
+			if hook != "update_tracker_status":
+				# Not overridden: inherited Document hooks only
+				self.assertIs(getattr(OverseasRemedical, hook, None), getattr(Document, hook, None))
+		self.assertFalse(hasattr(overseas_remedical, "update_tracker_status"))
 
-		ccp_modified = frappe.db.get_value("Candidate Country Process", rows[0].parent, "modified")
-		frappe.get_doc({
-			"doctype": "Overseas Remedical",
-			"candidate_country_process": rows[0].parent,
-			"status": "Fit",
-		}).insert()
-
-		self.assertEqual(frappe.db.get_value("Candidate Country Process Details", rows[0].name, "status"), rows[0].status)
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", rows[0].parent, "modified"), ccp_modified)
+	def test_form_script_lives_in_client_script_not_in_file(self):
+		"""Client Script "Overseas Remedical v3 - Form" replaces the doctype .js file."""
+		folder = os.path.dirname(overseas_remedical.__file__)
+		self.assertFalse(os.path.exists(os.path.join(folder, "overseas_remedical.js")))
