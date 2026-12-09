@@ -35,38 +35,6 @@ frappe.ui.form.on("Attendance Approval", {
                 show_version_changes(frm);
             });
         }
-
-        if (!frm.is_new() && frm.doc.workflow_state === "Approved") {
-            // Story 1: Standalone "Generate Invoice" button (no group)
-            frm.add_custom_button(__("Generate Invoice"), function() {
-                frappe.confirm(__("Generate Sales Invoice for this Attendance Approval?"), function() {
-                    frappe.call({
-                        method: "one_fm.one_fm.doctype.attendance_approval.attendance_invoicing.generate_invoice_from_amendment",
-                        args: { amendment_name: frm.doc.name },
-                        freeze: true,
-                        freeze_message: __("Generating Sales Invoice..."),
-                        callback: function(r) {
-                            if (r.message) {
-                                let names = r.message.split(",").map(n => n.trim()).filter(Boolean);
-                                if (names.length === 1) {
-                                    frappe.msgprint(__("Sales Invoice Generated: ") + names[0]);
-                                    frappe.set_route("Form", "Sales Invoice", names[0]);
-                                } else {
-                                    let links = names.map(n =>
-                                        `<a href="/app/sales-invoice/${encodeURIComponent(n)}">${n}</a>`
-                                    ).join("<br>");
-                                    frappe.msgprint({
-                                        title: __("Sales Invoices Generated"),
-                                        message: __("The following invoices were created:") + "<br>" + links,
-                                        indicator: "green"
-                                    });
-                                }
-                            }
-                        }
-                    });
-                });
-            }).addClass("btn-primary");
-        }
     },
     after_save(frm) {
         // Early, non-blocking prompt: a part-prepared record can still be saved.

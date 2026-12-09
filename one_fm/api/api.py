@@ -280,6 +280,27 @@ def push_notification_rest_api_for_leave_application(employee_id, title, body, l
     except Exception as e:
         return v1_api.utils.response("error", 500, {}, str(e))
 
+def push_notification_to_employee(employee, title, body, url):
+    """Send a push notification to an employee's device that opens url when tapped.
+
+    Not whitelisted: callers are server code only. Returns False when the employee
+    has no registered device, so a missing token is not treated as an error.
+    """
+    device_token = frappe.db.get_value("Employee", employee, "fcm_token")
+    if not device_token:
+        return False
+
+    initialize_firebase()
+    messaging.send(
+        messaging.Message(
+            notification=messaging.Notification(title=title, body=body),
+            data={"url": url},
+            token=device_token,
+        )
+    )
+    return True
+
+
 @frappe.whitelist(allow_guest=True)
 def push_notification_rest_api_for_lms(user_id, message):
     """ 

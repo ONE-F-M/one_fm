@@ -386,7 +386,6 @@ doc_events = {
 	},
 	"Bank Account": {
 		"after_insert": "one_fm.api.doc_methods.bank_account.after_insert",
-		"on_update": "one_fm.utils.bank_account_on_update",
 		"on_trash": "one_fm.utils.bank_account_on_trash",
 		"validate": [
 			"one_fm.utils.validate_iban_is_filled",
@@ -614,7 +613,6 @@ override_doctype_class = {
     "Purchase Order": "one_fm.overrides.purchase_order.PurchaseOrderOverride",
     "HD Ticket": "one_fm.overrides.hd_ticket.HDTicketOverride",
     "Task": "one_fm.overrides.task.TaskOverride",
-    "Loan Application": "one_fm.overrides.loan_application.LoanApplicationOverride",
     "Loan": "one_fm.overrides.loan.LoanOverride",
     "Stock Entry": "one_fm.overrides.stock_entry.StockEntryOverride",
     "Sales Invoice": "one_fm.overrides.sales_invoice.SalesInvoiceOverride",
@@ -672,8 +670,6 @@ scheduler_events = {
         "one_fm.overrides.attendance.run_attendance_marking_hourly",
 		"one_fm.api.tasks.validate_shift_assignment",
 		'one_fm.overrides.employee_checkin.auto_generate_checkin',
-		# WI-002283: close overtime requests nobody answered before the shift ended.
-		"one_fm.operations.doctype.employee_schedule.employee_schedule.reject_expired_dsot_requests",
 		# Email rejected candidates once 48 hours have passed since their rejection.
 		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
 		# WI-005234: requeue emails lost to a dropped SMTP relay connection.
@@ -727,13 +723,6 @@ scheduler_events = {
 		"0 3 * * *": [ # WI-005236: 03:00, after the leave resumption job; clears rosters of Not Returned from Leave employees
 			'one_fm.overrides.employee.enqueue_clear_roster_for_non_returned_employees'
 		],
-		"10 4 * * *": [ #“At 04:10.”
-			'one_fm.operations.doctype.post_scheduler_checker.post_scheduler_checker.schedule_roster_checker',
-            'one_fm.operations.doctype.default_shift_checker.default_shift_checker.create_default_shift_checker'
-		],
-		"5 0 * * *": [ # At 12:05 am - one digest email of the pending overtime (DSOT) requests
-			'one_fm.operations.doctype.employee_schedule.dsot_notification.send_daily_dsot_digest'
-		],
 		"30 4 * * *": [
 			'one_fm.operations.doctype.roster_client_day_off_checker.roster_client_day_off_checker.check_roster_client_day_off'
 		],
@@ -749,8 +738,6 @@ scheduler_events = {
 			'one_fm.grd.utils.sendmail_reminder_to_book_appointment_for_pifss',
 			'one_fm.grd.utils.sendmail_reminder_to_collect_pifss_documents',
 			'one_fm.hiring.doctype.transfer_paper.transfer_paper.check_signed_workContract_employee_completed',
-            # create roster post action
-			'one_fm.one_fm.doctype.roster_post_actions.roster_post_actions.create',
 		],
 		# "one_fm.one_fm.grd" doesnt find the module, only "one_fm.grd"
 		"30 12 * * *": [
@@ -811,9 +798,6 @@ scheduler_events = {
 			"one_fm.api.tasks.notify_approver_about_pending_shift_request",
 			"one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_hourly"
 		],
-        "0 0 1 * *": [
-            "one_fm.one_fm.page.roster.roster.create_employee_schedule"
-        ],
         "* * * * *": [ # Runs every minute
             "one_fm.operations.doctype.process_task.process_task.create_task_on_cron_process_task"
         ],

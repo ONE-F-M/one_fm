@@ -13,6 +13,7 @@ from frappe.utils import add_days, getdate, now_datetime, today
 import one_fm.overrides.employee as employee_module
 from one_fm.overrides.employee import (
 	NOT_RETURNED_FROM_LEAVE,
+	POST_SCHEDULER_CHECKER_PROCESS_ID,
 	clear_roster_for_non_return,
 	clear_roster_for_non_returned_employees,
 	clear_schedules_for_non_return,
@@ -60,6 +61,22 @@ def _an_active_employee():
 	if not name:
 		raise unittest.SkipTest("No active employee on this site to test against")
 	return name
+
+
+def _get_value_with_model(model):
+	"""A frappe.db.get_value stand-in that answers only the process model lookup.
+
+	Every other lookup goes to the real method, because frappe.db.exists and the document
+	layer call get_value themselves and would otherwise be answered with the model name.
+	"""
+	real = frappe.db.get_value
+
+	def get_value(doctype, *args, **kwargs):
+		if doctype == "BPMN Process Model":
+			return model
+		return real(doctype, *args, **kwargs)
+
+	return get_value
 
 
 class TestDeleteSchedulesNotReturned(FrappeTestCase):
@@ -168,31 +185,61 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 
 	def test_the_job_clears_and_then_rechecks(self):
 		self._schedule(self.on)
-		called = []
-		import one_fm.operations.doctype.post_scheduler_checker.post_scheduler_checker as checker
+		calls = []
 
-		original = checker.schedule_roster_checker
-		checker.schedule_roster_checker = lambda projects=None: called.append(projects)
-		try:
+		def fake_start_process(*args, **kwargs):
+			# Record the session user at the moment the process starts, and whether the
+			# schedule was already gone by then.
+			calls.append((args, kwargs, frappe.session.user, self._exists(self.on)))
+
+		user_before = frappe.session.user
+		with patch(
+			"processa.processa_engine.instances.starting.start_process",
+			side_effect=fake_start_process,
+		), patch.object(
+			frappe.db, "get_value", side_effect=_get_value_with_model("A Process Model")
+		) as get_value:
 			clear_schedules_for_non_return(self.employee, self.resumption_date)
-		finally:
-			checker.schedule_roster_checker = original
 
 		self.assertFalse(self._exists(self.on))
-		self.assertEqual(called, [[self.shift.project]])
+		self.assertEqual(len(calls), 1)
+		args, kwargs, user_during, schedule_existed = calls[0]
+		self.assertEqual(args, ("A Process Model",))
+		self.assertEqual(
+			kwargs, {"initial_data": frappe.as_json({"projects": [self.shift.project]})}
+		)
+		self.assertEqual(user_during, "Administrator")
+		self.assertFalse(schedule_existed)
+		self.assertEqual(frappe.session.user, user_before)
+		get_value.assert_any_call(
+			"BPMN Process Model",
+			{"process_id": POST_SCHEDULER_CHECKER_PROCESS_ID, "is_active": 1},
+			"name",
+		)
 
 	def test_nothing_deleted_means_no_checker_run(self):
-		called = []
-		import one_fm.operations.doctype.post_scheduler_checker.post_scheduler_checker as checker
-
-		original = checker.schedule_roster_checker
-		checker.schedule_roster_checker = lambda projects=None: called.append(projects)
-		try:
+		with patch(
+			"processa.processa_engine.instances.starting.start_process"
+		) as start_process, patch.object(
+			frappe.db, "get_value", side_effect=_get_value_with_model("A Process Model")
+		):
 			clear_schedules_for_non_return(self.employee, self.resumption_date)
-		finally:
-			checker.schedule_roster_checker = original
 
-		self.assertEqual(called, [])
+		start_process.assert_not_called()
+
+	def test_no_active_map_means_schedules_deleted_and_no_checker_run(self):
+		# A site where the map is not imported or not active returns no model name.
+		self._schedule(self.on)
+
+		with patch(
+			"processa.processa_engine.instances.starting.start_process"
+		) as start_process, patch.object(
+			frappe.db, "get_value", side_effect=_get_value_with_model(None)
+		):
+			clear_schedules_for_non_return(self.employee, self.resumption_date)
+
+		self.assertFalse(self._exists(self.on))
+		start_process.assert_not_called()
 
 	# ---------------------------------------------------------------- the trigger
 
@@ -268,18 +315,6 @@ class TestDeleteSchedulesNotReturned(FrappeTestCase):
 		self.assertTrue(status_options, "no options property setter defined for Employee.status")
 		self.assertIn(NOT_RETURNED_FROM_LEAVE, status_options[0].split("\n"))
 
-	def test_the_checker_still_runs_over_everything_when_unfiltered(self):
-		# The scheduled job calls it with no arguments and must keep its old behaviour.
-		import inspect
-
-		from one_fm.operations.doctype.post_scheduler_checker.post_scheduler_checker import (
-			schedule_roster_checker,
-		)
-
-		signature = inspect.signature(schedule_roster_checker)
-		self.assertIsNone(signature.parameters["projects"].default)
-
-
 class TestClearRosterForNonReturn(FrappeTestCase):
 	"""WI-005236: Employee Schedules and Shift Assignments of a non-returning employee."""
 
@@ -315,7 +350,7 @@ class TestClearRosterForNonReturn(FrappeTestCase):
 		frappe.db.delete("Post Scheduler Checker", {"name": self._todays_checker_name()})
 
 	def _todays_checker_name(self):
-		# The name schedule_roster_checker gives today's checker for a project.
+		# The name the Post Scheduler Checker autoname gives today's checker for a project.
 		return f"{self.shift.project}-{getdate(today())}"
 
 	def _schedule(self, date):

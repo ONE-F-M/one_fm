@@ -2,7 +2,7 @@
  "actions": [],
  "allow_import": 1,
  "allow_rename": 1,
- "autoname": "naming_series:",
+ "autoname": "PR.#####.{project_request_code}",
  "creation": "2026-04-12 18:29:41.891162",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -458,11 +458,11 @@
    "link_fieldname": "project_manpower_request"
   }
  ],
- "modified": "2026-11-16 11:36:39.326956",
+ "modified": "2026-12-08 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "One Fm",
  "name": "Project Manpower Request",
- "naming_rule": "By \"Naming Series\" field",
+ "naming_rule": "Expression (old style)",
  "owner": "Administrator",
  "permissions": [
   {

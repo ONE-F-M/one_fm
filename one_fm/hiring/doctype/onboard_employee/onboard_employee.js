@@ -74,26 +74,6 @@ frappe.ui.form.on('Onboard Employee', {
 			frm.set_value('net_loan_amount', frm.doc.down_payment_amount);
 		}
 	},
-	update_document_and_create_payment_request: function(frm) {
-		var freaze_msg = '';
-		if(frm.doc.is_g2g_fees_needed){
-			freaze_msg += " G2G"
-		}
-		if(frm.doc.is_residency_fine_needed){
-			freaze_msg += " Residency Fine"
-		}
-		frappe.call({
-			doc: frm.doc,
-			method: "create_g2g_residency_payment_request",
-			callback: function(r) {
-				if(!r.exc){
-					frm.reload_doc();
-				}
-			},
-			freeze: true,
-			freeze_message: __("Creating Payment Request -{0} !!", [freaze_msg])
-		});
-	},
 	job_applicant: function(frm) {
 		frm.set_value("applicant_documents" ,"");
 		if (frm.doc.job_applicant) {
@@ -127,35 +107,6 @@ frappe.ui.form.on('Onboard Employee', {
 			});
 			set_operations_shift(frm);
 		}
-	},
-	btn_create_bank_account: function(frm) {
-		frappe.call({
-			doc: frm.doc,
-			method: 'create_bank_account',
-			callback: function(r) {
-				if(!r.exc){
-					frm.reload_doc();
-				}
-			},
-			freeze: true,
-			freeze_message: (__('Creating Bank Account ....!'))
-		});
-	},
-	btn_create_erpnext_user: function(frm) {
-		frappe.call({
-			doc: frm.doc,
-			method: 'create_user_and_permissions',
-			callback: function(r) {
-				if(!r.exc){
-					frm.reload_doc();
-				}
-			},
-			freeze: true,
-			freeze_message: (__('Creating ERPNext User ....!'))
-		});
-	},
-	btn_create_loan: function(frm) {
-		btn_create_loan_action(frm);
 	}
 });
 
@@ -196,98 +147,19 @@ var set_filters = function(frm) {
 
 var create_custom_buttons = function(frm) {
 	/*
-		Button for creating the Work Contract, Declaration of Electronic Signature, Duty Commencement, Bank Account
-		will comes in the below order asper the workflow in Onboard Employee
-		1. Declaration of Electronic Signature - Create if Applicant Attended the Orientation
-		2. Work Contract  - Create after the Declaration of Electronic Signature and electronic_signature_status should be True
-		3. Duty Commencement - Create after Declaration of Electronic Signature
-		4. Bank Account - Create only if Employee is Created and salary mode is Bank
+		The Work Contract, Duty Commencement, Employee, Employee ID, ERPNext User and Bank Account
+		records are no longer created from form buttons; the Onboard Employee Lifecycle process creates them.
+		Only the Inform and Send Enrolment Details button remains here.
 	*/
 	if(frm.doc.docstatus < 2){
-		if(!frm.doc.applicant_attended && frm.doc.informed_applicant){
-			btn_mark_applicant_attended(frm);
-		}
-		if(frm.doc.applicant_attended && !frm.doc.work_contract && frm.doc.employment_type !='Service Provider'){
-			custom_btn_and_action(frm, 'create_work_contract', 'Work Contract');
-		}
-		if(frm.doc.work_contract_status == "Applicant Signed" && !frm.doc.duty_commencement){
-			custom_btn_and_action(frm, 'create_duty_commencement', 'Duty Commencement');
-		}
-		if(frm.doc.duty_commencement_status == "Applicant Signed and Uploaded" && !frm.doc.employee && frm.doc.employment_type !='Service Provider'){
-			custom_btn_and_action(frm, 'create_employee', 'Employee');
-		}
-		if(frm.doc.employee && !frm.doc.employee_id){
-			custom_btn_and_action(frm, 'create_employee_id', 'Employee ID Card');
-		}
-		if(frm.doc.employee && !frm.doc.user_created){
-			custom_btn_and_action(frm, 'create_user_and_permissions', 'ERPNext User');
-		}
 		if(frm.doc.employee && frm.doc.user_created && !frm.doc.inform_and_send_enrolment_details_to_employee){
 			frm.add_custom_button(__('Inform and Send Enrolment Details to Employee'), function() {
 				frm.set_value('inform_and_send_enrolment_details_to_employee', true);
 				frm.save("Update");
 			}).addClass('btn-primary');
 		}
-		if(frm.doc.employee && !frm.doc.bank_account && frm.doc.salary_mode=='Bank'){
-			custom_btn_and_action(frm, 'create_bank_account', 'Bank Account');
-		}
-		if(frm.doc.employee && !frm.doc.loan && frm.doc.net_loan_amount > 0){
-			frm.add_custom_button(__('Loan'), function() {
-				btn_create_loan_action(frm);
-			}, __('Create')).addClass('btn-primary');
-		}
-		if(frm.doc.employee && !frm.doc.mgrp && frm.doc.nationality == 'Kuwaiti'){
-			custom_btn_and_action(frm, 'create_mgrp', 'MGRP');
-		}
-		if(frm.doc.employee && !frm.doc.pifss_form_103 && frm.doc.nationality == 'Kuwaiti'){
-			custom_btn_and_action(frm, 'create_103_form', 'PIFSS Form 103');
-		}
-		if(frm.doc.employee && frm.doc.tools_needed_for_work && !frm.doc.request_for_material){
-			custom_btn_and_action(frm, 'create_rfm_from_eo', 'Request for Material');
-		}
-		if(frm.doc.docstatus == 1 && frm.doc.employment_type == 'Service Provider' && !frm.doc.employee){
-			custom_btn_and_action(frm, 'create_employee', 'Employee');
-		}
 	}
 };
-
-var btn_create_loan_action = function(frm) {
-	if(!frm.doc.loan_type){
-		frappe.throw(__('Please select Loan Type !'));
-	}
-	else if(!frm.doc.repayment_method){
-		frappe.throw(__('Please select Repayment Method !'))
-	}
-	else{
-		frappe.call({
-			doc: frm.doc,
-			method: 'create_loan',
-			callback: function(r) {
-				if(!r.exc){
-					frm.reload_doc();
-				}
-			},
-			freeze: true,
-			freeze_message: (__('Creating Loan ....!'))
-		});
-	}
-};
-
-var custom_btn_and_action = function(frm, method, dt) {
-	frm.add_custom_button(__(dt), function() {
-		frappe.call({
-			doc: frm.doc,
-			method: method,
-			callback: function(r) {
-				if(!r.exc){
-					frm.reload_doc();
-				}
-			},
-			freeze: true,
-			freeze_message: (__('Creating {0} ....!', [dt]))
-		});
-	}, __('Create')).addClass('btn-primary');
-}
 
 var set_offer_details = function(frm, job_offer) {
 	var fields = ['employee_grade', 'job_applicant'];

@@ -723,22 +723,15 @@ class TestContractDeactivationCascade(FrappeTestCase):
 		self.assertTrue(frappe.db.exists("Post Schedule", "TCASC-PS-today"))
 		self.assertFalse(frappe.db.exists("Post Schedule", "TCASC-PS-tomorrow"))
 
-	def test_purge_closes_pending_approvals(self, mock_sendemail, mock_enqueue):
+	def test_purge_deletes_pending_rows(self, mock_sendemail, mock_enqueue):
 		if not has_workflow_state_column():
 			self.skipTest("Employee Schedule workflow is not installed")
 		for state in ("Pending DSOT Approval", "Pending Suspension"):
 			name = f"TCASC-ES-{state[8:12]}"
 			self.insert("Employee Schedule", name, shift="TCASC Shift", date=add_days(nowdate(), 2), workflow_state=state)
-			frappe.get_doc({
-				"doctype": "ToDo", "allocated_to": "Administrator", "description": "TCASC approval",
-				"reference_type": "Employee Schedule", "reference_name": name, "status": "Open",
-			}).insert(ignore_permissions=True)
 
 		purge_future_schedules(self.contract.name)
 
-		self.assertFalse(frappe.db.exists("ToDo", {
-			"reference_type": "Employee Schedule", "reference_name": ("like", "TCASC-%"), "status": "Open",
-		}))
 		self.assertFalse(frappe.db.exists("Employee Schedule", {"name": ("like", "TCASC-ES-%")}))
 
 	def test_reactivation_restores_only_recorded(self, mock_sendemail, mock_enqueue):

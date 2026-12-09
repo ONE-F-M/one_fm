@@ -28,7 +28,7 @@ def site_rules(script_name):
 		return None
 
 	_check_script_permissions(script, script_name, approved_items(script_name))
-	namespace = {"__builtins__": __builtins__, "frappe": frappe, "doc": frappe._dict(), "task_data": {},
+	namespace = {"__builtins__": __builtins__, "frappe": frappe, "_": frappe._, "doc": frappe._dict(), "task_data": {},
 		"result": {}, "context_doctype": "", "context_docname": "", "bpmn_id": ""}
 	exec(script, namespace)
 	return namespace

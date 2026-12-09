@@ -95,7 +95,10 @@ def get_select_options() -> list:
 	if not field or field.fieldtype != "Select" or not field.options:
 		return list(SELECT_OPTIONS_BEFORE_CONVERSION)
 
-	return [option.strip() for option in field.options.split("\n") if option.strip()]
+	# Options retired by remap_removed_pmr_reasons get no record
+	from one_fm.patches.v15_0.remap_removed_pmr_reasons import REASON_MAP
+
+	return [option.strip() for option in field.options.split("\n") if option.strip() and option.strip() not in REASON_MAP]
 
 
 def get_stored_reasons() -> list:
