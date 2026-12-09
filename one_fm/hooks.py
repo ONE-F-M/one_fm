@@ -662,6 +662,8 @@ scheduler_events = {
 		'one_fm.one_fm.doctype.employee_resignation.employee_resignation.hand_over_in_process_approvals',
 		# WI-002431: raise a cancellation for every visa that has reached its expiry.
 		'one_fm.visa_management.doctype.visa_cancellation_request.visa_cancellation_request.cancel_expired_visas',
+		# WI-005234: yesterday's relay-drop emails, recovered vs still failed.
+		'one_fm.events.email_queue.report_relay_dropped_emails',
 	],
 	"hourly": [
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",
@@ -673,7 +675,9 @@ scheduler_events = {
 		# WI-002283: close overtime requests nobody answered before the shift ended.
 		"one_fm.operations.doctype.employee_schedule.employee_schedule.reject_expired_dsot_requests",
 		# Email rejected candidates once 48 hours have passed since their rejection.
-		"one_fm.hiring.rejection_notification.send_due_rejection_emails"
+		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
+		# WI-005234: requeue emails lost to a dropped SMTP relay connection.
+		"one_fm.events.email_queue.requeue_relay_dropped_emails",
 	],
 	"monthly": [
 		"one_fm.accommodation.utils.execute_monthly",
@@ -719,6 +723,9 @@ scheduler_events = {
 		],
 		"45 10 * * *": [
 			'one_fm.utils.send_travel_agent_email'
+		],
+		"0 3 * * *": [ # WI-005236: 03:00, after the leave resumption job; clears rosters of Not Returned from Leave employees
+			'one_fm.overrides.employee.enqueue_clear_roster_for_non_returned_employees'
 		],
 		"10 4 * * *": [ #“At 04:10.”
 			'one_fm.operations.doctype.post_scheduler_checker.post_scheduler_checker.schedule_roster_checker',
@@ -919,16 +926,26 @@ override_doctype_dashboards = {
 required_apps = ['frappe', 'erpnext']
 
 # jinja env
+#
+# Only the "jinja" hook is loaded into the template environment.
+# frappe.utils.jinja.get_jinja_hooks() reads frappe.get_hooks("jinja") and nothing
+# else, so the "jenv" block further down has not been loaded since v13 and is kept
+# only as a record of intent. Register template helpers here, not there.
+#
+# A module entry exports every function in that module under its own __name__; a
+# function entry exports just that function. Aliases are not honoured either way.
 jinja = {
 		"methods": [
-			"one_fm.jinja.print_format.methods"
+			"one_fm.jinja.print_format.methods",
+			# The Employee ID QR helper, so print formats and the digital ID card can
+			# build a QR ad hoc instead of relying on the stored image link.
+			"one_fm.qr_code_generator.get_qr_code",
 		]
 		}
 
 jenv = {
     "methods": [
         "pf:one_fm.jinja.print_format.methods.pf",
-        "get_qrcode:one_fm.qr_code_generator.get_qrcode",
         # WI-001700: the Attendance Report print format is a per-employee day grid
         # grouped by Sale Item, which cannot be built from the document's child tables.
         "pow_attendance_report:one_fm.jinja.print_format.methods.pow_attendance_report",

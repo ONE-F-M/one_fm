@@ -100,6 +100,96 @@ def delete_eid_emails():
     """)
 
 
+RELAY_DROP_ERROR = "Connection unexpectedly closed"
+RELAY_DROP_WINDOW_HOURS = 6
+RELAY_DROP_COOL_OFF_MINUTES = 30
+
+
+def requeue_relay_dropped_emails():
+	"""Put emails lost to a dropped SMTP relay connection back in the queue.
+
+	Frappe gives up on a row after ``email_retry_limit`` attempts and leaves it in
+	status Error for good. When the relay closes every connection for 30-45
+	minutes, every attempt fails with "Connection unexpectedly closed" and the
+	mail is lost. Once the block has cleared, reset such rows to Not Sent so the
+	normal scheduler flush sends them. Recipients already delivered are marked
+	Sent on the Email Queue Recipient rows and are skipped by ``send()``.
+
+	Only rows created in the last 6 hours qualify (about 6 hourly retries at most)
+	and only rows untouched for 30+ minutes (gives the block time to clear).
+	The ``error`` field is left as it is. Hourly scheduler job; no manual commit,
+	because the background job runner commits once the job finishes.
+	"""
+	from frappe.utils import add_to_date, now_datetime
+
+	now = now_datetime()
+	created_after = add_to_date(now, hours=-RELAY_DROP_WINDOW_HOURS)
+	modified_before = add_to_date(now, minutes=-RELAY_DROP_COOL_OFF_MINUTES)
+
+	email_queue = frappe.qb.DocType("Email Queue")
+	names = (
+		frappe.qb.from_(email_queue)
+		.select(email_queue.name)
+		.where(email_queue.status == "Error")
+		.where(email_queue.error.like(f"%{RELAY_DROP_ERROR}%"))
+		.where(email_queue.creation >= created_after)
+		.where(email_queue.modified < modified_before)
+	).run(pluck="name")
+
+	if not names:
+		return
+
+	(
+		frappe.qb.update(email_queue)
+		.set(email_queue.status, "Not Sent")
+		.set(email_queue.retry, 0)
+		.where(email_queue.name.isin(names))
+		.where(email_queue.status == "Error")
+	).run()
+
+
+def report_relay_dropped_emails():
+	"""Write one Error Log summarising yesterday's relay-drop emails.
+
+	Counts yesterday's rows with the relay-drop error that were recovered
+	(status Sent) and that are still failed (status Error). Nothing is written
+	when both are zero. Daily scheduler job.
+	"""
+	from frappe.query_builder.functions import Count
+	from frappe.utils import add_days, get_datetime, today
+
+	yesterday = add_days(today(), -1)
+	day_start = get_datetime(yesterday)
+	day_end = get_datetime(today())
+
+	email_queue = frappe.qb.DocType("Email Queue")
+	rows = (
+		frappe.qb.from_(email_queue)
+		.select(email_queue.status, Count(email_queue.name).as_("total"))
+		.where(email_queue.error.like(f"%{RELAY_DROP_ERROR}%"))
+		.where(email_queue.creation >= day_start)
+		.where(email_queue.creation < day_end)
+		.where(email_queue.status.isin(["Sent", "Error"]))
+		.groupby(email_queue.status)
+	).run(as_dict=True)
+
+	counts = {row["status"]: row["total"] for row in rows}
+	recovered = counts.get("Sent", 0)
+	still_failed = counts.get("Error", 0)
+
+	if recovered + still_failed <= 0:
+		return
+
+	frappe.log_error(
+		title=f"Email relay drop summary {yesterday}",
+		message=(
+			f"Emails created on {yesterday} that hit '{RELAY_DROP_ERROR}':\n"
+			f"Recovered (status Sent): {recovered}\n"
+			f"Still failed (status Error): {still_failed}"
+		),
+	)
+
+
 # ─── AMP MIME Helpers ─────────────────────────────────────────────────────────
 
 def _inject_amp_into_message(doc, amp_html):

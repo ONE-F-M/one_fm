@@ -210,9 +210,73 @@ class HDTicketOverride(HDTicket):
         # Fetch description from communication if not set already. This might not be needed
         # anymore as a communication is created when a ticket is created.
         self.description = self.description or c.content
+        self.repair_description_inline_images(c)
         self.flags.ignore_mandatory = True
         # Save the ticket, allowing for hooks to run.
         self.save()
+
+    def repair_description_inline_images(self, c):
+        """Point the description's email inline images at the saved files.
+
+        Frappe inserts an incoming Communication with the raw mail body, whose
+        pasted pictures are <img src="cid:...">, and only swaps those for the
+        saved file URLs on a second save. The description is copied on the
+        first one, and the `or` above keeps that copy afterwards, so the edit
+        ticket page (which renders the description) shows a broken image.
+
+        Only the ticket's opening email is used, so a later reply never
+        rewrites a description an agent or the raiser may have edited.
+        """
+        if c.sent_or_received != "Received" or not has_cid_images(self.description):
+            return
+
+        first_received = frappe.db.get_value(
+            "Communication",
+            {
+                "reference_doctype": "HD Ticket",
+                "reference_name": self.name,
+                "sent_or_received": "Received",
+            },
+            "name",
+            order_by="creation asc",
+        )
+        if first_received != c.name:
+            return
+
+        self.description = replace_cid_images(self.description, c.content)
+
+
+IMG_SRC = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
+
+
+def has_cid_images(html):
+    return any(m.group(2).startswith("cid:") for m in IMG_SRC.finditer(html or ""))
+
+
+def replace_cid_images(description, content):
+    """Swap each cid: image source in `description` for the source in the same
+    position of `content`, the same mail body after Frappe saved its inline
+    images. Nothing changes unless both hold the same number of images, so a
+    body that is not the one the description came from is never applied.
+    """
+    description_images = list(IMG_SRC.finditer(description or ""))
+    content_sources = [m.group(2) for m in IMG_SRC.finditer(content or "")]
+    if not description_images or len(description_images) != len(content_sources):
+        return description
+
+    parts = []
+    last = 0
+    for match, new_src in zip(description_images, content_sources):
+        old_src = match.group(2)
+        if not old_src.startswith("cid:") or new_src.startswith("cid:"):
+            continue
+        start, end = match.span(2)
+        parts.append(description[last:start])
+        parts.append(new_src)
+        last = end
+    parts.append(description[last:])
+    return "".join(parts)
+
 
 CLEANER = re.compile('<.*?>')
 

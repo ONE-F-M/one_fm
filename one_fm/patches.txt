@@ -757,3 +757,7 @@ one_fm.patches.v15_0.disable_leave_application_workflow_and_assignment_rules #20
 one_fm.patches.v15_0.add_leave_cancellation_workflow_actions
 one_fm.patches.v15_0.retire_initiate_end_leave_python_jobs
 one_fm.patches.v15_0.remove_accommodation_patrolling #2026-11-30 deletes the records; cannot be reversed
+one_fm.patches.v15_0.repair_missing_leave_attendance #2026-12-06 WI-005237 approved leaves over 20 days that never got Attendance
+one_fm.patches.v15_0.repair_hd_ticket_description_cid_images #2026-12-07 WI-005259 email inline images broken on the edit ticket page
+one_fm.patches.v15_0.add_todo_allocated_to_date_index
+one_fm.patches.v15_0.reset_pmr_pr01270_to_in_process #2026-12-08 HD-1958022 WI-005331 unlink HR-EMP-04670/04671 from PR01270 and reopen it from Completed to In Process
