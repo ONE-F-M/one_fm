@@ -24,7 +24,10 @@ class TestMobileNotificationLog(FrappeTestCase):
 			as_dict=True,
 		)
 		if not self.employee:
-			self.skipTest("No Employee with a user account on this site")
+			from one_fm.tests.utils import make_employee
+
+			emp = make_employee("wi004914_employee@example.com")
+			self.employee = frappe._dict(name=emp.name, user_id=emp.user_id, company=emp.company)
 
 		self.leave = self._insert_bare("Leave Application", "LA-WI004914-TEST", {
 			"employee": self.employee.name,
