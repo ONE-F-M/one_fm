@@ -25,7 +25,7 @@ class TestPatchesTxt(FrappeTestCase):
 
     def test_item_force_approve_patch_is_gone(self):
         name = "one_fm.patches.v15_0.update_item_workflow_state"
-        patches = [line.split()[0] for line in get_patches_from_app("one_fm") if line.split()]
+        patches = [line.split()[0] for line in get_patches_from_app("one_fm")]
         self.assertEqual([p for p in patches if p.startswith(name)], [])
 
         path = frappe.get_app_path("one_fm", "patches", "v15_0", "update_item_workflow_state.py")
