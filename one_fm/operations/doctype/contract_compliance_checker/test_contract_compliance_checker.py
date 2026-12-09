@@ -51,8 +51,7 @@ class TestContractComplianceChecker(FrappeTestCase):
 			"one_fm.operations.doctype.contract_compliance_checker.contract_compliance_checker.generate_contract_compliance_checker",
 		)
 
-		# A site that has not run the patch yet still holds the Method, the Scheduled Job Type
-		# and the Process Task that saving it created.
+		# A site that has not run the patch yet still holds the Method and its Scheduled Job Type.
 		if not frappe.db.exists("Method", METHOD):
 			frappe.get_doc(
 				{
