@@ -825,6 +825,243 @@ elif bpmn_id:
 	)
 	result["queued"] = True
 """,
+	"Apply End Date": """# Contract Inactivation Lifecycle. A manual start carries the end date the user chose in
+# inactivation_end_date: it becomes the contract's Contract End Date and Auto Renewal is switched off.
+# A scheduled start already has its end date, so nothing is applied. The contract is saved so the
+# Project's dates follow (Update Project Dates is the next task).
+end_date = task_data.get("inactivation_end_date")
+if task_data.get("trigger_type") == "manual" and end_date:
+	contract = frappe.get_doc("Contracts", doc.name)
+	contract.end_date = frappe.utils.getdate(end_date)
+	contract.is_auto_renewal = 0
+	contract.flags.ignore_validate = True
+	contract.save()
+	result["end_date"] = str(contract.end_date)
+""",
+	"Check End Date": """# Contract Inactivation Lifecycle. end_date_passed is True when the Contract End Date is today or
+# earlier: the contract goes on to be inactivated now. For a future end date it is False and
+# inactivate_at is the day after the end date, which the map's timer waits for.
+end_date = frappe.utils.getdate(frappe.db.get_value("Contracts", doc.name, "end_date"))
+if end_date <= frappe.utils.getdate():
+	result["end_date_passed"] = True
+else:
+	result["end_date_passed"] = False
+	result["inactivate_at"] = str(frappe.utils.add_days(end_date, 1))
+""",
+	"Check Active Employees": """# Contract Inactivation Lifecycle guard. blocked is True when another Active contract is on the
+# same Project, or an Active employee is still on one of the Project's Sites or Shifts. A blocked
+# contract sends one email with the reasons to the inactivation recipients (Operation Settings plus
+# the contract's notification members, Administrator excluded). blocked is False when the project is clear.
+def get_recipients(contract):
+	users = [d.user for d in frappe.get_single("Operation Settings").contract_inactivation_recipients]
+	users += [d.user for d in contract.notification_members]
+	return list(dict.fromkeys(u for u in users if u and u != "Administrator"))
+
+
+contract = frappe.get_doc("Contracts", doc.name)
+reasons = []
+other_contract = frappe.db.exists(
+	"Contracts",
+	{"project": contract.project, "workflow_state": "Active", "name": ["!=", contract.name]},
+)
+if other_contract:
+	reasons.append(
+		frappe._("Contract {0} cannot be set to Inactive: Project {1} is also used by the Active contract {2}.").format(
+			contract.name, contract.project, other_contract
+		)
+	)
+
+sites = frappe.get_all("Operations Site", filters={"project": contract.project}, pluck="name")
+shifts = frappe.get_all("Operations Shift", filters={"project": contract.project}, pluck="name")
+employees = {}
+if sites:
+	for row in frappe.get_all("Employee", filters={"status": "Active", "site": ["in", sites]}, fields=["name", "employee_name"]):
+		employees[row.name] = row
+if shifts:
+	for row in frappe.get_all("Employee", filters={"status": "Active", "shift": ["in", shifts]}, fields=["name", "employee_name"]):
+		employees[row.name] = row
+if employees:
+	message = frappe._("Contract {0} cannot be set to Inactive: {1} Active employee(s) are still on its Sites or Shifts. Reassign or off-board them first:").format(
+		contract.name, len(employees)
+	)
+	for row in employees.values():
+		message += "<br/><a href='/app/employee/{0}'>{0}: {1}</a>".format(row.name, row.employee_name)
+	reasons.append(message)
+
+result["blocked"] = bool(reasons)
+if reasons:
+	result["block_reason"] = "<br/>".join(reasons)
+	recipients = get_recipients(contract)
+	if recipients:
+		sendemail = frappe.get_attr("one_fm.processor.sendemail")
+		sendemail(
+			recipients=recipients,
+			subject=frappe._("Contract {0} could not be set to Inactive").format(contract.name),
+			content=result["block_reason"],
+			reference_doctype="Contracts",
+			reference_name=contract.name,
+		)
+""",
+	"Deactivate Operations": """# Contract Inactivation Lifecycle. Switches off the contract's Project (Open becomes Completed, with
+# Manual progress so task progress cannot flip it back) and its Active Sites, Shifts, Roles and Posts.
+# Each switched-off row is recorded once on the contract (Contract Deactivated Record) so Restore
+# Operations brings back exactly these. Only rows still on and Open are touched, so a second run adds nothing.
+contract = frappe.get_doc("Contracts", doc.name)
+
+
+def record(doctype, name, previous_value=None):
+	contract.append("deactivated_records", {
+		"reference_doctype": doctype,
+		"reference_name": name,
+		"previous_value": previous_value,
+		"deactivated_on": frappe.utils.today(),
+	}).db_insert()
+
+
+project = frappe.db.get_value("Project", contract.project, ["status", "percent_complete_method"], as_dict=True)
+if project and project.status == "Open":
+	record("Project", contract.project, frappe.as_json(project))
+	frappe.db.set_value("Project", contract.project, {"status": "Completed", "percent_complete_method": "Manual"})
+
+switched_off = 0
+for doctype in ("Operations Site", "Operations Shift", "Operations Role", "Operations Post"):
+	fields = ["name"]
+	if doctype == "Operations Post":
+		fields += ["start_date", "end_date"]
+	rows = frappe.get_all(doctype, filters={"project": contract.project, "status": "Active"}, fields=fields)
+	if not rows:
+		continue
+	for row in rows:
+		previous = None
+		if doctype == "Operations Post":
+			previous = frappe.as_json({"start_date": str(row.start_date or ""), "end_date": str(row.end_date or "")})
+		record(doctype, row.name, previous)
+	frappe.db.set_value(doctype, {"name": ["in", [row.name for row in rows]]}, "status", "Inactive", update_modified=False)
+	switched_off += len(rows)
+result["switched_off"] = switched_off
+""",
+	"Send Inactivation Email": """# Contract Inactivation Lifecycle. Emails the inactivation recipients (Operation Settings plus the
+# contract's notification members, Administrator excluded) that the contract is Inactive, listing what
+# Deactivate Operations switched off. With no recipient configured nothing is sent and the skip is logged.
+contract = frappe.get_doc("Contracts", doc.name)
+users = [d.user for d in frappe.get_single("Operation Settings").contract_inactivation_recipients]
+users += [d.user for d in contract.notification_members]
+recipients = list(dict.fromkeys(u for u in users if u and u != "Administrator"))
+
+if not recipients:
+	frappe.log_error(
+		message=frappe._("No notification members configured for contract {0}. Inactivation email was not sent.").format(contract.name),
+		title=frappe._("Contract Inactivation Email Skipped"),
+	)
+	result["email_sent"] = False
+else:
+	context = {
+		"contract_id": contract.name,
+		"client_name": frappe.db.get_value("Customer", contract.client, "customer_name") or contract.client,
+		"end_date": frappe.utils.formatdate(contract.end_date),
+		"link": frappe.utils.get_url_to_form("Contracts", contract.name),
+		"switched_off": {},
+	}
+	for row in contract.deactivated_records:
+		if not row.restored_on:
+			context["switched_off"].setdefault(row.reference_doctype, []).append(row.reference_name)
+	sendemail = frappe.get_attr("one_fm.processor.sendemail")
+	sendemail(
+		recipients=recipients,
+		subject=frappe._("Contract Inactivation Notification — {0}").format(contract.name),
+		content=frappe.render_template("one_fm/templates/emails/contract_inactivation.html", context=context),
+		reference_doctype="Contracts",
+		reference_name=contract.name,
+	)
+	result["email_sent"] = True
+""",
+	"Cancel Future Post Schedules": """# Contract Inactivation Lifecycle. Deletes the Employee Schedules and Post Schedules of the contract's
+# Project from tomorrow on (Employee Schedules also by the Project's Shifts). Today and the past stay.
+project = frappe.db.get_value("Contracts", doc.name, "project")
+if project:
+	tomorrow = frappe.utils.add_days(frappe.utils.today(), 1)
+	shifts = frappe.get_all("Operations Shift", filters={"project": project}, pluck="name")
+	frappe.db.delete("Employee Schedule", {"project": project, "date": [">=", tomorrow]})
+	if shifts:
+		frappe.db.delete("Employee Schedule", {"shift": ["in", shifts], "date": [">=", tomorrow]})
+	frappe.db.delete("Post Schedule", {"project": project, "date": [">=", tomorrow]})
+""",
+	"Request Inactivation": """# Contract Inactivation Lifecycle, started by the map's timer. Starts one Contract Inactivation
+# Lifecycle instance for every Active contract whose end date is before today. A contract that already
+# has an open instance is skipped. A contract that fails to start is logged and undone to its own
+# savepoint, and the rest still start.
+PROCESS_ID = "contract_inactivation_lifecycle"
+CLOSED_STATUSES = ["Completed", "Cancelled", "Terminated", "Errored"]
+started, failed, skipped = [], [], []
+model = frappe.db.get_value("BPMN Process Model", {"process_id": PROCESS_ID, "is_active": 1}, "name")
+if not model:
+	frappe.throw(frappe._("No active process model found for {0}.").format(PROCESS_ID))
+start_contract_process = frappe.get_attr("one_fm.operations.doctype.contracts.contracts.start_contract_process")
+
+for name in frappe.get_all(
+	"Contracts",
+	filters={"workflow_state": "Active", "end_date": ["<", frappe.utils.today()]},
+	pluck="name",
+	order_by="name",
+):
+	if frappe.db.exists(
+		"BPMN Process Instance",
+		{"context_doctype": "Contracts", "context_docname": name, "process_model": model, "status": ["not in", CLOSED_STATUSES]},
+	):
+		skipped.append(name)
+		continue
+	frappe.db.savepoint("request_inactivation")
+	try:
+		start_contract_process(name, PROCESS_ID, {"trigger_type": "scheduled"})
+		started.append(name)
+	except Exception:
+		frappe.db.rollback(save_point="request_inactivation")
+		failed.append(name)
+		frappe.log_error(title="Contract Inactivation: " + name, message=frappe.get_traceback())
+
+result["started"] = started
+result["failed"] = failed
+result["skipped"] = skipped
+""",
+	"Restore Operations": """# Contract Inactivation Lifecycle, when a contract goes back to Active. Restores, top-down, only what
+# Deactivate Operations recorded and has not been restored: the Project's saved status and progress
+# method, then Sites, Shifts, Roles and Posts. Each Post's window is reset to start today (or the contract
+# start, if later) and end on the contract's End Date, and its Post Schedules are rebuilt. The restored
+# rows are marked restored_on so a second run does nothing.
+contract = frappe.get_doc("Contracts", doc.name)
+today = frappe.utils.today()
+pending = [d for d in contract.deactivated_records if not d.restored_on]
+
+if pending:
+	for row in pending:
+		if row.reference_doctype == "Project":
+			frappe.db.set_value("Project", row.reference_name, frappe.parse_json(row.previous_value))
+
+	posts = []
+	for doctype in ("Operations Site", "Operations Shift", "Operations Role", "Operations Post"):
+		names = [row.reference_name for row in pending if row.reference_doctype == doctype]
+		if not names:
+			continue
+		values = {"status": "Active"}
+		if doctype == "Operations Post":
+			start = frappe.utils.getdate(today)
+			if contract.start_date and frappe.utils.getdate(contract.start_date) > start:
+				start = frappe.utils.getdate(contract.start_date)
+			values["start_date"] = start
+			values["end_date"] = contract.end_date
+			posts = names
+		frappe.db.set_value(doctype, {"name": ["in", names]}, values, update_modified=False)
+
+	frappe.db.set_value(
+		"Contract Deactivated Record", {"name": ["in", [row.name for row in pending]]}, "restored_on", today, update_modified=False
+	)
+
+	if posts:
+		build_schedules = frappe.get_attr("one_fm.operations.doctype.operations_post.operations_post.create_post_schedule_for_operations_post")
+		for post in posts:
+			build_schedules(frappe.get_doc("Operations Post", post))
+result["restored"] = len(pending)
+""",
 }
 
 
