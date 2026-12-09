@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from one_fm.api.v1.utils import response, not_own_employee_response
+from one_fm.api.v1.utils import response, get_own_employee, not_own_employee_response
 
 SALARY_SLIP_HR_ROLES = ("HR User", "HR Manager", "System Manager")
 SALARY_SLIP_DETAIL_FIELDS = [
@@ -87,9 +87,8 @@ def salary_slip_details(salary_slip_id: str = None) -> dict:
         if not slip:
             return response("Resource not found", 404, None, "No record found with id {salary_slip_id}".format(salary_slip_id=salary_slip_id))
 
-        # Only the Employee name is needed; get_own_employee also selects employee_id, a custom column.
-        own_employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
-        is_own_slip = bool(own_employee and own_employee == slip.employee)
+        own_employee = get_own_employee()
+        is_own_slip = bool(own_employee and own_employee.name == slip.employee)
         is_hr_reader = (
             not set(SALARY_SLIP_HR_ROLES).isdisjoint(frappe.get_roles())
             and frappe.has_permission("Salary Slip", "read", doc=salary_slip_id)

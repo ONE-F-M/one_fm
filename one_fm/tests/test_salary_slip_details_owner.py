@@ -22,18 +22,17 @@ ALLOWED_KEYS = {
 
 
 def _make_employee(suffix, user_id):
-	# The shared _make_employee needs a Company, which a bare test site does not have.
-	# A plain INSERT of the few columns that matter (user_id) skips the mandatory-field and
-	# link checks and any custom column the test site may lack.
+	# Inserts only the columns the check reads, so no Company or payroll setup is needed.
 	name = f"TEST-SLIP-EMP-{suffix}"
 	if not frappe.db.exists("Employee", name):
 		now = frappe.utils.now()
-		frappe.db.sql(
-			"""INSERT INTO `tabEmployee`
-			(name, creation, modified, modified_by, owner, docstatus, employee_name, first_name, status, user_id)
-			VALUES (%s, %s, %s, 'Administrator', 'Administrator', 0, %s, 'Test', 'Active', %s)""",
-			(name, now, now, f"Test Employee {suffix}", user_id),
-		)
+		frappe.qb.into("Employee").columns(
+			"name", "creation", "modified", "modified_by", "owner", "docstatus",
+			"employee_name", "first_name", "status", "user_id",
+		).insert(
+			name, now, now, "Administrator", "Administrator", 0,
+			f"Test Employee {suffix}", "Test", "Active", user_id,
+		).run()
 	return name
 
 
