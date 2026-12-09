@@ -1335,3 +1335,391 @@ class TestGeneratorSavesOnce(FrappeTestCase):
 
 		with open(os.path.join(os.path.dirname(__file__), "contracts.py")) as f:
 			self.assertNotIn("sales_invoice_doc.save()", f.read())
+
+
+# ----------------------------------------------------------------------------------------------
+# Contract Inactivation Lifecycle: the scripts the map runs and the two Python entry points.
+# ----------------------------------------------------------------------------------------------
+CONTRACTS_MODULE = "one_fm.operations.doctype.contracts.contracts"
+SENDEMAIL = "one_fm.processor.sendemail"
+INACT_PROJECT = "Test Inact Project"
+INACT_CLIENT = "TEST-CLIENT-INACT"
+INACT_USER = "test_inact_notify@example.com"
+INACT_PREFIX = "TINACT"
+BUILD_SCHEDULES = "one_fm.operations.doctype.operations_post.operations_post.create_post_schedule_for_operations_post"
+
+
+def run_script(script_name, contract_name, task_data=None):
+	"""Run a script body the way the map does, for one contract, and return its result."""
+	namespace = {
+		"frappe": frappe,
+		"doc": frappe._dict(name=contract_name),
+		"task_data": task_data or {},
+		"result": {},
+		"bpmn_id": "test",
+	}
+	exec(SCRIPTS[script_name], namespace)
+	return namespace["result"]
+
+
+class TestStartContractProcess(FrappeTestCase):
+	"""AC1: start_contract_process."""
+
+	def test_throws_when_no_active_model_exists(self):
+		from one_fm.operations.doctype.contracts.contracts import start_contract_process
+
+		with patch("frappe.db.get_value", return_value=None) as lookup, \
+				patch("processa.processa_engine.instances.starting.start_process") as start:
+			with self.assertRaises(frappe.ValidationError):
+				start_contract_process("K", "some_process")
+		self.assertEqual(lookup.call_args.args[1], {"process_id": "some_process", "is_active": 1})
+		start.assert_not_called()
+
+	def test_throws_when_the_contract_has_an_open_instance(self):
+		from one_fm.operations.doctype.contracts.contracts import start_contract_process
+
+		with patch("frappe.db.get_value", return_value="Model"), \
+				patch("frappe.db.exists", return_value=True) as exists, \
+				patch("processa.processa_engine.instances.starting.start_process") as start:
+			with self.assertRaises(frappe.ValidationError):
+				start_contract_process("K", "some_process")
+		filters = exists.call_args.args[1]
+		self.assertEqual(filters["context_docname"], "K")
+		self.assertEqual(filters["process_model"], "Model")
+		start.assert_not_called()
+
+	def test_starts_the_process_with_the_initial_data(self):
+		from one_fm.operations.doctype.contracts.contracts import start_contract_process
+
+		with patch("frappe.db.get_value", return_value="Model"), \
+				patch("frappe.db.exists", return_value=None), \
+				patch("processa.processa_engine.instances.starting.start_process", return_value="INSTANCE") as start:
+			result = start_contract_process("K", "some_process", {"trigger_type": "manual"})
+		start.assert_called_once_with("Model", "Contracts", "K", frappe.as_json({"trigger_type": "manual"}))
+		self.assertEqual(result, "INSTANCE")
+
+
+class TestStartContractInactivation(FrappeTestCase):
+	"""AC4.6: start_contract_inactivation."""
+
+	def test_refused_without_write_permission(self):
+		from one_fm.operations.doctype.contracts.contracts import start_contract_inactivation
+
+		contract = MagicMock()
+		contract.check_permission.side_effect = frappe.PermissionError
+		with patch("frappe.get_doc", return_value=contract), patch(CONTRACTS_MODULE + ".start_contract_process") as start:
+			with self.assertRaises(frappe.PermissionError):
+				start_contract_inactivation("K", "2026-12-31")
+		contract.check_permission.assert_called_once_with("write")
+		start.assert_not_called()
+
+	def test_refused_with_an_open_instance(self):
+		from one_fm.operations.doctype.contracts.contracts import start_contract_inactivation
+
+		with patch("frappe.get_doc", return_value=MagicMock()), \
+				patch("frappe.db.get_value", return_value="Model"), \
+				patch("frappe.db.exists", return_value=True), \
+				patch("processa.processa_engine.instances.starting.start_process") as start:
+			with self.assertRaises(frappe.ValidationError):
+				start_contract_inactivation("K", "2026-12-31")
+		start.assert_not_called()
+
+	def test_starts_a_manual_instance_with_the_end_date(self):
+		from one_fm.operations.doctype.contracts.contracts import (
+			CONTRACT_INACTIVATION_PROCESS_ID,
+			start_contract_inactivation,
+		)
+
+		contract = MagicMock()
+		with patch("frappe.get_doc", return_value=contract), \
+				patch(CONTRACTS_MODULE + ".start_contract_process", return_value="INSTANCE") as start:
+			result = start_contract_inactivation("K", "2026-12-31")
+		contract.check_permission.assert_called_once_with("write")
+		start.assert_called_once_with(
+			"K",
+			CONTRACT_INACTIVATION_PROCESS_ID,
+			{"trigger_type": "manual", "inactivation_end_date": "2026-12-31"},
+		)
+		self.assertEqual(result, "INSTANCE")
+
+
+class TestRequestInactivation(FrappeTestCase):
+	"""AC4.5: the Request Inactivation script, with the database calls replaced."""
+
+	def request(self, open_instances=(), failing=()):
+		def start(name, process_id, initial_data=None):
+			if name in failing:
+				raise frappe.ValidationError("boom")
+
+		def exists(doctype, filters=None):
+			return doctype == "BPMN Process Instance" and filters["context_docname"] in open_instances
+
+		with patch("frappe.get_all", return_value=["A", "B", "C", "D"]) as get_all, \
+				patch("frappe.db.get_value", return_value="Model"), \
+				patch("frappe.db.exists", side_effect=exists), \
+				patch(CONTRACTS_MODULE + ".start_contract_process", side_effect=start) as starter, \
+				patch("frappe.log_error") as log_error, \
+				patch("frappe.db.savepoint"), \
+				patch("frappe.db.rollback") as rollback:
+			result = run_script("Request Inactivation", "ignored")
+		return result, get_all, starter, log_error, rollback
+
+	def test_starts_one_instance_per_active_contract_past_its_end_date(self):
+		result, get_all, starter, log_error, rollback = self.request()
+		self.assertEqual(
+			get_all.call_args.kwargs["filters"],
+			{"workflow_state": "Active", "end_date": ["<", frappe.utils.today()]},
+		)
+		self.assertEqual([c.args[0] for c in starter.call_args_list], ["A", "B", "C", "D"])
+		self.assertEqual(starter.call_args_list[0].args[2], {"trigger_type": "scheduled"})
+		self.assertEqual(result["started"], ["A", "B", "C", "D"])
+		log_error.assert_not_called()
+
+	def test_skips_a_contract_with_an_open_instance(self):
+		result, get_all, starter, log_error, rollback = self.request(open_instances=("B",))
+		self.assertEqual([c.args[0] for c in starter.call_args_list], ["A", "C", "D"])
+		self.assertEqual(result["skipped"], ["B"])
+		self.assertEqual(result["started"], ["A", "C", "D"])
+
+	def test_one_failure_is_logged_and_the_rest_still_start(self):
+		result, get_all, starter, log_error, rollback = self.request(failing=("A",))
+		self.assertEqual([c.args[0] for c in starter.call_args_list], ["A", "B", "C", "D"])
+		self.assertEqual(result["failed"], ["A"])
+		self.assertEqual(result["started"], ["B", "C", "D"])
+		self.assertEqual(log_error.call_count, 1)
+		rollback.assert_called_once_with(save_point="request_inactivation")
+
+
+class TestContractInactivationScripts(FrappeTestCase):
+	"""AC4.1 - AC4.4 and AC4.7: the scripts against real records."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.cleanup()
+
+		if not frappe.db.exists("Customer", INACT_CLIENT):
+			frappe.get_doc({
+				"doctype": "Customer",
+				"customer_name": INACT_CLIENT,
+				"customer_name_in_arabic": INACT_CLIENT,
+				"customer_group": "Commercial",
+				"territory": "All Territories",
+			}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Project", "project_name": INACT_PROJECT}).insert(ignore_permissions=True)
+
+		self.start_date = frappe.utils.add_days(frappe.utils.nowdate(), -60)
+		self.end_date = frappe.utils.add_days(frappe.utils.nowdate(), 10)
+		self.contract = self.make_contract(INACT_PROJECT)
+
+		self.site = self.make_ops("Operations Site", "Site")
+		self.shift = self.make_ops("Operations Shift", "Shift")
+		self.role = self.make_ops("Operations Role", "Role")
+		self.post = self.make_ops("Operations Post", "Post", start_date=self.start_date, end_date=self.end_date)
+		self.site_off = self.make_ops("Operations Site", "Site Off", status="Inactive")
+
+		settings = frappe.get_single("Operation Settings")
+		settings.append("contract_inactivation_recipients", {"user": INACT_USER})
+		settings.flags.ignore_validate = True
+		settings.flags.ignore_mandatory = True
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.db.rollback()
+		self.cleanup()
+		frappe.db.rollback()
+
+	def cleanup(self):
+		for doctype in ("Operations Site", "Operations Shift", "Operations Role", "Operations Post"):
+			frappe.db.delete(doctype, {"name": ("like", INACT_PREFIX + "%")})
+		frappe.db.delete("Employee", {"name": ("like", INACT_PREFIX + "%")})
+		frappe.db.delete("Employee Schedule", {"name": ("like", INACT_PREFIX + "%")})
+		frappe.db.delete("Post Schedule", {"name": ("like", INACT_PREFIX + "%")})
+		frappe.db.delete("Contracts", {"project": ("like", "Test Inact%")})
+		frappe.db.delete("Project", {"name": ("like", "Test Inact%")})
+		frappe.db.delete("Action User", {"parent": "Operation Settings", "user": INACT_USER})
+
+	def make_contract(self, project):
+		contract = frappe.get_doc({
+			"doctype": "Contracts",
+			"client": INACT_CLIENT,
+			"project": project,
+			"start_date": self.start_date,
+			"end_date": self.end_date,
+			"workflow_state": "Draft",
+		}).insert(ignore_permissions=True)
+		contract.db_set("workflow_state", "Active")
+		return contract
+
+	def make_ops(self, doctype, label, status="Active", **extra):
+		values = {"doctype": doctype, "name": f"{INACT_PREFIX} {label}", "project": INACT_PROJECT, "status": status}
+		values.update(extra)
+		frappe.get_doc(values).db_insert()
+		return values["name"]
+
+	def make_employee(self, label, **extra):
+		name = f"{INACT_PREFIX}-EMP-{label}"
+		frappe.get_doc({"doctype": "Employee", "name": name, "employee_name": name, "status": "Active", **extra}).db_insert()
+		return name
+
+	def status(self, doctype, name):
+		return frappe.db.get_value(doctype, name, "status")
+
+	def records(self):
+		return frappe.get_all(
+			"Contract Deactivated Record",
+			filters={"parent": self.contract.name},
+			fields=["reference_doctype", "reference_name", "restored_on"],
+		)
+
+	# AC4.1
+	def test_check_end_date(self):
+		today = frappe.utils.nowdate()
+		for end_date, passed in (
+			(frappe.utils.add_days(today, -3), True),
+			(today, True),
+			(frappe.utils.add_days(today, 5), False),
+		):
+			frappe.db.set_value("Contracts", self.contract.name, "end_date", end_date)
+			result = run_script("Check End Date", self.contract.name)
+			self.assertEqual(result["end_date_passed"], passed, end_date)
+			if passed:
+				self.assertNotIn("inactivate_at", result)
+			else:
+				self.assertEqual(result["inactivate_at"], str(frappe.utils.add_days(end_date, 1)))
+
+	# AC4.2
+	@patch(SENDEMAIL)
+	def test_another_active_contract_on_the_project_blocks(self, sendemail):
+		other = self.make_contract(INACT_PROJECT)
+		result = run_script("Check Active Employees", self.contract.name)
+		self.assertTrue(result["blocked"])
+		self.assertIn(other.name, result["block_reason"])
+		sendemail.assert_called_once()
+		self.assertEqual(sendemail.call_args.kwargs["recipients"], [INACT_USER])
+
+	@patch(SENDEMAIL)
+	def test_an_active_employee_on_a_site_blocks(self, sendemail):
+		employee = self.make_employee("SITE", site=self.site)
+		result = run_script("Check Active Employees", self.contract.name)
+		self.assertTrue(result["blocked"])
+		self.assertIn(employee, result["block_reason"])
+		sendemail.assert_called_once()
+
+	@patch(SENDEMAIL)
+	def test_an_active_employee_on_a_shift_blocks(self, sendemail):
+		employee = self.make_employee("SHIFT", shift=self.shift)
+		result = run_script("Check Active Employees", self.contract.name)
+		self.assertTrue(result["blocked"])
+		self.assertIn(employee, result["block_reason"])
+		sendemail.assert_called_once()
+
+	@patch(SENDEMAIL)
+	def test_a_clear_project_is_not_blocked(self, sendemail):
+		result = run_script("Check Active Employees", self.contract.name)
+		self.assertFalse(result["blocked"])
+		sendemail.assert_not_called()
+
+	# AC4.3
+	def test_deactivate_records_each_row_once_and_a_second_run_adds_nothing(self):
+		result = run_script("Deactivate Operations", self.contract.name)
+		self.assertEqual(result["switched_off"], 4)
+		expected = {
+			("Project", INACT_PROJECT),
+			("Operations Site", self.site),
+			("Operations Shift", self.shift),
+			("Operations Role", self.role),
+			("Operations Post", self.post),
+		}
+		self.assertEqual({(r.reference_doctype, r.reference_name) for r in self.records()}, expected)
+		self.assertEqual(len(self.records()), 5)
+		for doctype, name in expected - {("Project", INACT_PROJECT)}:
+			self.assertEqual(self.status(doctype, name), "Inactive")
+		self.assertEqual(frappe.db.get_value("Project", INACT_PROJECT, "status"), "Completed")
+
+		run_script("Deactivate Operations", self.contract.name)
+		self.assertEqual(len(self.records()), 5)
+
+	def test_restore_brings_back_only_the_recorded_rows(self):
+		run_script("Deactivate Operations", self.contract.name)
+		with patch(BUILD_SCHEDULES) as build:
+			result = run_script("Restore Operations", self.contract.name)
+			self.assertEqual(result["restored"], 5)
+			for doctype, name in (
+				("Operations Site", self.site),
+				("Operations Shift", self.shift),
+				("Operations Role", self.role),
+				("Operations Post", self.post),
+			):
+				self.assertEqual(self.status(doctype, name), "Active")
+			# Off before the contract went Inactive, so it was never recorded and stays off.
+			self.assertEqual(self.status("Operations Site", self.site_off), "Inactive")
+			self.assertEqual(frappe.db.get_value("Project", INACT_PROJECT, "status"), "Open")
+			self.assertEqual(str(frappe.db.get_value("Operations Post", self.post, "end_date")), str(self.end_date))
+			self.assertTrue(all(r.restored_on for r in self.records()))
+			self.assertEqual(build.call_count, 1)
+			self.assertEqual(build.call_args.args[0].name, self.post)
+
+			# Nothing is pending any more, so a second run changes nothing.
+			self.assertEqual(run_script("Restore Operations", self.contract.name)["restored"], 0)
+			self.assertEqual(build.call_count, 1)
+
+	# AC4.4
+	def test_cancel_future_post_schedules_keeps_today_and_the_past(self):
+		today = frappe.utils.nowdate()
+		days = {"past": -3, "today": 0, "tomorrow": 1, "later": 9}
+		for label, offset in days.items():
+			date = frappe.utils.add_days(today, offset)
+			frappe.get_doc({
+				"doctype": "Post Schedule", "name": f"{INACT_PREFIX}-PS-{label}", "project": INACT_PROJECT, "date": date,
+			}).db_insert()
+			frappe.get_doc({
+				"doctype": "Employee Schedule", "name": f"{INACT_PREFIX}-ES-{label}", "project": INACT_PROJECT, "date": date,
+			}).db_insert()
+		# A schedule that belongs to the project only through its Shift.
+		frappe.get_doc({
+			"doctype": "Employee Schedule", "name": f"{INACT_PREFIX}-ES-shift", "shift": self.shift,
+			"date": frappe.utils.add_days(today, 4),
+		}).db_insert()
+
+		run_script("Cancel Future Post Schedules", self.contract.name)
+
+		for doctype, prefix in (("Post Schedule", "PS"), ("Employee Schedule", "ES")):
+			for label in ("past", "today"):
+				self.assertTrue(frappe.db.exists(doctype, f"{INACT_PREFIX}-{prefix}-{label}"), f"{doctype} {label}")
+			for label in ("tomorrow", "later"):
+				self.assertFalse(frappe.db.exists(doctype, f"{INACT_PREFIX}-{prefix}-{label}"), f"{doctype} {label}")
+		self.assertFalse(frappe.db.exists("Employee Schedule", f"{INACT_PREFIX}-ES-shift"))
+
+	# AC4.7
+	def test_apply_end_date_then_update_project_dates_moves_the_project_end_date(self):
+		new_end = str(frappe.utils.add_days(frappe.utils.nowdate(), 40))
+		result = run_script(
+			"Apply End Date", self.contract.name, {"trigger_type": "manual", "inactivation_end_date": new_end}
+		)
+		self.assertEqual(result["end_date"], new_end)
+		self.assertEqual(str(frappe.db.get_value("Contracts", self.contract.name, "end_date")), new_end)
+		self.assertEqual(frappe.db.get_value("Contracts", self.contract.name, "is_auto_renewal"), 0)
+		# Update Project Dates is shared with WI-004936 and is imported once there.
+		if "Update Project Dates" in SCRIPTS:
+			run_script("Update Project Dates", self.contract.name)
+		self.assertEqual(str(frappe.db.get_value("Project", INACT_PROJECT, "expected_end_date")), new_end)
+
+	def test_apply_end_date_leaves_a_scheduled_start_alone(self):
+		result = run_script("Apply End Date", self.contract.name, {"trigger_type": "scheduled"})
+		self.assertNotIn("end_date", result)
+		self.assertEqual(str(frappe.db.get_value("Contracts", self.contract.name, "end_date")), str(self.end_date))
+
+	# Removed Python
+	def test_the_python_the_map_covers_is_gone(self):
+		from one_fm.operations.doctype.contracts import contracts
+
+		for name in (
+			"set_contract_inactive", "auto_deactivate_contracts", "notify_deactivation_blocked",
+			"purge_future_schedules", "rebuild_post_schedules", "ContractDeactivationBlocked", "CASCADE_DOCTYPES",
+		):
+			self.assertFalse(hasattr(contracts, name), name)
+		for name in (
+			"check_no_active_employees", "deactivate_operations", "add_deactivated_record", "reactivate_operations",
+			"get_inactivation_recipients", "send_inactivation_email",
+		):
+			self.assertFalse(hasattr(contracts.Contracts, name), name)
