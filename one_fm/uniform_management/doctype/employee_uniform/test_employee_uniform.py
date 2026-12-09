@@ -70,7 +70,7 @@ class TestEmployeeUniformReturnLogicRemoved(FrappeTestCase):
 		make_stock_entry.assert_not_called()
 		validate_handover_form.assert_not_called()
 		self.assertEqual(doc.status, "Draft")
-		self.assertFalse(doc.returned_on)
+		self.assertEqual(str(doc.returned_on), "2024-01-01")
 
 	def test_on_submit_issue_without_handover_form_raises(self):
 		doc = self.make_doc("Issue")
