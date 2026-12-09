@@ -261,7 +261,7 @@ def push_notification_rest_api_for_leave_application(employee_id, title, body, l
     """
     try:
         initialize_firebase()
-        employee_data = frappe.db.get_value("Employee", employee_id, ["fcm_token", "device_os"],as_dict=1)
+        employee_data = frappe.db.get_value("Employee", employee_id, ["fcm_token", "device_os", "user_id"],as_dict=1)
         deviceToken = employee_data.fcm_token
         device_os = employee_data.device_os
         
@@ -276,6 +276,12 @@ def push_notification_rest_api_for_leave_application(employee_id, title, body, l
             token=deviceToken
         )
         res = messaging.send(message)
+        if employee_data.user_id:
+            try:
+                from one_fm.api.notification import create_mobile_notification_log
+                create_mobile_notification_log(title, body, employee_data.user_id, frappe.get_doc("Leave Application", leave_id))
+            except Exception:
+                frappe.log_error(title="Mobile notification log")
         return v1_api.utils.response("success", 200, {'response': str(res)})
     except Exception as e:
         return v1_api.utils.response("error", 500, {}, str(e))

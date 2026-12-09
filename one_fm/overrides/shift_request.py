@@ -10,7 +10,7 @@ from hrms.hr.doctype.shift_request.shift_request import *
 from one_fm.utils import (
     workflow_approve_reject, get_approver
 )
-from one_fm.api.notification import get_employee_user_id
+from one_fm.api.notification import get_employee_user_id, create_mobile_notification_log
 from one_fm.operations.doctype.operations_shift.operations_shift import (
     get_supervisor_operations_shifts, resolve_shift_timing
 )
@@ -182,6 +182,13 @@ def validate_default_shift(self):
 def on_update(doc, event):
     if doc.workflow_state in ['Approved', 'Rejected']:
         workflow_approve_reject(doc, [get_employee_user_id(doc.employee)])
+        status = _("approved") if doc.workflow_state == 'Approved' else _("rejected")
+        create_mobile_notification_log(
+            _("Shift Request {0}").format(status),
+            _("Your shift request for {0} was {1}.").format(frappe.utils.formatdate(doc.from_date, "d MMM"), status),
+            get_employee_user_id(doc.employee),
+            doc
+        )
 
     if doc.workflow_state == 'Draft':
         validate_shift_overlap(doc)
