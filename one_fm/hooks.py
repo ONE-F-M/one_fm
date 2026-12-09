@@ -625,6 +625,14 @@ override_doctype_class = {
 }
 
 
+# Log Settings
+# ------------
+# Log Settings deletes rows of these doctypes older than N days, daily,
+# through the doctype's own clear_old_logs.
+default_log_clearing_doctypes = {
+	"Checkin Radius Log": 30,
+}
+
 # Scheduled Tasks
 # ---------------
 
