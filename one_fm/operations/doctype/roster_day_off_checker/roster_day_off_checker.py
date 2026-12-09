@@ -3,6 +3,7 @@
 
 from collections import OrderedDict
 import frappe
+from frappe import _
 from datetime import date, timedelta, datetime
 from frappe.utils import (
     get_first_day, get_last_day, getdate, add_days, add_months, nowdate, date_diff, today
@@ -10,7 +11,8 @@ from frappe.utils import (
 from frappe.model.document import Document
 from frappe.query_builder.functions import Count
 from one_fm.one_fm.page.roster.roster import get_current_user_details
-from one_fm.operations.doctype.operations_shift.operations_shift import get_shift_supervisor
+
+CHECKER_PROCESS = "Initiate Roster Day Off Checker Scheduler"
 
 monthname_dict = {
 	"01": "Jan",
@@ -541,9 +543,23 @@ def get_employee_day_off_comparison(employee, start_date, end_date, calculated_d
 	}
 
 
-@frappe.whitelist()
-def generate_checker():
-	frappe.enqueue(check_roster_day_off, queue="long", timeout=4000)
+@frappe.whitelist(methods=["POST"])
+def generate_checker() -> None:
+	"""Start the Processa map that creates today's Roster Day Off checkers."""
+	frappe.only_for("System Manager")
+	model = frappe.db.get_value("BPMN Process Model", {"process_name": CHECKER_PROCESS, "is_active": 1})
+	if not model:
+		frappe.throw(_("The Initiate Roster Day Off Checker Scheduler process is not active."))
+	frappe.enqueue(start_checker_process, queue="long", timeout=4000, model_name=model)
+
+
+def start_checker_process(model_name: str) -> None:
+	from processa.api.instances import start_process
+
+	# The role allowed to start the run cannot create checkers.
+	frappe.set_user("Administrator")  # nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser
+	start_process(model_name)
+
 
 @frappe.whitelist()
 def get_day_off_issue_of_employees():
