@@ -81,7 +81,10 @@ class TestMoveRosterDayOffCheckerAssignmentToProcessa(FrappeTestCase):
 				"description": "Test checker assignment",
 				"status": "Open",
 			}
-		).insert(ignore_permissions=True)
+		)
+		# No real checker is created, so the reference link cannot resolve.
+		todo.flags.ignore_links = True
+		todo.insert(ignore_permissions=True)
 
 		execute()
 
