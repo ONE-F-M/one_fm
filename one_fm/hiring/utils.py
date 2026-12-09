@@ -182,12 +182,6 @@ def employee_after_insert(doc, method):
 			create_employee_user_from_company_email(doc)
 	update_erf_close_with(doc)
 
-def employee_before_insert(doc, method):
-	...
-	# check for nationality, then set residency
-	if doc.one_fm_nationality != "Kuwaiti" and doc.employment_type != "Subcontractor":
-		doc.under_company_residency = 1
-
 def create_employee_user_from_company_email(doc):
 	if not doc.user_id and doc.company_email:
 		doc.reload()
@@ -799,18 +793,44 @@ def create_new_work_permit(work_permit):
 
 def update_leave_policy_assignments_expires_today():
 	'''
-		Method to create Leave Policy Assignment when existing one expires today
+		Method to create Leave Policy Assignment when the existing one has expired
 	'''
-	# Get Active Leave Policy Assignment List thats ends today
-	leave_policy_assignments = frappe.db.get_list('Leave Policy Assignment', {'effective_to': getdate(today())})
+	leave_policy_assignments = get_expired_leave_policy_assignments()
 	frappe.enqueue(create_leave_policy,leave_policy_assignments=leave_policy_assignments, is_async=True, queue='long')
+
+def get_expired_leave_policy_assignments():
+	'''
+		Newest submitted Leave Policy Assignment of every employee who has not left,
+		returned only when its period has ended, so it is due to be renewed
+	'''
+	left_employees = set(frappe.get_all('Employee', filters={'status': 'Left'}, pluck='name',
+		limit_page_length=0))
+
+	assignments = frappe.get_all('Leave Policy Assignment', filters={'docstatus': 1},
+		fields=['name', 'employee', 'effective_to'], order_by='employee asc, effective_to asc',
+		limit_page_length=0)
+
+	latest = {}
+	for assignment in assignments:
+		if assignment.effective_to and assignment.employee not in left_employees:
+			latest[assignment.employee] = assignment
+
+	return [d for d in latest.values() if getdate(d.effective_to) <= getdate(today())]
 
 def create_leave_policy(leave_policy_assignments):
 	for policy_assignment in leave_policy_assignments:
+		# Each employee is renewed inside a savepoint, so an assignment whose leaves
+		# cannot be allocated is undone completely rather than left submitted and empty
+		frappe.db.savepoint('create_leave_policy')
 		try:
 			doc = frappe.get_doc('Leave Policy Assignment', policy_assignment.name)
 			effective_from = add_days(getdate(doc.effective_to), 1)
 			effective_to = add_days(add_years(effective_from, 1), -1)
+			# Walk past the periods that are already over, so the assignment created is
+			# always the one covering today and never an expired one
+			while effective_to < getdate(today()):
+				effective_from = add_days(effective_to, 1)
+				effective_to = add_days(add_years(effective_from, 1), -1)
 			# Check if the employee status not Left
 			if frappe.db.get_value('Employee', doc.employee, 'status') not in {'Left', } and not frappe.db.exists("Leave Policy Assignment", {'employee':doc.employee, 'effective_from':effective_from, 'effective_to':effective_to}):
 				leave_policy_assignment = frappe.new_doc('Leave Policy Assignment')
@@ -820,9 +840,13 @@ def create_leave_policy(leave_policy_assignments):
 				leave_policy_assignment.leave_policy = doc.leave_policy
 				leave_policy_assignment.carry_forward = doc.carry_forward
 				leave_policy_assignment.leaves_allocated = False
+				# Allocate the leave types of the policy that this employee is not already
+				# holding an allocation for, instead of failing the whole policy on the overlap
+				leave_policy_assignment.flags.skip_allocated_leave_types = True
 				leave_policy_assignment.save(ignore_permissions=True)
 				leave_policy_assignment.submit()
 		except Exception as e:
+			frappe.db.rollback(save_point='create_leave_policy')
 			frappe.log_error(message=frappe.get_traceback(), title="Error while creating leave policy assignment")
 			continue
 

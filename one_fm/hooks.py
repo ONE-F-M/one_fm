@@ -660,6 +660,8 @@ scheduler_events = {
 		'one_fm.one_fm.doctype.employee_resignation.employee_resignation.hand_over_in_process_approvals',
 		# WI-002431: raise a cancellation for every visa that has reached its expiry.
 		'one_fm.visa_management.doctype.visa_cancellation_request.visa_cancellation_request.cancel_expired_visas',
+		# WI-005234: yesterday's relay-drop emails, recovered vs still failed.
+		'one_fm.events.email_queue.report_relay_dropped_emails',
 	],
 	"hourly": [
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",
@@ -669,7 +671,9 @@ scheduler_events = {
 		"one_fm.api.tasks.validate_shift_assignment",
 		'one_fm.overrides.employee_checkin.auto_generate_checkin',
 		# Email rejected candidates once 48 hours have passed since their rejection.
-		"one_fm.hiring.rejection_notification.send_due_rejection_emails"
+		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
+		# WI-005234: requeue emails lost to a dropped SMTP relay connection.
+		"one_fm.events.email_queue.requeue_relay_dropped_emails",
 	],
 	"monthly": [
 		"one_fm.accommodation.utils.execute_monthly",
@@ -677,8 +681,7 @@ scheduler_events = {
 
 	],
 
-	# "15 12 * * *" below is a duplicate key that predates this line; merging it changes which jobs run, so it is fixed on its own.
-	"cron": {  # nosemgrep: frappe-semgrep-rules.rules.frappe-same-key-assigned-twice
+	"cron": {
 		"40 5 * * 0,1,2,3,4":[#run durring working days only “At 05:40 on Sunday, Monday, Tuesday, Wednesday, and Thursday.”
 			'one_fm.grd.doctype.work_permit.work_permit.system_remind_renewal_operator_to_apply',#wp
 			'one_fm.grd.doctype.work_permit.work_permit.system_remind_transfer_operator_to_apply',
@@ -717,8 +720,11 @@ scheduler_events = {
 		"45 10 * * *": [
 			'one_fm.utils.send_travel_agent_email'
 		],
-		"15 12 * * *": [ #"At 12:15 pm - preponed from 01:30 pm (WI-001704); run after attendance is marked"
-			'one_fm.operations.doctype.roster_day_off_checker.roster_day_off_checker.generate_checker',
+		"0 3 * * *": [ # WI-005236: 03:00, after the leave resumption job; clears rosters of Not Returned from Leave employees
+			'one_fm.overrides.employee.enqueue_clear_roster_for_non_returned_employees'
+		],
+		"30 4 * * *": [
+			'one_fm.operations.doctype.roster_client_day_off_checker.roster_client_day_off_checker.check_roster_client_day_off'
 		],
 		"15 6 * * *": [# Runs everyday at 6:15 am.
 			'one_fm.utils.send_gp_letter_attachment_reminder2',
@@ -760,8 +766,14 @@ scheduler_events = {
         "0 6 * * *": [ # update currency exchange rates daily at 6 am
 			"one_fm.tasks.one_fm.currency_exchange.update_currency_exchange_rates"
 		],
-		"15 12 * * *": [ # create shift assignment
-			'one_fm.api.tasks.assign_pm_shift'
+		"15 12 * * *": [
+			# create shift assignment
+			'one_fm.api.tasks.assign_pm_shift',
+			# Roster Day Off Checker: 12:15 pm, preponed from 01:30 pm (WI-001704); runs after
+			# attendance is marked. Kept in this list rather than in its own "15 12 * * *"
+			# key, because scheduler_events is a plain dict: a duplicate cron key silently
+			# drops the earlier entry, and bench migrate then deletes the Scheduled Job Type.
+			'one_fm.operations.doctype.roster_day_off_checker.roster_day_off_checker.generate_checker',
 		],
 		"45 13 * * *": [ # validate shift assignmet
 			'one_fm.api.tasks.validate_pm_shift_assignment'
@@ -898,16 +910,26 @@ override_doctype_dashboards = {
 required_apps = ['frappe', 'erpnext']
 
 # jinja env
+#
+# Only the "jinja" hook is loaded into the template environment.
+# frappe.utils.jinja.get_jinja_hooks() reads frappe.get_hooks("jinja") and nothing
+# else, so the "jenv" block further down has not been loaded since v13 and is kept
+# only as a record of intent. Register template helpers here, not there.
+#
+# A module entry exports every function in that module under its own __name__; a
+# function entry exports just that function. Aliases are not honoured either way.
 jinja = {
 		"methods": [
-			"one_fm.jinja.print_format.methods"
+			"one_fm.jinja.print_format.methods",
+			# The Employee ID QR helper, so print formats and the digital ID card can
+			# build a QR ad hoc instead of relying on the stored image link.
+			"one_fm.qr_code_generator.get_qr_code",
 		]
 		}
 
 jenv = {
     "methods": [
         "pf:one_fm.jinja.print_format.methods.pf",
-        "get_qrcode:one_fm.qr_code_generator.get_qrcode",
         # WI-001700: the Attendance Report print format is a per-employee day grid
         # grouped by Sale Item, which cannot be built from the document's child tables.
         "pow_attendance_report:one_fm.jinja.print_format.methods.pow_attendance_report",

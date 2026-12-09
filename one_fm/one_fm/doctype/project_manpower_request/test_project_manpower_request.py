@@ -14,11 +14,9 @@ from one_fm.one_fm.doctype.project_manpower_request import project_manpower_requ
 # are site records, not repo code, so they are not tested here.
 REMOVED_METHODS = (
 	"autoname",
-	"validate",
 	"on_update",
 	"on_submit",
 	"on_trash",
-	"before_update_after_submit",
 	"on_update_after_submit",
 	"update_erf_headcount",
 	"revert_erf_headcount",
@@ -178,3 +176,158 @@ class TestResignationWithdrawalFulfillment(FrappeTestCase):
 		set_value.assert_called_once_with(
 			"Project Manpower Request", "PR01290", {"workflow_state": "Withdrawn", "status": "Withdrawn"}
 		)
+
+
+class TestUniqueFulfilledEmployees(FrappeTestCase):
+	def setUp(self):
+		self.recruiter = "Administrator"
+		project = frappe.db.get_value("Project", {}, "name")
+		if not project:
+			project_doc = frappe.get_doc({"doctype": "Project", "project_name": "Test Project"})
+			project_doc.name = project_doc.project_name
+			project_doc.set_user_and_timestamp()
+			project_doc.db_insert()
+			project = project_doc.name
+		self.pmr = frappe.get_doc({
+			"doctype": "Project Manpower Request",
+			"title": "Test PMR Recruitment",
+			"reason": "New Project",
+			"count": 1,
+			"recruiter": self.recruiter,
+			"project_allocation": project,
+		})
+		self.pmr.flags.ignore_mandatory = True
+		self.pmr.flags.ignore_links = True
+		self.pmr.insert(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	# --- An employee can close only one PMR (HD-1958022) ---
+	# The checks only compare employee IDs, and a bare test site may have no
+	# Employee records, so these tests use made-up IDs and skip link validation.
+
+	def _active_employees(self, count=1):
+		suffix = frappe.generate_hash(length=6)
+		return [f"TEST-EMP-{suffix}-{i}" for i in range(count)]
+
+	def _make_second_pmr(self):
+		pmr = frappe.get_doc({
+			"doctype": "Project Manpower Request",
+			"title": "Test PMR Recruitment B",
+			"reason": "New Project",
+			"count": 1,
+			"recruiter": self.recruiter,
+			"project_allocation": self.pmr.project_allocation,
+		})
+		pmr.flags.ignore_mandatory = True
+		pmr.flags.ignore_links = True
+		pmr.insert(ignore_permissions=True)
+		return pmr
+
+	def _link_employee(self, pmr, employee):
+		pmr.flags.ignore_links = True
+		pmr.append("fulfilled_by_employees", {"employee": employee})
+		pmr.save(ignore_permissions=True)
+
+	def _reload_pmr(self, name):
+		pmr = frappe.get_doc("Project Manpower Request", name)
+		pmr.flags.ignore_mandatory = True
+		pmr.flags.ignore_links = True
+		return pmr
+
+	def _insert_child_row(self, pmr_name, employee, docstatus=0):
+		"""Insert a PMR Fulfilled Employee row straight into the table, skipping validate()."""
+		now = frappe.utils.now()
+		frappe.get_doc({
+			"doctype": "PMR Fulfilled Employee",
+			"name": frappe.generate_hash(length=10),
+			"parent": pmr_name,
+			"parenttype": "Project Manpower Request",
+			"parentfield": "fulfilled_by_employees",
+			"idx": 1,
+			"employee": employee,
+			"docstatus": docstatus,
+			"owner": "Administrator",
+			"modified_by": "Administrator",
+			"creation": now,
+			"modified": now,
+		}).db_insert()
+
+	def test_same_employee_twice_in_one_pmr_blocked(self):
+		employee = self._active_employees()[0]
+		self.pmr.flags.ignore_links = True
+		self.pmr.append("fulfilled_by_employees", {"employee": employee})
+		self.pmr.append("fulfilled_by_employees", {"employee": employee})
+
+		with self.assertRaises(frappe.ValidationError) as context:
+			self.pmr.save(ignore_permissions=True)
+		self.assertIn(employee, str(context.exception))
+
+	def test_employee_on_another_active_pmr_blocked(self):
+		employee = self._active_employees()[0]
+		pmr_b = self._make_second_pmr()
+		self._link_employee(pmr_b, employee)
+
+		self.pmr.flags.ignore_links = True
+		self.pmr.append("fulfilled_by_employees", {"employee": employee})
+		with self.assertRaises(frappe.ValidationError) as context:
+			self.pmr.save(ignore_permissions=True)
+		self.assertIn(pmr_b.name, str(context.exception))
+
+	def test_employee_on_cancelled_pmr_allowed(self):
+		employee = self._active_employees()[0]
+		pmr_b = self._make_second_pmr()
+		self._link_employee(pmr_b, employee)
+		pmr_b.db_set("workflow_state", "Cancelled", update_modified=False)
+
+		self._link_employee(self.pmr, employee)
+		self.assertEqual(
+			frappe.db.count("PMR Fulfilled Employee", {"parent": self.pmr.name, "employee": employee}), 1
+		)
+
+	def test_employee_on_rejected_pmr_allowed(self):
+		employee = self._active_employees()[0]
+		pmr_b = self._make_second_pmr()
+		self._link_employee(pmr_b, employee)
+		pmr_b.db_set("workflow_state", "Rejected", update_modified=False)
+
+		self._link_employee(self.pmr, employee)
+		self.assertEqual(
+			frappe.db.count("PMR Fulfilled Employee", {"parent": self.pmr.name, "employee": employee}), 1
+		)
+
+	def test_legacy_duplicate_does_not_block_other_edits(self):
+		employee = self._active_employees()[0]
+		pmr_b = self._make_second_pmr()
+		self._link_employee(pmr_b, employee)
+
+		# A double link that predates the check: put the row in without validate()
+		self._insert_child_row(self.pmr.name, employee)
+
+		pmr = self._reload_pmr(self.pmr.name)
+		self.assertEqual(len(pmr.fulfilled_by_employees), 1)
+		pmr.priority = "High"
+		pmr.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Project Manpower Request", pmr.name, "priority"), "High")
+
+	def test_update_after_submit_blocks_new_duplicate(self):
+		existing, clashing = self._active_employees(2)
+		pmr_b = self._make_second_pmr()
+		self._link_employee(pmr_b, clashing)
+
+		# Bring self.pmr to submitted + Completed with a different, valid employee
+		self._insert_child_row(self.pmr.name, existing, docstatus=1)
+		frappe.db.set_value(
+			"Project Manpower Request", self.pmr.name,
+			{"docstatus": 1, "workflow_state": "Completed"}, update_modified=False,
+		)
+		pmr = self._reload_pmr(self.pmr.name)
+		pmr.flags.ignore_mandatory = False
+		self.assertEqual(pmr.docstatus, 1)
+
+		pmr.count = 2
+		pmr.append("fulfilled_by_employees", {"employee": clashing})
+		with self.assertRaises(frappe.ValidationError) as context:
+			pmr.save()
+		self.assertIn(pmr_b.name, str(context.exception))
