@@ -277,6 +277,7 @@ doc_events = {
 		"on_update": [
 			"one_fm.grd.doctype.pam_license_details.pam_license_details.update_counts_from_employee",
 			"one_fm.grd.employee_sync.sync_to_sub_documents",
+			"one_fm.face_data_retention.enqueue_on_left",
 		]
 	},
 	"Visa Request": {
@@ -637,6 +638,9 @@ default_log_clearing_doctypes = {
 # ---------------
 
 scheduler_events = {
+	"daily_long": [
+		"one_fm.face_data_retention.retry_pending",
+	],
 	"daily": [
 		'one_fm.utils.pam_salary_certificate_expiry_date',
 		'one_fm.utils.pam_authorized_signatory',
