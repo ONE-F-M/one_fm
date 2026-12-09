@@ -44,3 +44,19 @@ class TestEmployeeDailyActionController(FrappeTestCase):
 		}).insert()
 
 		self.assertEqual(eda.todays_plan_and_accomplishments, [])
+
+
+class TestEmployeeDailyActionFields(FrappeTestCase):
+	def test_list_columns_filters_and_workflow_state_are_standard(self):
+		meta = frappe.get_meta("Employee Daily Action")
+
+		self.assertEqual(
+			[d.fieldname for d in meta.fields if d.in_list_view],
+			["employee_name", "date", "department", "company_name"],
+		)
+		self.assertEqual(
+			[d.fieldname for d in meta.fields if d.in_standard_filter],
+			["employee", "employee_name", "date", "department", "reports_to", "reports_to_name"],
+		)
+		self.assertFalse(meta.get_field("workflow_state").get("is_custom_field"))
+		self.assertFalse(meta.has_field("department_code"))
