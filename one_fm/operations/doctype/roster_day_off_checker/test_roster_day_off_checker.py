@@ -1,13 +1,21 @@
 # Copyright (c) 2022, ONE FM and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
+import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import getdate
 
 from one_fm.operations.doctype.roster_day_off_checker.roster_day_off_checker import (
+	CHECKER_PROCESS,
 	calculate_expected_days_off,
+	generate_checker,
 	is_exit_before_month_midpoint,
+	start_checker_process,
 )
+
+MODULE = "one_fm.operations.doctype.roster_day_off_checker.roster_day_off_checker"
 
 
 class TestRosterDayOffChecker(FrappeTestCase):
@@ -104,3 +112,40 @@ class TestCalculateExpectedDaysOff(FrappeTestCase):
 		# 20 applicable / 30 days * 4 = 2.666...
 		self.assertAlmostEqual(calculate_expected_days_off(20, 30, 4), 20 / 30 * 4)
 		self.assertEqual(round(calculate_expected_days_off(20, 30, 4)), 3)
+
+
+class TestGenerateChecker(FrappeTestCase):
+	"""The list view button starts the Processa map instead of running the old scheduled job."""
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def test_enqueues_the_start_with_the_active_model(self):
+		with patch(f"{MODULE}.frappe.only_for"):
+			with patch(f"{MODULE}.frappe.db.get_value", return_value="Model A") as get_value:
+				with patch(f"{MODULE}.frappe.enqueue") as enqueue:
+					generate_checker()
+
+		get_value.assert_called_once_with(
+			"BPMN Process Model", {"process_name": CHECKER_PROCESS, "is_active": 1}
+		)
+		enqueue.assert_called_once_with(
+			start_checker_process, queue="long", timeout=4000, model_name="Model A"
+		)
+
+	def test_throws_when_the_process_is_not_active(self):
+		with patch(f"{MODULE}.frappe.only_for"):
+			with patch(f"{MODULE}.frappe.db.get_value", return_value=None):
+				with patch(f"{MODULE}.frappe.enqueue") as enqueue:
+					with self.assertRaises(frappe.ValidationError):
+						generate_checker()
+
+		enqueue.assert_not_called()
+
+	def test_user_without_system_manager_is_refused(self):
+		frappe.set_user("Guest")
+		with patch(f"{MODULE}.frappe.enqueue") as enqueue:
+			with self.assertRaises(frappe.PermissionError):
+				generate_checker()
+
+		enqueue.assert_not_called()
