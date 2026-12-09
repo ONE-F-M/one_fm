@@ -20,6 +20,4 @@ def execute():
 	for role in ("Site Supervisor", "Project Manager"):
 		frappe.permissions.add_permission("Post Scheduler Checker", role, 0)
 		for ptype in ("read", "write"):
-			frappe.permissions.update_permission_property(
-				"Post Scheduler Checker", role, 0, ptype, 1
-			)
+			frappe.permissions.update_permission_property("Post Scheduler Checker", role, 0, ptype, 1)
