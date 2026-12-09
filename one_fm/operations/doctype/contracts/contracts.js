@@ -16,6 +16,53 @@ function open_form(frm, doctype, child_doctype, parentfield) {
 	});
 
 }
+function open_renew_contract_dialog(frm) {
+	let d = new frappe.ui.Dialog({
+		title: __('Renew Contract'),
+		fields: [
+			{
+				label: __('Renewal Start Date'),
+				fieldname: 'renewal_start_date',
+				fieldtype: 'Date',
+				reqd: 1
+			},
+			{
+				label: __('Renewal End Date'),
+				fieldname: 'renewal_end_date',
+				fieldtype: 'Date',
+				reqd: 1
+			},
+			{
+				label: __('Terms change with this renewal'),
+				fieldname: 'terms_changed',
+				fieldtype: 'Check',
+				default: 0
+			}
+		],
+		primary_action_label: __('Submit'),
+		primary_action(values) {
+			d.hide();
+			frappe.call({
+				method: 'one_fm.operations.doctype.contracts.contracts.start_contract_renewal',
+				args: {
+					contract_name: frm.doc.name,
+					renewal_start_date: values.renewal_start_date,
+					renewal_end_date: values.renewal_end_date,
+					terms_changed: values.terms_changed ? 1 : 0
+				},
+				freeze: true,
+				freeze_message: __('Starting contract renewal...'),
+				callback: function(r) {
+					if (!r.exc) {
+						frm.reload_doc();
+					}
+				}
+			});
+		}
+	});
+	d.show();
+}
+
 frappe.ui.form.on('Contracts', {
 	setup(frm) {
 		// --- System Manager workflow monkey-patch ---
@@ -70,61 +117,6 @@ frappe.ui.form.on('Contracts', {
 							args: {
 								contract_name: frm.doc.name,
 								contract_end_date: values.contract_end_date
-							},
-							freeze: true,
-							freeze_message: __('Processing...'),
-							callback: function(r) {
-								if (!r.exc) {
-									frm.reload_doc();
-								}
-								reject();
-							},
-							error: function() {
-								reject();
-							}
-						});
-					}
-				});
-				d.onhide = () => {
-					if (!submitted) reject();
-				};
-				d.show();
-			});
-		}
-
-		// --- "Set as Active" interceptor ---
-		if (frm.selected_workflow_action === 'Set as Active') {
-			return new Promise((resolve, reject) => {
-				frappe.dom.unfreeze();
-				let submitted = false;
-				let d = new frappe.ui.Dialog({
-					title: __('Set as Active'),
-					fields: [
-						{
-							label: __('New Start Date'),
-							fieldname: 'new_start_date',
-							fieldtype: 'Date',
-							reqd: 1,
-							description: __('Enter the new contract start date.')
-						},
-						{
-							label: __('New End Date'),
-							fieldname: 'new_end_date',
-							fieldtype: 'Date',
-							reqd: 1,
-							description: __('Enter the new contract end date.')
-						}
-					],
-					primary_action_label: __('Submit'),
-					primary_action(values) {
-						submitted = true;
-						d.hide();
-						frappe.call({
-							method: 'one_fm.operations.doctype.contracts.contracts.set_contract_active',
-							args: {
-								contract_name: frm.doc.name,
-								new_start_date: values.new_start_date,
-								new_end_date: values.new_end_date
 							},
 							freeze: true,
 							freeze_message: __('Processing...'),
@@ -340,6 +332,14 @@ frappe.ui.form.on('Contracts', {
 			if (frm.__process_task_read_only) {
 				return;
 			}
+		}
+
+		// Renew Contract: starts the Contract Renewal Lifecycle process
+		if (['Active', 'Inactive'].includes(frm.doc.workflow_state)
+			&& (frappe.user_roles.includes("Sales Manager") || frappe.user_roles.includes("Finance Manager"))) {
+			frm.add_custom_button(__("Renew Contract"), function() {
+				open_renew_contract_dialog(frm);
+			});
 		}
 
 		// create delivery note and reroute to the form in draft mode
