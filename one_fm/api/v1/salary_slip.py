@@ -91,7 +91,7 @@ def salary_slip_details(salary_slip_id: str = None) -> dict:
         is_own_slip = bool(own_employee and own_employee.name == slip.employee)
         is_hr_reader = (
             not set(SALARY_SLIP_HR_ROLES).isdisjoint(frappe.get_roles())
-            and frappe.has_permission("Salary Slip", "read", doc=salary_slip_id)
+            and frappe.has_permission("Salary Slip", "read", doc=salary_slip_id, throw=False)
         )
 
         if not (is_own_slip or is_hr_reader):
