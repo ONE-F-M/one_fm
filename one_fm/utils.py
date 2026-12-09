@@ -1085,17 +1085,6 @@ def validate_item(doc, method):
 
     doc.description = final_description
     doc.change_request = False
-    item_approval_workflow_notification(doc)
-
-def item_approval_workflow_notification(doc):
-	if doc.is_stock_item and not doc.variant_of and doc.workflow_state=='Pending Approval':
-		users = get_users_with_role('Purchase Officer')
-		filtered_users = []
-		for user in users:
-			if has_permission(doctype='Item', user=user):
-				filtered_users.append(user)
-		if filtered_users and len(filtered_users) > 0:
-			send_workflow_action_email(doc, filtered_users)
 
 def set_item_id(doc):
     next_item_id = "000000"

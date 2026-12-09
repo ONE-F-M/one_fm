@@ -2,6 +2,14 @@ def get_item_custom_fields():
     return {
         "Item": [
             {
+                "label": "Workflow State",
+                "fieldname": "workflow_state",
+                "fieldtype": "Link",
+                "options": "Workflow State",
+                "hidden": 1,
+                "no_copy": 1
+            },
+            {
                 "fieldname": "hub_sync_id",
                 "fieldtype": "Data",
                 "insert_after": "workflow_state",
