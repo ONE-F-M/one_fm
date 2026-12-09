@@ -11,6 +11,7 @@ from frappe.utils import now_datetime
 from six import iteritems
 from frappe import _
 import requests, json
+from urllib.parse import urlencode
 from frappe.utils.password import update_password as _update_password
 from twilio.rest import Client as TwilioClient
 from one_fm.api.v1.utils import response, get_current_user_details
@@ -695,27 +696,29 @@ def user_login(employee_id, password):
 			return response(_("Sign-In Unavailable"), 500, None,
 				_("Sign-in is temporarily unavailable. Please contact the IT Helpdesk."))
 
-		site = frappe.utils.cstr(frappe.local.conf.app_url) if frappe.local.conf.app_url else "http://127.0.0.1:8000"
-		if site.endswith('/'):
-			site = site[:-1]
 		args = {
 			'client_id': client_id,
 			'grant_type': 'password',
 			'username': username,
 			'password': password
 		}
-		
-		auth_api = f"{site}/api/method/frappe.integrations.oauth2.get_token"
-		auth_api_response = requests.post(auth_api, data=args, headers={'Accept': 'application/json'})
-		
-		if auth_api_response.status_code == 200:
-			token_data = auth_api_response.json()
+
+		# Issue the token in this request instead of calling the site's own endpoint over
+		# HTTP, which held a second worker while this one waited.
+		from frappe.integrations.oauth2 import get_oauth_server
+		_headers, body, token_status = get_oauth_server().create_token_response(
+			"/api/method/frappe.integrations.oauth2.get_token", "POST", urlencode(args),
+			{"Content-Type": "application/x-www-form-urlencoded"}, {}
+		)
+
+		if token_status == 200:
+			token_data = json.loads(body)
 			msg['token'] = f"Bearer {token_data.get('access_token')}"
 			msg['refresh_token'] = token_data.get('refresh_token')
 		else:
 			frappe.log_error(
 				title=f"Mobile API: authentication.user_login | {employee_id}",
-				message=f"OAuth2 token request failed with HTTP {auth_api_response.status_code}\n\n{auth_api_response.text}",
+				message=f"OAuth2 token request failed with status {token_status}\n\n{body}",
 			)
 			frappe.db.commit()
 			return response(_("Sign-In Failed"), 401, None,
@@ -778,20 +781,19 @@ def refresh_token(refresh_token: str = None):
 		if not client_id:
 			return response("error", 500, None, "OAuth Client 'OneFM' not configured in the system.")
 
-		site = frappe.utils.cstr(frappe.local.conf.app_url) if frappe.local.conf.app_url else "http://127.0.0.1:8000"
-		if site.endswith('/'):
-			site = site[:-1]
-
 		args = {
 			'client_id': client_id,
 			'grant_type': 'refresh_token',
 			'refresh_token': refresh_token,
 		}
-		auth_api = f"{site}/api/method/frappe.integrations.oauth2.get_token"
-		auth_api_response = requests.post(auth_api, data=args, headers={'Accept': 'application/json'})
+		from frappe.integrations.oauth2 import get_oauth_server
+		_headers, body, token_status = get_oauth_server().create_token_response(
+			"/api/method/frappe.integrations.oauth2.get_token", "POST", urlencode(args),
+			{"Content-Type": "application/x-www-form-urlencoded"}, {}
+		)
 
-		if auth_api_response.status_code == 200:
-			token_data = auth_api_response.json()
+		if token_status == 200:
+			token_data = json.loads(body)
 			msg = {
 				'token': f"Bearer {token_data.get('access_token')}",
 				# oauthlib rotates the refresh token; keep the new one if returned,
