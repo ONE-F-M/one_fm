@@ -63,7 +63,7 @@ class TestEmployeeUniformReturnLogicRemoved(FrappeTestCase):
 		self.assertEqual(doc.pay_back_to_company, 20)
 
 	def test_on_submit_return_does_nothing(self):
-		doc = self.make_doc("Return", status="Draft")
+		doc = self.make_doc("Return", status="Draft", returned_on="2024-01-01")
 		with mock.patch(EMPLOYEE_UNIFORM_MODULE + ".make_stock_entry") as make_stock_entry, \
 			mock.patch.object(type(doc), "validate_handover_form") as validate_handover_form:
 			doc.on_submit()
