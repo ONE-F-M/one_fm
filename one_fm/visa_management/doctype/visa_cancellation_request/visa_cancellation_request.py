@@ -249,4 +249,3 @@ def create_from_visa_request(visa_request: str, cancellation_reason: str):
 	doc.insert()
 
 	return {"name": doc.name}
-
