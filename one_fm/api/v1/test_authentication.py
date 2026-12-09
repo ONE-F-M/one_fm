@@ -1,5 +1,9 @@
 from unittest.mock import patch
 
+from frappe.auth import CookieManager
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -156,6 +160,11 @@ class TestUserLoginInProcessToken(FrappeTestCase):
 		frappe.set_user("Guest")
 		frappe.db.delete("OAuth Bearer Token", {"user": LOGIN_USER})
 		frappe.local.response = frappe._dict()
+
+		# LoginManager reads the web request, which does not exist outside a real request.
+		frappe.local.request = Request(EnvironBuilder(path="/api/method/one_fm.api.v1.authentication.user_login", method="POST").get_environ())
+		frappe.local.request_ip = "127.0.0.1"
+		frappe.local.cookie_manager = CookieManager()
 
 		# requests.post is the call that used to reach the site over HTTP. It is patched on
 		# the requests module, which both authentication.py and oauth_bearer_token.py use
