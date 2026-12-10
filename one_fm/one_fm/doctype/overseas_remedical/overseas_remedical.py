@@ -6,6 +6,6 @@ from frappe.model.document import Document
 
 
 class OverseasRemedical(Document):
-	# The Processa map "Overseas Remedical Lifecycle" syncs the Candidate
-	# Country Process tracker and recalculates the CCP.
+	# The site scripts "Remedical v3 - Validate" and "Remedical v3 - Update CCP" sync the tracker
+	# and save the CCP.
 	pass
