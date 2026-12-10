@@ -6,6 +6,6 @@ from frappe.model.document import Document
 
 
 class OverseasMedicalAppointmentWAFID(Document):
-	# The Processa map "Overseas Medical Appointment WAFID Lifecycle" syncs the
-	# Candidate Country Process tracker and recalculates the CCP.
+	# The site scripts "WAFID v3 - Sync CCP Tracker" and "WAFID v3 - Refresh CCP Live Plan" sync the
+	# tracker and save the CCP.
 	pass
