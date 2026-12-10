@@ -18,23 +18,6 @@ function open_form(frm, doctype, child_doctype, parentfield) {
 }
 frappe.ui.form.on('Contracts', {
 	setup(frm) {
-		// --- System Manager workflow monkey-patch ---
-		// The Contracts workflow's allow_edit roles don't include System Manager.
-		// Frappe's core refresh() calls frappe.workflow.is_read_only() which
-		// returns true and calls set_read_only(), stripping write from perm[0].
-		// We patch is_read_only BEFORE the first refresh so System Managers
-		// are never locked out.
-		if (!frappe._contracts_workflow_patched && frappe.user_roles.includes('System Manager')) {
-			const _original_is_read_only = frappe.workflow.is_read_only;
-			frappe.workflow.is_read_only = function(doctype, docname) {
-				if (doctype === 'Contracts') {
-					return false;
-				}
-				return _original_is_read_only.apply(this, arguments);
-			};
-			frappe._contracts_workflow_patched = true;
-		}
-
 		frm.make_methods = {
 			'Sales Invoice': () => {
 				open_form(frm, "Sales Invoice", null, null);
@@ -45,6 +28,53 @@ frappe.ui.form.on('Contracts', {
 		};
 	},
 	before_workflow_action(frm) {
+		// --- "Set Inactive" interceptor ---
+		if (frm.selected_workflow_action === 'Set Inactive') {
+			return new Promise((resolve, reject) => {
+				frappe.dom.unfreeze();
+				let submitted = false;
+				let d = new frappe.ui.Dialog({
+					title: __('Set Inactive'),
+					fields: [
+						{
+							label: __('Contract End Date'),
+							fieldname: 'contract_end_date',
+							fieldtype: 'Date',
+							reqd: 1,
+							description: __('Enter the final working date for the contract. Both past and future dates are accepted.')
+						}
+					],
+					primary_action_label: __('Submit'),
+					primary_action(values) {
+						submitted = true;
+						d.hide();
+						frappe.call({
+							method: 'one_fm.operations.doctype.contracts.contracts.set_contract_inactive',
+							args: {
+								contract_name: frm.doc.name,
+								contract_end_date: values.contract_end_date
+							},
+							freeze: true,
+							freeze_message: __('Processing...'),
+							callback: function(r) {
+								if (!r.exc) {
+									frm.reload_doc();
+								}
+								reject();
+							},
+							error: function() {
+								reject();
+							}
+						});
+					}
+				});
+				d.onhide = () => {
+					if (!submitted) reject();
+				};
+				d.show();
+			});
+		}
+
 		// --- "Set as Active" interceptor ---
 		if (frm.selected_workflow_action === 'Set as Active') {
 			return new Promise((resolve, reject) => {
@@ -86,62 +116,6 @@ frappe.ui.form.on('Contracts', {
 									frm.reload_doc();
 								}
 								reject();
-							},
-							error: function() {
-								reject();
-							}
-						});
-					}
-				});
-				d.onhide = () => {
-					if (!submitted) reject();
-				};
-				d.show();
-			});
-		}
-
-		// --- "Return to [Role]" interceptor ---
-		if (frm.selected_workflow_action && frm.selected_workflow_action.startsWith("Return to")) {
-			// Extract the target role from the action, e.g. "Return to Sales Manager" → "Sales Manager"
-			let target_role = frm.selected_workflow_action.replace("Return to ", "");
-
-			return new Promise((resolve, reject) => {
-				frappe.dom.unfreeze();
-				let submitted = false;
-				let d = new frappe.ui.Dialog({
-					title: __(frm.selected_workflow_action),
-					fields: [
-						{
-							label: __("Rejection Reason"),
-							fieldname: "comment",
-							fieldtype: "Small Text",
-							reqd: 1,
-							description: __("This comment will be posted in the Activity section and the responsible employee will be tagged.")
-						}
-					],
-					primary_action_label: __("Submit"),
-					primary_action(values) {
-						submitted = true;
-						d.hide();
-						frappe.call({
-							method: "one_fm.operations.doctype.contracts.contracts.post_return_comment",
-							args: {
-								contract_name: frm.doc.name,
-								target_role: target_role,
-								comment: values.comment
-							},
-							freeze: true,
-							freeze_message: __("Posting comment and returning contract..."),
-							callback: function(r) {
-								if (!r.exc) {
-									frappe.show_alert({
-										message: __("Contract returned to {0}. Comment posted.", [target_role]),
-										indicator: "green"
-									}, 5);
-									resolve();
-								} else {
-									reject();
-								}
 							},
 							error: function() {
 								reject();
@@ -204,53 +178,12 @@ frappe.ui.form.on('Contracts', {
 		}
 		return Promise.resolve();
 	},
-	validate: function(frm){
-		// Contract Start/End Date are intentionally NOT required here so a
-		// contract can be saved as a Draft with the dates left empty. They are
-		// enforced (via mandatory_depends_on) only when the contract leaves Draft.
-		if(!frm.doc.client || !frm.doc.project){
-			frappe.msgprint({
-				title: __('Value Missing Error'),
-				indicator: 'red',
-				message: __('You have to fill Client and Project Before Saving a Contract.')
-			});
-			frappe.validated = false;
-		}
-		if(frm.doc.start_date && frm.doc.end_date){
-			if(frm.doc.end_date < frm.doc.start_date){
-				frappe.msgprint({
-					title: __('Validation Error'),
-					indicator: 'red',
-					message: __('Contract End Date Cannot be before Contracts Start Date.')
-				});
-				frappe.validated = false;
-			}
-		}
-		return Promise.resolve();
-	},
 	start_date: function(frm){
 		if(frm.doc.start_date){
 			frm.set_value('end_date', frappe.datetime.add_days(frm.doc.start_date, 364))
 		}
 	},
-	before_insert: (frm)=>{
-		if(frm.is_new()){
-			frm.doc.workflow_state=null;
-		}
-	},
 	refresh:function(frm){
-		// --- System Manager / Administrator: ensure form is writable ---
-		// The monkey-patch in setup() prevents is_read_only from returning true.
-		// But if this is a page revisit or the patch wasn't applied yet,
-		// clean up any residual read-only state.
-		if (!frm.is_new() && frappe.user_roles.includes('System Manager')) {
-			if (frm.read_only) {
-				frm.read_only = false;
-				frm.fetch_permissions();
-			}
-			frm.enable_save();
-		}
-
 		// --- Process Task user access control ---
 		// Only users linked to Contracts Process Tasks (or System Managers)
 		// can edit. All other role-holders get read-only access.
@@ -328,41 +261,6 @@ frappe.ui.form.on('Contracts', {
 			});
 
 		} else if(frm.doc.workflow_state=='Active' && frappe.user_roles.includes("Finance Manager")){
-			// Set Inactive: starts the Contract Inactivation Lifecycle process
-			frm.add_custom_button(__("Set Inactive"), function() {
-				let d = new frappe.ui.Dialog({
-					title: __("Set Inactive"),
-					fields: [
-						{
-							label: __("Contract End Date"),
-							fieldname: "end_date",
-							fieldtype: "Date",
-							reqd: 1
-						}
-					],
-					primary_action_label: __("Submit"),
-					primary_action(values) {
-						d.hide();
-						frappe.call({
-							method: "one_fm.operations.doctype.contracts.contracts.start_contract_inactivation",
-							type: "POST",
-							args: {
-								contract_name: frm.doc.name,
-								end_date: values.end_date
-							},
-							freeze: true,
-							freeze_message: __("Processing..."),
-							callback: function(r) {
-								if (!r.exc) {
-									frm.reload_doc();
-								}
-							}
-						});
-					}
-				});
-				d.show();
-			});
-
 			// create Delivery Note
 			frm.add_custom_button(__("Create Delivery Note"), function() {
 				create_delivery_note(frm);
@@ -549,125 +447,20 @@ frappe.ui.form.on('Contracts', {
 			};
 		};
 
-		// Role-based read-only enforcement.
-		// Uses frm.meta.fields (ordered by idx from DB) to walk sections reliably.
-		// Wrapped in setTimeout to guarantee the form DOM is fully rendered.
-		setTimeout(() => {
-			const user_roles = frappe.user_roles;
-			const is_system_manager = user_roles.includes('System Manager');
-			const is_legal = user_roles.includes('Legal Manager') || user_roles.includes('Legal User');
-			// Fires when Legal Manager is NOT in their designated editing state.
-			// In 'Submit to Legal Manager' they edit the full section normally.
-			// In all other states they should only see the 2 notification fields.
-			const is_active_legal = is_legal && !frm.is_new() && frm.doc.workflow_state !== 'Submit to Legal Manager';
-
-			// Frappe locks the entire form at the perm level when the workflow
-			// state's allow_edit role doesn't match the current user. We override
-			// that lock for Legal Manager / Legal User on Active contracts so they
-			// can edit the two notification fields. Everything else is locked via
-			// the section_role_map below.
-			if (is_active_legal) {
-				frm.perm[0] = Object.assign({}, frm.perm[0], { write: 1 });
-				frm.enable_save();
-				// Hide the "not editable due to Workflow" banner
-				frm.$wrapper.find('.form-message.yellow').hide();
-			}
-
-			// Optional: log roles to browser console for debugging
-			console.log('[Contracts] user_roles:', user_roles);
-
-			if (is_system_manager) {
-				console.log('[Contracts] System Manager — skipping role enforcement');
-				return;
-			}
-
-			// Map section-break fieldname → role(s) that may EDIT that section.
-			// [] = read-only to everyone; omit entry = leave as-is (custom sections)
-			const section_role_map = {
-				'__header__':                       ['Sales Manager'],
-				'section_break_8':                  ['Sales Manager'],
-				'section_break_20':                 ['Legal Manager'],
-				'section_break_26':                 ['Finance Manager'],
-				'section_break_35':                 ['Finance Manager'],
-				'operational_requirements_section': ['Operation Admin'],
-				'section_break_55':                 [],
-			};
-
-			// Fieldtypes that must never be set read_only (they control layout)
-			const layout_types = new Set(['Section Break', 'Column Break', 'Tab Break', 'HTML', 'Heading']);
-			const skip_fields  = new Set([
-				'amended_from', 'password_management', 'workflow_state',
-				// These dates are always auto-calculated — never allow manual edits
-				'contract_end_internal_notification_date',
-				'contract_termination_decision_period_date',
-			]);
-
-			let current_section = '__header__';
-			let processed = 0;
-
-			// frm.meta.fields is ordered by DB idx — the definitive rendering order
-			(frm.meta.fields || []).forEach(df => {
-				const fn = df.fieldname;
-				const ft = df.fieldtype;
-
-				// Advance current section when we hit a Section Break
-				if (ft === 'Section Break') {
-					current_section = section_role_map.hasOwnProperty(fn) ? fn : '__unknown__';
-					return; // never touch section break fields themselves
+		// Operations rows follow the Contract Items, so they are not added, removed or retyped here.
+		if (!frappe.user_roles.includes('System Manager')) {
+			const ops_grid = frm.get_field('contract_items_operation');
+			if (ops_grid && ops_grid.grid) {
+				ops_grid.grid.cannot_add_rows = true;
+				ops_grid.grid.cannot_delete_rows = true;
+				if (frappe.user_roles.includes('Operation Admin')) {
+					['item_code', 'count', 'rate_type', 'uom'].forEach(fieldname => {
+						ops_grid.grid.update_docfield_property(fieldname, 'read_only', 1);
+					});
 				}
-
-
-				// Skip layout and system fields
-				if (layout_types.has(ft) || skip_fields.has(fn)) return;
-
-				const owners = section_role_map[current_section];
-				if (owners === undefined) return; // unknown/custom section → leave alone
-
-				const can_edit = owners.length > 0 && owners.some(r => user_roles.includes(r));
-				frm.set_df_property(fn, 'read_only', can_edit ? 0 : 1);
-				processed++;
-			});
-
-			console.log(`[Contracts] Role enforcement applied to ${processed} fields. Section: ${current_section}`);
-			frm.refresh_fields();
-
-			// --- Legal Manager / Legal User special override ---
-			// Outside of 'Submit to Legal Manager' state: lock the rest of the
-			// Legal & Compliance section and only unlock the 2 notification fields.
-			if (is_active_legal) {
-				// Extra fields in section_break_20 that should stay read-only
-				['contract', 'is_auto_renewal', 'contract_date'].forEach(
-					fn => frm.set_df_property(fn, 'read_only', 1)
-				);
-				// These two are always editable for Legal Manager
-				const legal_editable = [
-					'contract_end_internal_notification',
-					'contract_termination_decision_period'
-				];
-				legal_editable.forEach(fn => frm.set_df_property(fn, 'read_only', 0));
-				frm.refresh_fields();
-				console.log('[Contracts] Legal Manager override: only notification fields unlocked.');
+				ops_grid.grid.refresh();
 			}
-			// --- end Legal Manager override ---
-
-		
-
-		
-				const ops_grid = frm.get_field('contract_items_operation');
-				if (ops_grid && ops_grid.grid) {
-					ops_grid.grid.cannot_add_rows = true;
-					ops_grid.grid.cannot_delete_rows = true;
-					
-					if (user_roles.includes('Operation Admin')) {
-						['item_code', 'count', 'rate_type', 'uom'].forEach(fieldname => {
-							ops_grid.grid.update_docfield_property(fieldname, 'read_only', 1);
-						});
-					}
-
-					ops_grid.grid.refresh();
-				}
-			
-		}, 300);
+		}
 
 	},
 	customer_address:function(frm){

@@ -57,7 +57,7 @@ def send_checkin_hourly_reminder():
 			recipients = [recipient[0] for recipient in recipients if recipient[0]]
 
 			subject = _("Hourly Reminder: Please checkin")
-			message = _('<a class="btn btn-warning" href="https://mobile.one-fm.com/checkin">Hourly Check In</a>')
+			message = _('<a class="btn btn-warning" href="https://mobile.one-fm.com/app/employee-checkin">Hourly Check In</a>')
 			send_notification(title, subject, message, category, recipients)
 
 def checkin_checkout_initial_reminder():
@@ -146,7 +146,7 @@ def schedule_final_notification(shifts_list, now_time):
 
 #This function is the combination of two types of notification, email/log notifcation and push notification
 @frappe.whitelist()
-def notify_checkin_checkout_final_reminder(recipients, log_type, notification_title, notification_subject,  is_after_grace_checkin=0):
+def notify_checkin_checkout_final_reminder(recipients: list, log_type: str, notification_title: str, notification_subject: str, is_after_grace_checkin: int = 0):
 	"""
 	params:
 	recipients: Dictionary consist of user ID and Emplloyee ID eg: [{'user_id': 's.shaikh@armor-services.com', 'name': 'HR-EMP-00001'}]
@@ -156,7 +156,7 @@ def notify_checkin_checkout_final_reminder(recipients, log_type, notification_ti
 	notification_category = "Attendance"
 
 	checkin_message_body = """
-					<a class="btn btn-success" href="https://mobile.one-fm.com/checkin">Check In</a>&nbsp;
+					<a class="btn btn-success" href="https://mobile.one-fm.com/app/employee-checkin">Check In</a>&nbsp;
 					<br/>
 					Submit a Shift Permission if you are planing to arrive late or forgot to checkin
 					<a class="btn btn-primary" href="/app/shift-permission/new-shift-permission-1?log_type=IN&&permission_type=Arrive Late">Submit Shift Permission</a>&nbsp;
@@ -171,15 +171,13 @@ def notify_checkin_checkout_final_reminder(recipients, log_type, notification_ti
 	if is_after_grace_checkin:
 		checkin_message = _(checkin_message_body.format("IF YOU DO NOT CHECK-IN WITHIN THE NEXT 3 HOURS, YOU WOULD BE MARKED AS ABSENT"))
 
-	checkout_message = _("""
-		<a class="btn btn-danger" href="https://mobile.one-fm.com/checkin">Check Out</a>
+	checkout_message = _("""<a class="btn btn-danger" href="https://mobile.one-fm.com/app/employee-checkin">Check Out</a>
 		<br/>
 		Submit a Shift Permission if you are planing to leave early or forget to checkout
 		<a class="btn btn-primary" href="/app/shift-permission/new-shift-permission-1?log_type=OUT&&permission_type=Leave Early"">Submit Shift Permission</a>&nbsp;
 		<br/>
 		Submit a Employee Checkin Issue if there are issues in checkout
-		<a class="btn btn-secondary" href="/app/employee-checkin-issue/new-employee-checkin-issue-1?log_type=OUT">Submit Employee Checkin Issue</a>&nbsp;
-		""")
+		<a class="btn btn-secondary" href="/app/employee-checkin-issue/new-employee-checkin-issue-1?log_type=OUT">Submit Employee Checkin Issue</a>&nbsp;""")
 
 	user_id_list = []
 
@@ -2198,8 +2196,7 @@ def initiate_checkin_notification(res):
 	log_type: In or Out
 	"""
 	now_time = now()
-	checkin_message = _(f"""
-		<a class="btn btn-success" href="https://mobile.one-fm.com/checkin">Check In</a>&nbsp;
+	checkin_message = _(f"""<a class="btn btn-success" href="https://mobile.one-fm.com/app/employee-checkin">Check In</a>&nbsp;
 		<br>
 		Submit a Shift Permission if you are planing to arrive late
 		<a class="btn btn-primary" href="/app/shift-permission/new-shift-permission-1">Submit Shift Permission</a>&nbsp;
@@ -2209,11 +2206,9 @@ def initiate_checkin_notification(res):
 		<br>
 		Submit a Shift Request if you are trying to checkin from another site location
 		<a class="btn btn-info" href="/app/shift-request/new-shift-request-1">Submit Shift Request</a>&nbsp;
-		<h3>DON'T FORGET TO CHECKIN</h3>
-	""")
+		<h3>DON'T FORGET TO CHECKIN</h3>""")
 
-	checkin_message_after_grace = _("""
-		<a class="btn btn-success" href="https://mobile.one-fm.com/checkin">Check In</a>&nbsp;
+	checkin_message_after_grace = _("""<a class="btn btn-success" href="https://mobile.one-fm.com/app/employee-checkin">Check In</a>&nbsp;
 		<br>
 		Submit a Shift Permission if you are planing to arrive late
 		<a class="btn btn-primary" href="/app/shift-permission/new-shift-permission-1">Submit Shift Permission</a>&nbsp;
@@ -2223,15 +2218,12 @@ def initiate_checkin_notification(res):
 		<br>
 		Submit a Shift Request if you are trying to checkin from another site location
 		<a class="btn btn-info" href="/app/shift-request/new-shift-request-1">Submit Shift Request</a>&nbsp;
-		<h3>IF YOU DO NOT CHECK-IN WITHIN THE NEXT 3 HOURS, YOU WOULD BE MARKED AS ABSENT</h3>
-	""")
+		<h3>IF YOU DO NOT CHECK-IN WITHIN THE NEXT 3 HOURS, YOU WOULD BE MARKED AS ABSENT</h3>""")
 
 
-	checkout_message = _("""
-		<a class="btn btn-danger" href="https://mobile.one-fm.com/checkin">Check Out</a>
+	checkout_message = _("""<a class="btn btn-danger" href="https://mobile.one-fm.com/app/employee-checkin">Check Out</a>
 		Submit a Shift Permission if you are planing to leave early or is there any issue in checkout or forget to checkout
-		<a class="btn btn-primary" href="/app/shift-permission/new-shift-permission-1">Submit Shift Permission</a>&nbsp;
-		""")
+		<a class="btn btn-primary" href="/app/shift-permission/new-shift-permission-1">Submit Shift Permission</a>&nbsp;""")
 
 	user_id_list = []
 	checkin_reminders = []

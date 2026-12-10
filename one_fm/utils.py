@@ -4234,7 +4234,7 @@ def get_experience_types():
 
 
 @frappe.whitelist()
-def send_push_notification(employee_id, title, body, data=None):   
+def send_push_notification(employee_id: str, title: str, body: str, data: dict | None = None):   
     try:
         api.initialize_firebase()
         employee_data = frappe.db.get_value("Employee", {"employee_id": employee_id}, ["fcm_token", "device_os"],as_dict=1)
@@ -4253,7 +4253,7 @@ def send_push_notification(employee_id, title, body, data=None):
                 for key, value in (data or {}).items()
             }
             if not fcm_data.get("url"):
-                fcm_data["url"] = "/notification"
+                fcm_data["url"] = "/app/notification"
             message = messaging.Message(
                 notification=messaging.Notification(
                     title=title,
