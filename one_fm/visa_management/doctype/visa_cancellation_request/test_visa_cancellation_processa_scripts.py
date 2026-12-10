@@ -5,7 +5,7 @@
 The script lives on the site and moves between sites with the process export, so its body is
 mirrored here. test_site_scripts_match_this_file catches a site copy that has drifted from the
 reviewed one. The body replaces the removed visa_cancellation_request.cancel_expired_visas
-(WI-002431) and its daily hook.
+and its daily hook.
 """
 
 from unittest.mock import patch
@@ -27,18 +27,21 @@ from one_fm.visa_management.doctype.visa_cancellation_request.visa_cancellation_
 SCRIPT_NAME = "Automatic Visa Cancellation - Raise Expiry Cancellations"
 
 SCRIPTS = {
-	SCRIPT_NAME: '''# Daily: raise a Draft Visa Cancellation Request, with the reason "Cancellation Due to Visa Expiry", for every
-# Completed Visa Request whose visa expiry date is today or earlier. Cancelled Visa Requests are left out.
-# Skipped: an applicant who is already an Employee, and a visa that already has a standing cancellation.
-# One failure is logged and the run carries on. The requests are owned by Administrator, as the timer runs as
-# Administrator. Commits when any request was raised.
-# The timer sweep stops after 5 minutes, so the map pass only queues this script on the long queue.
-# The queued pass has in_background set and does the work.
+	SCRIPT_NAME: '''# Daily: raise a Visa Cancellation Request with the reason "Cancellation Due to Visa Expiry" for every
+# Completed Visa Request whose visa expiry date is today or earlier. Earlier dates are included so a day
+# the run missed is still caught.
+# A cancelled Visa Request is left out: a cancellation cannot link to it.
+# Skipped: an applicant who is already an Employee, and a visa that already has a cancellation standing
+# (one not cancelled and not "Rejected by PRO").
+# The request is left in Draft. The Visa Cancellation Lifecycle map starts on its insert.
+# A request that fails is logged and the run carries on.
+# The map pass only queues this script on the long queue. The queued pass has in_background set and
+# does the work, so a day with many expiries never hits the 5-minute limit of the timer sweep.
 if not task_data.get("in_background"):
 	frappe.enqueue(
 		"one_fm.grd.processa.run_server_script_in_background",
 		queue="long",
-		timeout=3600,
+		timeout=1500,
 		job_id="Automatic Visa Cancellation - Raise Expiry Cancellations",
 		deduplicate=True,
 		script_name="Automatic Visa Cancellation - Raise Expiry Cancellations",
@@ -50,39 +53,44 @@ else:
 		live_cancellation,
 	)
 
+	EXPIRY_REASON = "Cancellation Due to Visa Expiry"
+
 	requests = frappe.get_all(
 		"Visa Request",
 		filters=[
 			["workflow_state", "=", "Completed"],
 			["docstatus", "!=", 2],
 			["visa_expiry_date", "is", "set"],
-			["visa_expiry_date", "<=", frappe.utils.getdate(frappe.utils.today())],
+			["visa_expiry_date", "<=", frappe.utils.today()],
 		],
 		fields=["name", "job_applicant"],
 	)
 
+	applicants = list({row.job_applicant for row in requests if row.job_applicant})
+	employed = set()
+	if applicants:
+		employed = set(
+			frappe.get_all("Employee", filters={"job_applicant": ["in", applicants]}, pluck="job_applicant")
+		)
+
 	raised = []
 	for row in requests:
-		name = row.name
+		if row.job_applicant and row.job_applicant in employed:
+			continue
 		try:
-			if row.job_applicant and frappe.db.exists("Employee", {"job_applicant": row.job_applicant}):
+			if live_cancellation(row.name):
 				continue
-			if live_cancellation(name):
-				continue
-
-			cancellation = build_cancellation(frappe.get_doc("Visa Request", name), "Cancellation Due to Visa Expiry")
-			cancellation.flags.ignore_permissions = True
-			cancellation.insert(ignore_permissions=True)
+			cancellation = build_cancellation(frappe.get_doc("Visa Request", row.name), EXPIRY_REASON)
+			cancellation.insert()
 			raised.append(cancellation.name)
 		except Exception:
 			frappe.log_error(
-				title=f"Could not raise the expiry cancellation for {name}",
+				title=f"Could not raise the expiry cancellation for {row.name}",
 				message=frappe.get_traceback(),
 			)
 
 	if raised:
 		frappe.db.commit()
-
 	result["raised"] = raised
 ''',
 }

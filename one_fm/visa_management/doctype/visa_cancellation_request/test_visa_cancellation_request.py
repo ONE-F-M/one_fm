@@ -21,7 +21,6 @@ from one_fm.visa_management.doctype.visa_cancellation_request.visa_cancellation_
 	build_cancellation,
 	has_workflow_state_column,
 	is_standing,
-	live_cancellation,
 	live_cancellation_filters,
 )
 
