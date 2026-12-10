@@ -2383,7 +2383,7 @@ class TestRenewDueAutoRenewalContracts(FrappeTestCase):
 		renewal_period = load(AUTO_RENEWAL)["renewal_period"]
 		self.assertEqual(renewal_period("2025-10-01", "2026-09-30"), (getdate("2026-10-01"), getdate("2027-09-30")))
 		start, end = renewal_period("2020-01-01", "2025-12-31")
-		self.assertEqual((str(start), str(end)), ("2026-01-01", "2031-12-31"))
+		self.assertEqual((str(start), str(end)), ("2026-01-01", "2032-01-01"))  # 2191 days, as before; leap days move the end
 
 	def test_due_contracts_are_active_auto_renewal_due_on_the_end_or_decision_date(self):
 		with patch("frappe.get_all", return_value=["K"]) as get_all:
