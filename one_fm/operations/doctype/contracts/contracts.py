@@ -13,11 +13,9 @@ from collections import deque
 
 from frappe.utils import (
     cstr, getdate, date_diff, cint, add_to_date, get_first_day,
-    get_last_day, get_datetime, flt, get_date_str
+    get_last_day, get_datetime, flt
 )
 from frappe import _
-from one_fm.processor import sendemail
-from one_fm.utils import get_field_with_label
 
 
 def contract_rules(script_name):
@@ -1001,76 +999,6 @@ def get_active_contracts_for_project(project):
     return False
 
 
-def get_due_contracts():
-    #Get all the contracts that are due to expire today and send a reminder to the relevant parties
-    pass
-
-@frappe.whitelist()
-def send_contract_reminders(is_scheduled_event=True):
-    """
-    Generate Reminders for Contract Termination Decision Period and Contract End Internal Notification periods.
-
-    Args:
-        is_scheduled_event -> Boolean (Default True) If method is triggered from anywhere else than the scheduled event, Pass "False" to avoid email trigger check from "ONEFM General Setting"
-    """
-    try:
-        contracts_due_internal_notification = frappe.get_all("Contracts",{'contract_end_internal_notification_date':getdate(), 'workflow_state': 'Active'},['contract_end_internal_notification',\
-            'contract_end_internal_notification_date', 'contract_termination_decision_period','contract_termination_decision_period_date','name','start_date','end_date','duration','client', 'contract'])
-
-        action_users = frappe.get_all("Action User", {"parent": "ONEFM General Setting", "parenttype": "ONEFM General Setting"}, pluck="user")
-        users = list(set(action_users))
-        if not users:
-            return
-
-        if contracts_due_internal_notification:
-            # CC the configured group mailboxes (e.g. Finance and Legal) so both
-            # departments are automatically informed of expiring/renewing contracts.
-            # Recipients/CC are identical for every contract email.
-            cc = users[1:] if len(users) > 1 else []
-            for email in get_contract_notification_cc():
-                if email not in cc and email != users[0]:
-                    cc.append(email)
-
-            # Send a separate, individual email for each expiring contract so that
-            # every contract's renewal can be tracked and processed on its own,
-            # rather than grouping multiple contracts into a single email.
-            for i in contracts_due_internal_notification:
-                try:
-                    contract_context = {
-                        "project": i.client,
-                        "contract_end_internal_notif_period": get_field_with_label("Contracts", "contract_end_internal_notification", i.contract_end_internal_notification),
-                        "start_date": get_date_str(i.start_date) if i.start_date else None,
-                        "contract_end_internal_notif_date": get_field_with_label("Contracts", "contract_end_internal_notification_date", get_date_str(i.contract_end_internal_notification_date) if i.contract_end_internal_notification_date else None),
-                        "contract_termination_decision_period": get_field_with_label("Contracts", "contract_termination_decision_period", i.contract_termination_decision_period),
-                        "contract_termination_decision_date": get_field_with_label("Contracts", "contract_termination_decision_period_date", get_date_str(i.contract_termination_decision_period_date) if i.contract_termination_decision_period_date else None),
-                        "end_date": get_date_str(i.end_date) if i.end_date else None,
-                        "duration": i.duration,
-                        "document_id": i.name,
-                        "link": frappe.utils.get_url_to_form("Contracts", i.name),
-                        "attachment": frappe.utils.get_url(i.contract) if i.contract else None
-                    }
-
-                    # Reuse the existing template (it iterates contracts_list) with a
-                    # single contract so the subject and body keep the current structure.
-                    context = {"contracts_list": [contract_context]}
-                    msg = frappe.render_template('one_fm/templates/emails/contracts_reminder.html', context=context)
-
-                    sendemail(
-                        recipients=[users[0]],
-                        cc=cc or None,
-                        subject="Contract Internal Notification Period for Expiring Contracts — {0}".format(i.name),
-                        content=msg, is_scheduler_email=is_scheduled_event,
-                        expose_recipients="header"
-                    )
-                except Exception:
-                    # Log and continue so one failing contract does not block the rest.
-                    frappe.log_error(
-                        message=frappe.get_traceback(),
-                        title="Contract Reminder Error: {0}".format(i.name)
-                    )
-    except Exception as e:
-        frappe.log_error(message=str(e), title="Contract Reminder Error")
-
 def create_post_schedules(operations_posts):
     from one_fm.operations.doctype.operations_post.operations_post import create_post_schedule_for_operations_post
     list(map(create_post_schedule_for_operations_post,operations_posts))
@@ -1093,48 +1021,6 @@ def calculate_rate_for_daily_rate_type(obj, period):
         "item_name": obj.item_name,
         "qty": the_attendance_count
     }
-
-
-@frappe.whitelist()
-def set_contract_active(contract_name: str, new_start_date: str, new_end_date: str):
-	"""Re-activate an Inactive contract by setting new start/end dates.
-
-	Transitions the contract from Inactive back to Draft so the Sales
-	Manager can follow the normal approval workflow to re-activate it.
-
-	Args:
-		contract_name: Name of the Contracts document.
-		new_start_date: The new Contract Start Date (YYYY-MM-DD).
-		new_end_date: The new Contract End Date (YYYY-MM-DD).
-	"""
-	frappe.only_for(["Sales Manager", "Finance Manager"])
-
-	doc = frappe.get_doc("Contracts", contract_name)
-
-	if doc.workflow_state != "Inactive":
-		frappe.throw(_("Only Inactive contracts can be set as Active."))
-
-	start = getdate(new_start_date)
-	end = getdate(new_end_date)
-
-	if end <= start:
-		frappe.throw(_("New End Date must be after the New Start Date."))
-
-	doc.start_date = start
-	doc.end_date = end
-	doc.workflow_state = "Draft"
-	doc.flags.ignore_validate = True
-	doc.save(ignore_permissions=True)
-	doc.add_comment("Workflow", _("Draft"))
-	frappe.db.commit()
-
-	frappe.msgprint(
-		_("Contract {0} has been set to Draft with new dates.").format(contract_name),
-		alert=True,
-		indicator="green",
-	)
-
-	return {"success": True}
 
 
 def start_contract_process(contract_name: str, process_id: str, initial_data: dict | None = None):
@@ -1180,3 +1066,21 @@ def start_contract_modification(contract_name: str):
 	doc = frappe.get_doc("Contracts", contract_name)
 	doc.check_permission("write")
 	return start_contract_process(contract_name, "contract_modification_lifecycle_94d3deeb")
+
+
+@frappe.whitelist(methods=["POST"])
+def start_contract_renewal(contract_name: str, renewal_start_date: str, renewal_end_date: str, terms_changed: int = 0):
+	"""Start the Contract Renewal Lifecycle with the dates the user asked for."""
+	frappe.only_for(["Sales Manager", "Finance Manager"])
+	doc = frappe.get_doc("Contracts", contract_name)
+	doc.check_permission("write")
+	return start_contract_process(
+		contract_name,
+		"contract_renewal_lifecycle_b905126e",
+		{
+			"renewal_start_date": renewal_start_date,
+			"renewal_end_date": renewal_end_date,
+			"terms_changed": cint(terms_changed),
+			"renewal_requested_by": frappe.session.user,
+		},
+	)
