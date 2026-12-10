@@ -656,7 +656,6 @@ scheduler_events = {
 		"one_fm.one_fm.doctype.candidate_country_process.candidate_country_process.refresh_open_ccp_live_plans",
 		"one_fm.one_fm.utils.attach_abbreviation_to_roles",
   		"one_fm.api.v2.zenquotes.set_cached_quote",
-		"one_fm.operations.doctype.contracts.contracts.send_contract_reminders",
         "one_fm.developer.doctype.bug_buster.bug_buster.roster_bug_buster",
         'one_fm.utils.send_pending_alm_checkout_notifications',
         'one_fm.utils.send_pending_alm_checkin_notifications',

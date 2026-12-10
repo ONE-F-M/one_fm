@@ -1523,6 +1523,185 @@ elif bpmn_id:
 	)
 	result["queued"] = True
 """,
+	"Validate Contract Renewal Dates": """# Gate after the Renew Contract button. The button passes renewal_start_date, renewal_end_date,
+# terms_changed and renewal_requested_by. A renewal needs both dates, an end after the start, and no
+# overlap with another Active contract of the same project. It never throws: renewal_dates_valid is
+# False and the reason is shown to the requester, and the map ends at Renewal Refused.
+# A valid request is written to the contract timeline so the approvers see what they approve.
+start = task_data.get("renewal_start_date")
+end = task_data.get("renewal_end_date")
+reason = ""
+
+if doc.workflow_state not in ("Active", "Inactive"):
+	reason = _("Only an Active or Inactive contract can be renewed.")
+elif not (start and end):
+	reason = _("Both the Renewal Start Date and the Renewal End Date are required.")
+elif frappe.utils.getdate(end) <= frappe.utils.getdate(start):
+	reason = _("The Renewal End Date must be after the Renewal Start Date.")
+else:
+	overlapping = frappe.get_all(
+		"Contracts",
+		filters={
+			"name": ["!=", context_docname],
+			"project": doc.project,
+			"workflow_state": "Active",
+			"start_date": ["<=", end],
+			"end_date": [">=", start],
+		},
+		pluck="name",
+		limit=1,
+	)
+	if doc.project and overlapping:
+		reason = _("The renewal dates overlap the Active contract {0} of the same project.").format(overlapping[0])
+
+result["renewal_dates_valid"] = not reason
+if reason:
+	frappe.msgprint(reason, title=_("Renewal refused"), indicator="red")
+else:
+	frappe.get_doc("Contracts", context_docname).add_comment(
+		"Comment",
+		_("Renewal requested by {0}: {1} to {2}. Terms change: {3}.").format(
+			task_data.get("renewal_requested_by"),
+			frappe.utils.formatdate(start),
+			frappe.utils.formatdate(end),
+			_("Yes") if task_data.get("terms_changed") else _("No"),
+		),
+	)
+""",
+	"Assign Contract Renewal Step": """# Opens the next approval to every holder of the role, by the shape id of this script task.
+result["assigned_user"] = ""
+result["assigned_role"] = {
+	"as_finance_approve": "Finance Manager",
+	"as_legal_review": "Legal Manager",
+	"as_finance_review": "Finance Manager",
+	"as_operations_review": "Operation Admin",
+}.get(bpmn_id, "")
+""",
+	"Apply Contract Renewal Dates": """# After the last approval: keep the current dates as a Contract Date row and set the approved
+# renewal dates, through a normal save so duration and decision/notification dates follow (the next
+# step, Contract Lifecycle - Update Project Dates, moves the Project dates). Runs as the last approver. Safe to retry: a contract that already has the renewal dates
+# is left as it is.
+start = frappe.utils.getdate(task_data.get("renewal_start_date"))
+end = frappe.utils.getdate(task_data.get("renewal_end_date"))
+contract = frappe.get_doc("Contracts", context_docname)
+
+if (frappe.utils.getdate(contract.start_date), frappe.utils.getdate(contract.end_date)) != (start, end):
+	result["renewal_old_start_date"] = str(contract.start_date)
+	result["renewal_old_end_date"] = str(contract.end_date)
+	contract.append("contract_date", {"contract_start_date": contract.start_date, "contract_end_date": contract.end_date})
+	contract.start_date, contract.end_date = start, end
+	contract.save()
+""",
+	"Extend Contract Renewal Schedules": """# After Set Active: one long job makes the project's post schedules for the renewed period. The job
+# is the extend_contract_schedules rule of the Contract Auto-renewal Lifecycle script, so both
+# renewals build schedules the same way. Employee schedules are not copied here (COPY_EMPLOYEES):
+# the approver who runs this step has no create right on Employee Schedule, and an Inactive
+# contract's employees have moved on. Stops loudly when the rule script is missing.
+RULES = "Renew Due Auto-renewal Contracts"
+COPY_EMPLOYEES = False
+
+if not frappe.db.exists("Server Script", RULES):
+	frappe.throw(_("The Server Script {0} is missing. Import the Contract Auto-renewal Lifecycle configuration and retry.").format(RULES))
+
+frappe.enqueue(
+	"one_fm.one_fm.processa_rules.run_rule",
+	queue="long",
+	timeout=6000,
+	job_id="Contract renewal schedules " + context_docname,
+	deduplicate=True,
+	script_name=RULES,
+	function="extend_contract_schedules",
+	contract=context_docname,
+	old_start=task_data.get("renewal_old_start_date"),
+	old_end=task_data.get("renewal_old_end_date"),
+	copy_employees=COPY_EMPLOYEES,
+)
+""",
+	"Send Contract Renewal Reminders": r"""# Contract renewal reminders (the old send_contract_reminders job, version-15 copy).
+# Every Active contract whose Contract End Internal Notification Date is today gets its own email,
+# so each renewal can be followed on its own. To: the first Notify Contract Expiry User on ONEFM
+# General Setting; CC: the other users there plus the Contract Notification CC mailboxes.
+# Nothing is sent when no user is set, or when scheduler emails are switched off on ONEFM General
+# Setting. A contract that fails is logged and the rest are sent; a failure before any email
+# raises, so the run shows as Errored instead of passing silently.
+
+
+def notification_cc():
+	# Comma, semicolon or newline separated mailboxes on ONEFM General Setting > Contract Notification CC.
+	if not frappe.get_meta("ONEFM General Setting").has_field("contract_notification_cc"):
+		return []
+	raw = frappe.db.get_single_value("ONEFM General Setting", "contract_notification_cc") or ""
+	emails = []
+	for part in raw.replace("\n", ",").replace(";", ",").split(","):
+		email = part.strip()
+		if email and email not in emails:
+			emails.append(email)
+	return emails
+
+
+def send_contract_reminders():
+	from one_fm.processor import sendemail
+	from one_fm.utils import get_field_with_label
+
+	contracts = frappe.get_all(
+		"Contracts",
+		{"contract_end_internal_notification_date": frappe.utils.getdate(), "workflow_state": "Active"},
+		[
+			"contract_end_internal_notification", "contract_end_internal_notification_date",
+			"contract_termination_decision_period", "contract_termination_decision_period_date",
+			"name", "start_date", "end_date", "duration", "client", "contract",
+		],
+	)
+	users = list(set(frappe.get_all(
+		"Action User", {"parent": "ONEFM General Setting", "parenttype": "ONEFM General Setting"}, pluck="user"
+	)))
+	if not users or not contracts:
+		return []
+
+	cc = users[1:]
+	for email in notification_cc():
+		if email not in cc and email != users[0]:
+			cc.append(email)
+
+	def label(fieldname, value):
+		return get_field_with_label("Contracts", fieldname, value)
+
+	def date_str(value):
+		return frappe.utils.get_date_str(value) if value else None
+
+	sent = []
+	for c in contracts:
+		try:
+			context = {"contracts_list": [{
+				"project": c.client,
+				"contract_end_internal_notif_period": label("contract_end_internal_notification", c.contract_end_internal_notification),
+				"start_date": date_str(c.start_date),
+				"contract_end_internal_notif_date": label("contract_end_internal_notification_date", date_str(c.contract_end_internal_notification_date)),
+				"contract_termination_decision_period": label("contract_termination_decision_period", c.contract_termination_decision_period),
+				"contract_termination_decision_date": label("contract_termination_decision_period_date", date_str(c.contract_termination_decision_period_date)),
+				"end_date": date_str(c.end_date),
+				"duration": c.duration,
+				"document_id": c.name,
+				"link": frappe.utils.get_url_to_form("Contracts", c.name),
+				"attachment": frappe.utils.get_url(c.contract) if c.contract else None,
+			}]}
+			sendemail(
+				recipients=[users[0]],
+				cc=cc or None,
+				subject="Contract Internal Notification Period for Expiring Contracts — {0}".format(c.name),
+				content=frappe.render_template("one_fm/templates/emails/contracts_reminder.html", context=context),
+				is_scheduler_email=True,
+				expose_recipients="header",
+			)
+			sent.append(c.name)
+		except Exception:
+			frappe.log_error(message=frappe.get_traceback(), title="Contract Reminder Error: {0}".format(c.name))
+	return sent
+
+
+if bpmn_id:
+	result["reminded"] = send_contract_reminders()
+""",
 }
 
 
@@ -2482,3 +2661,120 @@ class TestRenewDueAutoRenewalContracts(FrappeTestCase):
 
 		for name in ("auto_renew_contracts", "renew_contracts_by_termination_date", "prepare_employee_schedules"):
 			self.assertFalse(hasattr(contracts, name), name)
+
+
+class TestValidateContractRenewalDates(FrappeTestCase):
+	def validate(self, start="2027-01-01", end="2027-12-31", state="Inactive", overlapping=()):
+		timeline = MagicMock()
+		with patch("frappe.get_all", return_value=list(overlapping)), patch("frappe.msgprint") as msgprint, \
+				patch("frappe.get_doc", return_value=timeline):
+			result = run("Validate Contract Renewal Dates", frappe._dict(name="K", project="P", workflow_state=state),
+				task_data={"renewal_start_date": start, "renewal_end_date": end, "renewal_requested_by": "s@example.com"})
+		return result["renewal_dates_valid"], msgprint, timeline
+
+	def test_refused_requests(self):
+		for kwargs in ({"start": None}, {"end": "2026-12-31"}, {"state": "Draft"}, {"overlapping": ["K-OTHER"]}):
+			valid, msgprint, timeline = self.validate(**kwargs)
+			self.assertFalse(valid, kwargs)
+			msgprint.assert_called_once()
+			timeline.add_comment.assert_not_called()
+
+	def test_a_valid_request_is_written_to_the_timeline(self):
+		valid, msgprint, timeline = self.validate(state="Active")
+		self.assertTrue(valid)
+		msgprint.assert_not_called()
+		timeline.add_comment.assert_called_once()
+
+
+class TestAssignContractRenewalStep(FrappeTestCase):
+	def test_each_step_goes_to_its_role(self):
+		for shape, role in (("as_finance_approve", "Finance Manager"), ("as_legal_review", "Legal Manager"),
+				("as_finance_review", "Finance Manager"), ("as_operations_review", "Operation Admin")):
+			self.assertEqual(run("Assign Contract Renewal Step", bpmn_id=shape), {"assigned_user": "", "assigned_role": role})
+
+
+class TestApplyContractRenewalDates(FrappeTestCase):
+	def apply(self, start_date, end_date):
+		contract = MagicMock(start_date=start_date, end_date=end_date)
+		with patch("frappe.get_doc", return_value=contract):
+			result = run("Apply Contract Renewal Dates", frappe._dict(name="K"),
+				task_data={"renewal_start_date": "2027-01-01", "renewal_end_date": "2027-12-31"})
+		return contract, result
+
+	def test_keeps_the_old_dates_as_a_row_and_saves_the_new_ones(self):
+		contract, result = self.apply("2026-01-01", "2026-12-31")
+		contract.append.assert_called_once_with("contract_date", {"contract_start_date": "2026-01-01", "contract_end_date": "2026-12-31"})
+		self.assertEqual((str(contract.start_date), str(contract.end_date)), ("2027-01-01", "2027-12-31"))
+		contract.save.assert_called_once()
+		self.assertEqual((result["renewal_old_start_date"], result["renewal_old_end_date"]), ("2026-01-01", "2026-12-31"))
+
+	def test_a_second_run_changes_nothing(self):
+		contract, result = self.apply("2027-01-01", "2027-12-31")
+		contract.append.assert_not_called()
+		contract.save.assert_not_called()
+		self.assertEqual(result, {})
+
+
+class TestExtendContractRenewalSchedules(FrappeTestCase):
+	def extend(self, script_exists):
+		with patch("frappe.db.exists", return_value=script_exists), patch("frappe.enqueue") as enqueue:
+			run("Extend Contract Renewal Schedules", frappe._dict(name="K"),
+				task_data={"renewal_old_start_date": "2026-01-01", "renewal_old_end_date": "2026-12-31"})
+		return enqueue
+
+	def test_stops_when_the_auto_renewal_script_is_missing(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.extend(False)
+
+	def test_queues_the_shared_rule_without_employee_schedules(self):
+		enqueue = self.extend(True)
+		self.assertEqual(enqueue.call_args.args[0], "one_fm.one_fm.processa_rules.run_rule")
+		kwargs = enqueue.call_args.kwargs
+		self.assertEqual((kwargs["script_name"], kwargs["function"]), ("Renew Due Auto-renewal Contracts", "extend_contract_schedules"))
+		self.assertEqual((kwargs["contract"], kwargs["copy_employees"]), ("K", False))
+
+
+class TestSendContractRenewalReminders(FrappeTestCase):
+	def send(self, users, contracts, cc=(), fail=()):
+		rules = load("Send Contract Renewal Reminders")
+		rules["notification_cc"] = lambda: list(cc)
+
+		def get_all(doctype, *args, **kwargs):
+			return users if doctype == "Action User" else contracts
+
+		def sendemail(**kwargs):
+			if any(name in kwargs["subject"] for name in fail):
+				raise Exception("SMTP")
+
+		with patch("frappe.get_all", side_effect=get_all), patch("frappe.render_template", return_value="body"), \
+				patch("one_fm.utils.get_field_with_label", return_value=""), \
+				patch("one_fm.processor.sendemail", side_effect=sendemail) as mail, patch("frappe.log_error") as log:
+			sent = rules["send_contract_reminders"]()
+		return sent, mail, log
+
+	def contract(self, name):
+		return frappe._dict(name=name, client="C", start_date="2026-01-01", end_date="2026-12-31", contract=None)
+
+	def test_one_email_per_contract_with_the_other_users_and_the_cc_field_in_cc(self):
+		sent, mail, _ = self.send(["a@example.com", "b@example.com"], [self.contract("K1"), self.contract("K2")], cc=["finance@example.com"])
+		self.assertEqual(sent, ["K1", "K2"])
+		self.assertEqual(mail.call_count, 2)
+		kwargs = mail.call_args.kwargs
+		self.assertEqual(len(kwargs["recipients"]), 1)
+		self.assertEqual(set(kwargs["recipients"] + kwargs["cc"]), {"a@example.com", "b@example.com", "finance@example.com"})
+		self.assertIn("K2", kwargs["subject"])
+
+	def test_nothing_is_sent_without_users(self):
+		sent, mail, _ = self.send([], [self.contract("K1")])
+		self.assertEqual(sent, [])
+		mail.assert_not_called()
+
+	def test_a_failing_contract_is_logged_and_the_rest_are_sent(self):
+		sent, mail, log = self.send(["a@example.com"], [self.contract("K1"), self.contract("K2")], fail=("K1",))
+		self.assertEqual(sent, ["K2"])
+		log.assert_called_once()
+
+	def test_notification_cc_splits_the_setting(self):
+		with patch("frappe.db.get_single_value", return_value="x@example.com; y@example.com\nx@example.com"), \
+				patch("frappe.get_meta", return_value=MagicMock(has_field=MagicMock(return_value=True))):
+			self.assertEqual(load("Send Contract Renewal Reminders")["notification_cc"](), ["x@example.com", "y@example.com"])
