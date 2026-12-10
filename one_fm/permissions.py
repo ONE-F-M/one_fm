@@ -6,6 +6,7 @@ import frappe.desk.form.meta
 import frappe.share
 import frappe.utils
 from frappe import _, _dict
+from frappe.core.doctype.user_permission.user_permission import get_user_permissions as core_get_user_permissions
 from frappe.desk.form.document_follow import is_document_followed
 from frappe.model.utils import is_virtual_doctype
 from frappe.model.utils.user_settings import get_user_settings
@@ -64,71 +65,17 @@ def get_employee_doc(user):
 
 
 
-@frappe.whitelist()
 def get_custom_user_permissions(user=None):
-	"""Get all users permissions for the user as a dict of doctype"""
-	# if this is called from client-side,
-	# user can access only his/her user permissions
-	if frappe.request and frappe.local.form_dict.cmd == "get_user_permissions":
-		user = frappe.session.user
+	"""Core user permissions plus the employees from extend_user_permission when that setting is on."""
+	out = core_get_user_permissions(user)
+	employees = out.get("Employee")
+	if not employees or not frappe.db.get_single_value("ONEFM General Setting", "extend_user_permissions"):
+		return out
 
-	if not user:
-		user = frappe.session.user
-
-	if not user or user in ("Administrator", "Guest"):
-		return {}
-
-	cached_user_permissions = frappe.cache().hget("user_permissions", user)
-	 	 
-	if cached_user_permissions is not None:
-		return cached_user_permissions
-
-	out = {}
-
-	def add_doc_to_perm(perm, doc_name, is_default):
-		# group rules for each type
-		# for example if allow is "Customer", then build all allowed customers
-		# in a list
-		if not out.get(perm.allow):
-			out[perm.allow] = []
-
-		out[perm.allow].append(
-			frappe._dict(
-				{"doc": doc_name, "applicable_for": perm.get("applicable_for"), "is_default": is_default}
-			)
-		)
-
-	try:
-		for perm in frappe.get_all(
-			"User Permission",
-			fields=["allow", "for_value", "applicable_for", "is_default", "hide_descendants"],
-			filters=dict(user=user),
-		):
-
-			meta = frappe.get_meta(perm.allow)
-			add_doc_to_perm(perm, perm.for_value, perm.is_default)
-
-			if meta.is_nested_set() and not perm.hide_descendants:
-				decendants = frappe.db.get_descendants(perm.allow, perm.for_value)
-				for doc in decendants:
-					add_doc_to_perm(perm, doc, False)
-
-
-		out = frappe._dict(out)
-		if frappe.get_single("ONEFM General Setting").extend_user_permissions:
-			data = extend_user_permission(user)
-			if out.get("Employee"):
-				if data:
-					for each in data:
-						out['Employee'].append({'doc':each,'applicable_for':None,'is_default':0})
-		frappe.cache().hset("user_permissions", user, out)
-		
-	except frappe.db.SQLError as e:
-		if frappe.db.is_table_missing(e):
-			# called from patch
-			pass
-	
-    
+	allowed = {d["doc"] for d in employees}
+	for employee in extend_user_permission(user or frappe.session.user):
+		if employee not in allowed:
+			employees.append(_dict(doc=employee, applicable_for=None, is_default=0, hide_descendants=0))
 	return out
 
 

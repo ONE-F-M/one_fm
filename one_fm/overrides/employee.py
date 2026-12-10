@@ -58,6 +58,16 @@ class EmployeeOverride(EmployeeMaster):
         self.validate_relieving_date()
         self.validate_subcontractor_name()
 
+    def validate_reports_to(self):
+        if self.reports_to == self.name and self.designation != "General Manager":
+            frappe.throw(_("Employee cannot report to himself."))
+
+    def update_nsm_model(self):
+        # The General Manager may report to himself, which the tree loop check rejects
+        if self.reports_to == self.name:
+            return
+        super().update_nsm_model()
+
     def toggle_auto_attendance(self):
         try:
             if not self.is_new():

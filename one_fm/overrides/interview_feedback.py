@@ -16,6 +16,10 @@ class InterviewFeedbackOverride(InterviewFeedback):
 
         self.average_rating = flt((skill_assessment_avg + interview_assessment_avg) / divisor) / 5
     
+    def validate_interviewer(self):
+        if frappe.session.user != "Guest":
+            super().validate_interviewer()
+
     def before_save(self):
         if hasattr(super(), "before_save"):
             super().before_save()

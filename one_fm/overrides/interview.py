@@ -1,39 +1,9 @@
 import frappe
 from frappe import _
 import json
-from frappe.utils import get_link_to_form
 from hrms.hr.doctype.interview.interview import Interview
 from one_fm.templates.pages.applicant_docs import send_applicant_doc_magic_link
 
-def validate_interview_overlap(self):
-    interviewers = [entry.interviewer for entry in self.interview_details] or [""]
-
-    Interview = frappe.qb.DocType("Interview")
-    Detail = frappe.qb.DocType("Interview Detail")
-
-    query = (
-        frappe.qb.from_(Interview)
-        .join(Detail).on(Detail.parent == Interview.name)
-        .select(Interview.name)
-        .where(Interview.scheduled_on == self.scheduled_on)
-        .where(Interview.name != self.name)
-        .where(Interview.docstatus != 2)
-        .where(Interview.job_applicant == self.job_applicant)
-        .where(Detail.interviewer.isin(interviewers))
-        .where(
-            ((Interview.from_time < self.from_time) & (Interview.to_time > self.to_time))
-            | ((Interview.from_time > self.from_time) & (Interview.to_time < self.to_time))
-            | (Interview.from_time == self.from_time)
-        )
-    )
-
-    overlaps = query.run()
-
-    if overlaps:
-        overlapping_details = _("Interview overlaps with {0}").format(
-            get_link_to_form("Interview", overlaps[0][0])
-        )
-        frappe.throw(overlapping_details, title=_("Overlap"))
 
 def update_interview_rounds_in_job_applicant(doc, method):
     if doc.get('interview_round_child_ref'):

@@ -10,24 +10,15 @@ from frappe import _
 from frappe.model.workflow import get_workflow_name
 import frappe.utils
 from six import string_types
-from frappe.workflow.doctype.workflow_action.workflow_action import get_doc_workflow_state
 from frappe.desk.reportview import get_match_cond, get_filters_cond
 from frappe.model.workflow import is_transition_condition_satisfied
+from frappe.workflow.doctype.workflow_action.workflow_action import get_state_optional_field_value
 
 
 class WorkflowStateError(frappe.ValidationError): pass
 class WorkflowTransitionError(frappe.ValidationError): pass
 class WorkflowPermissionError(frappe.ValidationError): pass
 
-
-def is_workflow_action_already_created_(doc):
-	return frappe.db.exists({
-		'doctype': 'Workflow Action',
-		'reference_doctype': doc.get('doctype'),
-		'reference_name': doc.get('name'),
-		'workflow_state': get_doc_workflow_state(doc),
-		'status':'Open'
-	})
 
 @frappe.whitelist()
 def get_transitions(doc, workflow=None, user=None):
@@ -215,45 +206,6 @@ def has_approval_access(user, doc, transition):
 		or transition.get('allow_self_approval')
 		or user != doc.owner)
 
-def filter_allowed_users(users, doc, transition):
-	"""Filters list of users by checking if user has access to doc and
-	if the user satisfies 'workflow transision self approval' condition
-	"""
-	send_email_alert = frappe.db.get_value(transition.parenttype, transition.parent, 'send_email_alert')
-
-	from frappe.permissions import has_permission
-	filtered_users = []
-
-	if transition.condition:
-		# if condition, evaluate
-		# access to frappe.db.get_value and frappe.db.get_list
-		success = safe_eval(transition.condition,
-			dict(frappe = frappe._dict(
-				db = frappe._dict(get_value = frappe.db.get_value, get_list=frappe.db.get_list),
-				session = frappe.session
-			)),
-			dict(doc = doc))
-		if not success:
-			return filtered_users
-	if send_email_alert:
-		users = get_specific_user(transition, doc)
-	else:
-		users=[]
-
-	doc_history = get_doc_history(doc, transition) if users else None
-	for user in users:
-		if user in doc_history and can_skip(transition):
-			skip_to_next_workflow_transition(doc, transition)
-			return []
-
-		if has_approval_access(user, doc, transition):
-			if has_permission(doctype=doc, user=user):
-				filtered_users.append(user)
-			else:
-				frappe.share.add(doc.doctype, doc.name, user=user, write=1)
-				filtered_users.append(user)
-
-	return filtered_users
 
 def get_next_possible_transitions(workflow_name, state, doc=None):
 	filters = [
@@ -265,6 +217,8 @@ def get_next_possible_transitions(workflow_name, state, doc=None):
 	valid_transitions = []
 	seen_actions = set()
 	for transition in transitions:
+		if get_state_optional_field_value(workflow_name, transition.next_state):
+			continue
 		if isinstance(doc, dict):
 			doc_obj = frappe.get_doc(doc)
 		else:
@@ -449,7 +403,7 @@ def export_query():
 
 
 @frappe.whitelist(allow_guest=True)
-def confirm_action(doctype, docname, user, action):
+def confirm_action(doctype: str, docname: str | int, user: str, action: str):
 	if not frappe.utils.verified_command.verify_request():
 		return
 

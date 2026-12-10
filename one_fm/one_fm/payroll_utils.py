@@ -9,11 +9,9 @@ from frappe.utils.user import get_users_with_role
 from frappe.utils import (
     getdate,
     today,
-    get_url,
-    flt
+    get_url
 )
 import datetime
-from hrms.payroll.doctype.salary_slip.salary_slip import get_salary_component_data
 
 @frappe.whitelist()
 def get_wage_for_employee_incentive(employee, rewarded_by, on_date=False):
@@ -172,29 +170,3 @@ def update_payroll_entry_details(salary_slip):
 				'employee': salary_slip.employee,
 			}
 		)
-
-@frappe.whitelist()
-def add_tax_components(doc):
-    # Calculate variable_based_on_taxable_salary after all components updated in salary slip
-    tax_components, other_deduction_components = [], []
-    salary_structure = frappe.get_doc("Salary Structure",doc.salary_structure)
-    
-    if salary_structure.get("deductions"):
-        for d in salary_structure.get("deductions"):
-            if d.variable_based_on_taxable_salary == 1 and not d.formula and not flt(d.amount):
-                tax_components.append(d.salary_component)
-            else:
-                other_deduction_components.append(d.salary_component)
-        if not tax_components:
-            tax_components = [
-                d.name
-                for d in frappe.get_all("Salary Component", filters={"variable_based_on_taxable_salary": 1})
-                if d.name not in other_deduction_components
-            ]   
-    
-        doc.component_based_veriable_tax = {}
-        for d in tax_components:
-            doc.component_based_veriable_tax.setdefault(d, {})
-            tax_amount = doc.calculate_variable_based_on_taxable_salary(d)
-            tax_row = get_salary_component_data(d)
-            doc.update_component_row(tax_row, tax_amount, "deductions")
