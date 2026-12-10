@@ -825,14 +825,291 @@ elif bpmn_id:
 	)
 	result["queued"] = True
 """,
+	"Contract Lifecycle - Assign Process Task User": """# Gives the next user task to the Process Task user that the retired Contracts Assignment Rules
+# ("Based on Process Task", process Others, ERP document Contracts) assigned. With no active
+# Process Task the task goes to everyone in the role.
+PROCESS_TASKS = {
+	"sc_assign_sales": ("Assigning Sales Manager", "Sales Manager"),
+	"sc_assign_legal": ("Assigning Legal Manager", "Legal Manager"),
+	"sc_assign_finance": ("Assigning Finance Manager", "Finance Manager"),
+	"sc_assign_ops": ("Assigning Operations Admin", "Operation Admin"),
+}
+
+if bpmn_id:
+	task, role = PROCESS_TASKS[bpmn_id]
+	user = frappe.db.get_value(
+		"Process Task",
+		{"erp_document": "Contracts", "process_name": "Others", "task": task, "is_active": 1},
+		"employee_user",
+	)
+	result["assigned_user"] = user or ""
+	result["assigned_role"] = "" if user else role
+""",
+	"Contract Lifecycle - Validate Contract Data": """# Contract checks. Contracts.validate() calls contract_errors() on every save, so these rules refuse
+# the save. In a map the same rules run as a gate before the contract leaves Draft, leaves Finance
+# review or becomes Active; the gate never throws, it sets contract_valid and the map loops back.
+DAYS_OFF_LIMIT = {"Weekly": 6, "Monthly": 29}
+
+
+def contract_errors(contract, leaving_draft=False, need_items=False):
+	errors = []
+	state = contract.get("workflow_state")
+	if not (contract.get("client") and contract.get("project")):
+		errors.append(_("You have to fill Client and Project Before Saving a Contract."))
+	if leaving_draft or (state and state != "Draft"):
+		missing = []
+		if not contract.get("start_date"):
+			missing.append(_("Contract Start Date"))
+		if not contract.get("end_date"):
+			missing.append(_("Contract End Date"))
+		if missing:
+			errors.append(
+				_("Cannot move this contract out of Draft. Please fill the following field(s) first: {0}").format(
+					", ".join(missing)
+				)
+			)
+
+	start, end = contract.get("start_date"), contract.get("end_date")
+	if start and end and frappe.utils.getdate(end) < frappe.utils.getdate(start):
+		errors.append(
+			_("Contract End Date ({0}) cannot be before Contract Start Date ({1}).").format(
+				frappe.format(end, {"fieldtype": "Date"}), frappe.format(start, {"fieldtype": "Date"})
+			)
+		)
+
+	if not contract.get("items"):
+		if state == "Submit to Operations Admin":
+			errors.append(_("No Contract Items found. Please add items before submitting to Operations Admin."))
+		elif need_items or state == "Active":
+			errors.append(_("At least one Contract Item is required to set the contract as Active."))
+
+	for row in contract.get("contract_items_operation") or []:
+		limit = DAYS_OFF_LIMIT.get(row.days_off_category)
+		if limit is not None and (row.no_of_days_off or 0) > limit:
+			errors.append(
+				_("Contract Items Operation Row {0} - {1}, not able to set No of Days off greater than {2}!").format(
+					row.idx, row.days_off_category, limit
+				)
+			)
+		if row.is_daily_operation_handled_by_us == "No" and row.off_type == "Full Month":
+			errors.append(
+				_("Contract Items Operation Row {0} - Error: If Daily Operations are not handled by us, the Off Type must be set to 'Days Off'.").format(
+					row.idx
+				)
+			)
+	return errors
+
+
+if bpmn_id:
+	# After Fill Contract Details items are needed only on the direct activation path.
+	need_items = task_data.get("action") == "Activate" if bpmn_id == "task_validate" else True
+	errors = contract_errors(doc, leaving_draft=True, need_items=need_items)
+	result["contract_valid"] = not errors
+	if errors:
+		message = "<br>".join(errors)
+		doc.add_comment("Comment", message)
+		frappe.msgprint(message, title=_("Contract Not Ready"), indicator="orange")
+""",
+	"Contract Lifecycle - Calculate Contract Dates": """# Contract Termination Decision Period Date = Contract End Date minus the Termination Decision Period
+# (months). Contract End Internal Notification Date = that date minus the Internal Notification period
+# (months). Either is cleared when its period is empty. Contracts.validate runs calculate_contract_dates()
+# on every save; the map step recalculates before Set Active.
+
+
+def calculate_contract_dates(contract):
+	decision_date = None
+	if contract.get("contract_termination_decision_period"):
+		decision_date = frappe.utils.add_months(
+			frappe.utils.getdate(contract.end_date), -int(contract.contract_termination_decision_period)
+		)
+	notification_date = None
+	if contract.get("contract_end_internal_notification") and decision_date:
+		notification_date = frappe.utils.add_months(
+			frappe.utils.getdate(decision_date), -int(contract.contract_end_internal_notification)
+		)
+	contract.contract_termination_decision_period_date = decision_date
+	contract.contract_end_internal_notification_date = notification_date
+	return decision_date, notification_date
+
+
+if bpmn_id:
+	contract = frappe.get_doc("Contracts", doc.name)
+	before = (contract.contract_termination_decision_period_date, contract.contract_end_internal_notification_date)
+	after = calculate_contract_dates(contract)
+	if [frappe.utils.getdate(d) if d else None for d in before] != list(after):
+		frappe.db.set_value("Contracts", doc.name, {
+			"contract_termination_decision_period_date": after[0],
+			"contract_end_internal_notification_date": after[1],
+		}, update_modified=False)
+""",
+	"Contract Lifecycle - Update Project Dates": """# The Project's Expected Start and End Dates follow the contract dates (was
+# Contracts.update_project_start_end_date, run on every save). Runs in every map where the contract
+# dates are set: Creation and Modification before Set Active, Inactivation after the end date is
+# applied, Renewal after the new dates; the Auto-renewal script calls update_project_dates().
+# Writes only when the Project dates differ. An end date before the start date is logged and skipped,
+# because this write bypasses Project validation.
+
+
+def update_project_dates(contract):
+	if not (contract.get("project") and contract.get("start_date") and contract.get("end_date")):
+		return False
+	start, end = frappe.utils.getdate(contract.start_date), frappe.utils.getdate(contract.end_date)
+	if end < start:
+		frappe.log_error(
+			title="Contract to Project date sync skipped",
+			message="Contract {0} has end_date {1} before start_date {2}; Project {3} was not updated.".format(
+				contract.name, end, start, contract.project
+			),
+		)
+		return False
+	current = frappe.db.get_value("Project", contract.project, ["expected_start_date", "expected_end_date"], as_dict=True)
+	if current and current.expected_start_date and current.expected_end_date and (
+		frappe.utils.getdate(current.expected_start_date), frappe.utils.getdate(current.expected_end_date)
+	) == (start, end):
+		return False
+	frappe.db.set_value("Project", contract.project, {"expected_start_date": start, "expected_end_date": end})
+	return True
+
+
+if bpmn_id:
+	# Earlier steps write with db.set_value, so read the saved contract.
+	result["project_dates_updated"] = update_project_dates(frappe.get_doc("Contracts", doc.name))
+""",
+	"Contract Creation - Post Return Comment": """# After a Return action (was post_return_comment, which the form called before a Workflow return): posts
+# the Return Reason typed on the form as a comment that tags the Process Task user of the role the
+# contract goes back to, then clears the field. Never blocks the return.
+TARGETS = {
+	"Return to Sales Manager": "Assigning Sales Manager",
+	"Return to Legal Manager": "Assigning Legal Manager",
+	"Return to Finance Manager": "Assigning Finance Manager",
+}
+
+action = task_data.get("action") or ""
+reason = (doc.get("return_reason") or "").strip()
+target = frappe.db.get_value(
+	"Process Task",
+	{"erp_document": "Contracts", "task": TARGETS.get(action), "process_name": "Others"},
+	["employee_user", "employee_name"],
+	as_dict=True,
+)
+mention = ""
+if target and target.employee_user:
+	mention = (
+		'<span class="mention" data-id="{0}" data-value="{1}" data-denotation-char="@" data-is-group="false">'
+		'<span><span class="ql-mention-denotation-char">@</span>{1}</span></span>, '
+	).format(target.employee_user, target.employee_name)
+text = frappe.utils.escape_html(reason) if reason else _("{0} (no reason given).").format(action)
+doc.add_comment("Comment", mention + text)
+if reason:
+	frappe.db.set_value("Contracts", doc.name, "return_reason", "", update_modified=False)
+""",
+	"Contract Lifecycle - Sync Item Prices": """# Creates or updates one Item Price per Contract Item group (item, UOM, currency, gender, shift hours,
+# days off) in Standard Selling for the client, and links each row to it (was Contracts.sync_item_prices,
+# run on every save). The insert or update itself goes through save_item_price, which only writes.
+from one_fm.api.doc_methods.item_price import save_item_price
+
+PRICE_LIST = "Standard Selling"
+DEFAULT_CURRENCY = "KWD"
+
+
+def variant_attributes(item_code):
+	values = {"Gender": None, "Working Hours": None}
+	for row in frappe.get_all(
+		"Item Variant Attribute",
+		filters={"parent": item_code, "attribute": ["in", list(values)]},
+		fields=["attribute", "attribute_value"],
+	):
+		values[row.attribute] = row.attribute_value
+	return values["Gender"], values["Working Hours"] or 0
+
+
+groups = {}
+for row in doc.items or []:
+	if not row.item_code:
+		continue
+	gender, shift_hours = variant_attributes(row.item_code)
+	days_off = row.get("days_off") or 0
+	uom = row.uom or frappe.db.get_value("Item", row.item_code, "stock_uom")
+	key = (row.item_code, uom, doc.currency_ or DEFAULT_CURRENCY, gender, shift_hours, days_off)
+	group = groups.setdefault(key, {"rate": row.rate, "rows": []})
+	group["rate"] = row.rate  # the last row's rate wins, as before
+	group["rows"].append(row)
+
+failed = []
+for (item_code, uom, currency, gender, shift_hours, days_off), group in groups.items():
+	filters = {"item_code": item_code, "price_list": PRICE_LIST, "customer": doc.client, "uom": uom, "currency": currency}
+	if gender:
+		filters["gender"] = gender
+	if shift_hours:
+		filters["shift_hours"] = shift_hours
+	if days_off and str(days_off) != "0":
+		filters["days_off"] = days_off
+	filters = {k: v for k, v in filters.items() if v not in (None, "")}
+
+	name = frappe.db.get_value("Item Price", filters, "name")
+	if name:
+		if frappe.utils.flt(frappe.db.get_value("Item Price", name, "price_list_rate")) != frappe.utils.flt(group["rate"]):
+			save_item_price({"price_list_rate": group["rate"]}, name)
+	else:
+		name = save_item_price({
+			"item_code": item_code, "price_list": PRICE_LIST, "customer": doc.client, "uom": uom,
+			"currency": currency, "price_list_rate": group["rate"], "gender": gender,
+			"shift_hours": shift_hours, "days_off": days_off, "valid_from": frappe.utils.today(), "selling": 1,
+		})
+		if not name:
+			# A duplicate the lookup above missed: reuse the closest match.
+			fallback = {"item_code": item_code, "price_list": PRICE_LIST, "customer": doc.client}
+			if uom:
+				fallback["uom"] = uom
+			if currency:
+				fallback["currency"] = currency
+			name = frappe.db.get_value("Item Price", fallback, "name")
+	if not name:
+		failed.append(item_code)
+		continue
+	for row in group["rows"]:
+		if row.item_price != name:
+			frappe.db.set_value("Contract Item", row.name, "item_price", name, update_modified=False)
+
+if failed:
+	frappe.log_error(
+		title="Item Price Sync: no Item Price",
+		message=f"Contract {doc.name}: no Item Price could be created or found for {', '.join(failed)}.",
+	)
+result["item_price_sync_failed"] = failed
+""",
+	"Contract Lifecycle - Create Post Schedules": """# Queues Post Schedules for the project's active posts of the contract's service items, from today to
+# the contract end date, through the Operations Post helper (dates that already have one are skipped).
+from one_fm.operations.doctype.operations_post.operations_post import create_new_schedule_for_project
+
+if doc.project:
+	create_new_schedule_for_project(doc.project)
+""",
 }
 
 
 def load(script_name):
 	"""The functions the script defines, loaded the way processa_rules.site_rules does: no map step."""
-	namespace = {"frappe": frappe, "doc": frappe._dict(), "task_data": {}, "result": {}, "bpmn_id": ""}
+	namespace = {"frappe": frappe, "_": frappe._, "doc": frappe._dict(), "task_data": {}, "result": {}, "bpmn_id": "",
+		"context_doctype": "", "context_docname": ""}
 	exec(SCRIPTS[script_name], namespace)
 	return namespace
+
+
+def run(script_name, doc=None, bpmn_id="step", task_data=None):
+	"""Run the script as a map step and return its result."""
+	doc = doc if doc is not None else frappe._dict()
+	namespace = {"frappe": frappe, "_": frappe._, "doc": doc, "task_data": task_data or {}, "result": {},
+		"bpmn_id": bpmn_id, "context_doctype": "Contracts", "context_docname": doc.get("name")}
+	exec(SCRIPTS[script_name], namespace)
+	return namespace["result"]
+
+
+def fake_doc(**fields):
+	"""A context doc whose comments are recorded."""
+	doc = frappe._dict(fields)
+	doc.add_comment = MagicMock()
+	return doc
 
 
 class TestSiteScripts(FrappeTestCase):
@@ -843,8 +1120,9 @@ class TestSiteScripts(FrappeTestCase):
 				continue
 			self.assertEqual(saved.strip(), body.strip(), name)
 
-	def test_the_script_never_asks_the_validator_for_ignore_permissions(self):
-		self.assertNotIn("ignore_permissions", SCRIPTS["Generate Due Contract Invoices"])
+	def test_the_scripts_never_ask_the_validator_for_ignore_permissions(self):
+		for name, body in SCRIPTS.items():
+			self.assertNotIn("ignore_permissions", body, name)
 
 
 from frappe.utils import getdate
@@ -1098,3 +1376,252 @@ class TestGeneratorSavesOnce(FrappeTestCase):
 
 		with open(os.path.join(os.path.dirname(__file__), "contracts.py")) as f:
 			self.assertNotIn("sales_invoice_doc.save()", f.read())
+
+
+class TestCalculateContractDates(FrappeTestCase):
+	def calculate(self, **fields):
+		contract = frappe._dict(fields)
+		load("Contract Lifecycle - Calculate Contract Dates")["calculate_contract_dates"](contract)
+		return contract
+
+	def test_decision_and_notification_dates_count_back_from_the_end_date(self):
+		contract = self.calculate(end_date="2027-12-31", contract_termination_decision_period=3, contract_end_internal_notification=1)
+		self.assertEqual(str(contract.contract_termination_decision_period_date), "2027-09-30")
+		self.assertEqual(str(contract.contract_end_internal_notification_date), "2027-08-30")
+
+	def test_empty_periods_clear_the_dates(self):
+		contract = self.calculate(
+			end_date="2027-12-31", contract_termination_decision_period_date="2027-01-01",
+			contract_end_internal_notification_date="2026-12-01",
+		)
+		self.assertIsNone(contract.contract_termination_decision_period_date)
+		self.assertIsNone(contract.contract_end_internal_notification_date)
+
+	def test_the_map_step_writes_only_a_change(self):
+		saved = frappe._dict(end_date="2027-12-31", contract_termination_decision_period=3, contract_end_internal_notification=1,
+			contract_termination_decision_period_date=getdate("2027-09-30"), contract_end_internal_notification_date=getdate("2027-08-30"))
+		with patch("frappe.get_doc", return_value=saved), patch("frappe.db.set_value") as set_value:
+			run("Contract Lifecycle - Calculate Contract Dates", frappe._dict(name="K"))
+		set_value.assert_not_called()
+		saved.contract_termination_decision_period = 2
+		with patch("frappe.get_doc", return_value=saved), patch("frappe.db.set_value") as set_value:
+			run("Contract Lifecycle - Calculate Contract Dates", frappe._dict(name="K"))
+		set_value.assert_called_once()
+
+
+class TestValidateContractData(FrappeTestCase):
+	def errors(self, **fields):
+		contract = frappe._dict({"client": "C", "project": "P", "start_date": "2027-01-01", "end_date": "2027-12-31",
+			"workflow_state": "Draft", "items": [frappe._dict(item_code="I")], **fields})
+		return load("Contract Lifecycle - Validate Contract Data")["contract_errors"](contract)
+
+	def operations_row(self, **fields):
+		return frappe._dict({"idx": 1, "days_off_category": "Weekly", "no_of_days_off": 0, **fields})
+
+	def test_a_valid_contract_has_no_errors(self):
+		self.assertEqual(self.errors(), [])
+		self.assertEqual(self.errors(workflow_state="Active"), [])
+
+	def test_client_and_project_are_required(self):
+		self.assertEqual(len(self.errors(project=None)), 1)
+
+	def test_dates_are_required_out_of_draft(self):
+		self.assertEqual(self.errors(start_date=None), [])
+		self.assertEqual(len(self.errors(start_date=None, workflow_state="Submit to Legal Manager")), 1)
+
+	def test_end_before_start(self):
+		self.assertEqual(len(self.errors(end_date="2026-12-31")), 1)
+
+	def test_items_are_required_on_active_and_operations_review(self):
+		self.assertEqual(len(self.errors(items=[], workflow_state="Active")), 1)
+		self.assertEqual(len(self.errors(items=[], workflow_state="Submit to Operations Admin")), 1)
+		self.assertEqual(self.errors(items=[]), [])
+
+	def test_days_off_limits_and_off_type(self):
+		self.assertEqual(len(self.errors(contract_items_operation=[self.operations_row(no_of_days_off=7)])), 1)
+		self.assertEqual(len(self.errors(contract_items_operation=[self.operations_row(days_off_category="Monthly", no_of_days_off=30)])), 1)
+		self.assertEqual(self.errors(contract_items_operation=[self.operations_row(days_off_category="Monthly", no_of_days_off=29)]), [])
+		self.assertEqual(len(self.errors(contract_items_operation=[
+			self.operations_row(is_daily_operation_handled_by_us="No", off_type="Full Month")
+		])), 1)
+
+	def gate(self, bpmn_id, action, **fields):
+		doc = fake_doc(**{"name": "K", "client": "C", "project": "P", "start_date": "2027-01-01", "end_date": "2027-12-31",
+			"workflow_state": "Draft", "items": [], **fields})
+		with patch("frappe.msgprint"):
+			result = run("Contract Lifecycle - Validate Contract Data", doc, bpmn_id, {"action": action})
+		return result, doc
+
+	def test_the_gate_needs_items_on_activate_but_not_on_review(self):
+		result, doc = self.gate("task_validate", "Activate")
+		self.assertFalse(result["contract_valid"])
+		doc.add_comment.assert_called_once()
+		result, doc = self.gate("task_validate", "Submit for Review")
+		self.assertTrue(result["contract_valid"])
+		doc.add_comment.assert_not_called()
+
+	def test_the_gate_after_finance_needs_items(self):
+		result, _ = self.gate("sc_validate_finance", "Approve")
+		self.assertFalse(result["contract_valid"])
+		result, _ = self.gate("sc_validate_finance", "Approve", items=[frappe._dict(item_code="I")])
+		self.assertTrue(result["contract_valid"])
+
+
+class TestContractsValidateIsAThinTrigger(FrappeTestCase):
+	def contract(self, **fields):
+		doc = frappe.new_doc("Contracts")
+		doc.update({"client": "C", "project": "P", "start_date": "2027-01-01", "end_date": "2027-12-31",
+			"contract_termination_decision_period": 3, "contract_end_internal_notification": 1, **fields})
+		return doc
+
+	def site_rules(self, name):
+		return load(name)
+
+	def test_save_fills_the_decision_and_notification_dates(self):
+		doc = self.contract()
+		with patch("one_fm.one_fm.processa_rules.site_rules", side_effect=self.site_rules):
+			doc.validate()
+		self.assertEqual(str(doc.contract_termination_decision_period_date), "2027-09-30")
+		self.assertEqual(str(doc.contract_end_internal_notification_date), "2027-08-30")
+
+	def test_the_rules_refuse_the_save(self):
+		for fields in ({"project": None}, {"end_date": "2026-01-01"}, {"workflow_state": "Active"},
+				{"workflow_state": "Submit to Legal Manager", "start_date": None}):
+			with patch("one_fm.one_fm.processa_rules.site_rules", side_effect=self.site_rules):
+				with self.assertRaises(frappe.ValidationError, msg=str(fields)):
+					self.contract(**fields).validate()
+
+	def test_a_missing_script_refuses_the_save(self):
+		with patch("one_fm.one_fm.processa_rules.site_rules", return_value=None):
+			with self.assertRaises(frappe.ValidationError):
+				self.contract().validate()
+
+	def test_the_moved_lifecycle_code_is_gone(self):
+		from one_fm.operations.doctype.contracts import contracts
+
+		for name in ("post_return_comment", "sync_contract_item_prices"):
+			self.assertFalse(hasattr(contracts, name), name)
+		for name in ("on_update", "before_save", "before_submit", "on_cancel", "sync_item_prices",
+				"update_project_start_end_date", "update_contract_dates", "submit_to_operations_admin"):
+			self.assertNotIn(name, contracts.Contracts.__dict__, name)
+
+
+class TestUpdateProjectDates(FrappeTestCase):
+	def update(self, current, **fields):
+		contract = frappe._dict({"name": "K", "project": "P", "start_date": "2027-01-01", "end_date": "2027-12-31", **fields})
+		with patch("frappe.db.get_value", return_value=current), patch("frappe.db.set_value") as set_value, \
+				patch("frappe.log_error") as log:
+			done = load("Contract Lifecycle - Update Project Dates")["update_project_dates"](contract)
+		return done, set_value, log
+
+	def test_writes_the_project_dates_once(self):
+		done, set_value, _ = self.update(frappe._dict(expected_start_date=None, expected_end_date=None))
+		self.assertTrue(done)
+		set_value.assert_called_once_with("Project", "P", {"expected_start_date": getdate("2027-01-01"), "expected_end_date": getdate("2027-12-31")})
+		done, set_value, _ = self.update(frappe._dict(expected_start_date="2027-01-01", expected_end_date="2027-12-31"))
+		self.assertFalse(done)
+		set_value.assert_not_called()
+
+	def test_end_before_start_is_logged_and_skipped(self):
+		done, set_value, log = self.update(None, end_date="2026-12-31")
+		self.assertFalse(done)
+		set_value.assert_not_called()
+		log.assert_called_once()
+
+	def test_no_project_does_nothing(self):
+		done, set_value, _ = self.update(None, project=None)
+		self.assertFalse(done)
+		set_value.assert_not_called()
+
+
+class TestAssignProcessTaskUser(FrappeTestCase):
+	def test_each_review_goes_to_its_process_task_user_or_the_role(self):
+		for shape, role in (("sc_assign_sales", "Sales Manager"), ("sc_assign_legal", "Legal Manager"),
+				("sc_assign_finance", "Finance Manager"), ("sc_assign_ops", "Operation Admin")):
+			with patch("frappe.db.get_value", return_value="u@example.com"):
+				self.assertEqual(run("Contract Lifecycle - Assign Process Task User", bpmn_id=shape),
+					{"assigned_user": "u@example.com", "assigned_role": ""})
+			with patch("frappe.db.get_value", return_value=None):
+				self.assertEqual(run("Contract Lifecycle - Assign Process Task User", bpmn_id=shape),
+					{"assigned_user": "", "assigned_role": role})
+
+
+class TestPostReturnComment(FrappeTestCase):
+	def post(self, reason):
+		doc = fake_doc(name="K", return_reason=reason)
+		target = frappe._dict(employee_user="legal@example.com", employee_name="Legal Person")
+		with patch("frappe.db.get_value", return_value=target), patch("frappe.db.set_value") as set_value:
+			run("Contract Creation - Post Return Comment", doc, task_data={"action": "Return to Legal Manager"})
+		return doc.add_comment.call_args.args[1], set_value
+
+	def test_the_comment_tags_the_target_user_and_clears_the_reason(self):
+		text, set_value = self.post("Wrong <b>dates</b>")
+		self.assertIn('data-id="legal@example.com"', text)
+		self.assertIn("Wrong &lt;b&gt;dates&lt;/b&gt;", text)
+		set_value.assert_called_once_with("Contracts", "K", "return_reason", "", update_modified=False)
+
+	def test_no_reason_gives_the_fallback_text(self):
+		text, set_value = self.post("")
+		self.assertIn("Return to Legal Manager (no reason given).", text)
+		set_value.assert_not_called()
+
+
+class TestSyncItemPrices(FrappeTestCase):
+	def sync(self, existing=None, rate=10):
+		doc = frappe._dict(name="K", client="C", currency_="KWD", items=[
+			frappe._dict(name="row1", item_code="I", uom="Nos", rate=rate, days_off=0, item_price=None),
+		])
+
+		def get_value(doctype, filters, fieldname=None, *args, **kwargs):
+			if doctype == "Item Price" and fieldname == "name":
+				return existing
+			if doctype == "Item Price" and fieldname == "price_list_rate":
+				return 10
+			return None
+
+		with patch("frappe.get_all", return_value=[]), patch("frappe.db.get_value", side_effect=get_value), \
+				patch("one_fm.api.doc_methods.item_price.save_item_price", return_value="IP-1") as save, \
+				patch("frappe.db.set_value") as set_value:
+			result = run("Contract Lifecycle - Sync Item Prices", doc)
+		return result, save, set_value
+
+	def test_creates_the_price_and_links_the_row(self):
+		result, save, set_value = self.sync()
+		self.assertEqual(save.call_args.args[0]["price_list_rate"], 10)
+		set_value.assert_called_once_with("Contract Item", "row1", "item_price", "IP-1", update_modified=False)
+		self.assertEqual(result["item_price_sync_failed"], [])
+
+	def test_updates_only_a_changed_rate(self):
+		_, save, _ = self.sync(existing="IP-1", rate=12)
+		save.assert_called_once_with({"price_list_rate": 12}, "IP-1")
+		_, save, _ = self.sync(existing="IP-1", rate=10)
+		save.assert_not_called()
+
+	def test_save_item_price_ignores_the_callers_permissions(self):
+		from one_fm.api.doc_methods.item_price import save_item_price
+
+		price = MagicMock(name="IP-2")
+		price.name = "IP-2"
+		with patch("frappe.new_doc", return_value=price):
+			self.assertEqual(save_item_price({"item_code": "I"}), "IP-2")
+		price.insert.assert_called_once_with(ignore_permissions=True)
+
+
+class TestCreatePostSchedules(FrappeTestCase):
+	def test_queues_the_project_schedules(self):
+		with patch("one_fm.operations.doctype.operations_post.operations_post.create_new_schedule_for_project") as create:
+			run("Contract Lifecycle - Create Post Schedules", frappe._dict(name="K", project="P"))
+		create.assert_called_once_with("P")
+
+
+class TestRetireContractsWorkflow(FrappeTestCase):
+	def test_patch_turns_off_the_workflow_and_the_rules(self):
+		from one_fm.patches.v15_0.move_contracts_lifecycle_to_processa import execute
+
+		execute()
+		if frappe.db.exists("Workflow", "Contracts"):
+			self.assertEqual(frappe.db.get_value("Workflow", "Contracts", "is_active"), 0)
+		for rule in ("Assigning Sales Manager", "Assign to Legal Manager", "Assigning Finance Manager", "Assign to Operations Admin"):
+			if frappe.db.exists("Assignment Rule", rule):
+				self.assertEqual(frappe.db.get_value("Assignment Rule", rule, "disabled"), 1, rule)
+		frappe.db.rollback()

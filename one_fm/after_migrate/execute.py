@@ -1,7 +1,6 @@
 import frappe, os, shutil, subprocess
 
 from frappe.utils import cstr, get_bench_path
-from one_fm.utils import production_domain
 
 def comment_timesheet_in_hrms():
     """
@@ -132,22 +131,6 @@ def comment_process_expired_allocation_in_hrms():
         f.close()
 
 
-
-def disable_workflow_emails():
-    """
-        This disables workflow emails on workflow doctype if not on production server.
-    """
-    if not production_domain():
-        # Disable Work Contract
-        doctypes = ['Contracts']
-        print("Disabling workflow email for:")
-        for i in doctypes:
-            print(i)
-            try:
-                frappe.db.set_value('Workflow', 'Contracts', 'send_email_alert', 0)
-            except Exception as e:
-                print(str(e))
-        frappe.db.commit()
 
 def before_migrate():
     """

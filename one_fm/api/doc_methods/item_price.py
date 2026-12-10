@@ -6,12 +6,14 @@ class ItemPriceDuplicateItem(frappe.ValidationError): pass
 from frappe.model.document import Document
 from frappe.utils import cstr
 
-def save_item_price(values, name=None):
+def save_item_price(values: dict, name: str | None = None) -> str | None:
     """Insert or update one Item Price, ignoring the caller's permissions.
 
     Returns the Item Price name, or None when the price would duplicate an
     existing one (ItemPriceDuplicateItem). Holds no business rule.
     """
+    muted = frappe.flags.mute_messages
+    frappe.flags.mute_messages = True
     try:
         if name:
             doc = frappe.get_doc("Item Price", name)
@@ -22,7 +24,10 @@ def save_item_price(values, name=None):
             doc.update(values)
             doc.insert(ignore_permissions=True)
     except ItemPriceDuplicateItem:
+        frappe.local.message_log = []
         return None
+    finally:
+        frappe.flags.mute_messages = muted
     return doc.name
 
 
