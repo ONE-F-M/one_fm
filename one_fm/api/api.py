@@ -180,7 +180,7 @@ def push_notification_for_checkin(employee_id, title, body, checkin, arriveLate 
                 "showButtonCheckIn": checkin,
                 "showButtonCheckOut": checkout,
                 "showButtonArrivingLate": arriveLate,
-                "url": "/checkin"
+                "url": "/app/employee-checkin"
                 },
                 apns=messaging.APNSConfig(
                     payload=messaging.APNSPayload(
@@ -230,7 +230,7 @@ def push_notification_rest_api_for_checkin(employee_id, title, body, checkin, ar
                     title=title,
                     body=body
                 ),
-                data={"url": "/checkin"},
+                data={"url": "/app/employee-checkin"},
                 token=deviceToken
             )
             res = messaging.send(message)
@@ -272,7 +272,7 @@ def push_notification_rest_api_for_leave_application(employee_id, title, body, l
                 title=title,
                 body=body
             ),
-            data={"url": "/leaves/{0}".format(leave_id)},
+            data={"url": "/app/leave-application/{0}".format(leave_id)},
             token=deviceToken
         )
         res = messaging.send(message)

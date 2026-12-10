@@ -4253,7 +4253,7 @@ def send_push_notification(employee_id, title, body, data=None):
                 for key, value in (data or {}).items()
             }
             if not fcm_data.get("url"):
-                fcm_data["url"] = "/notification"
+                fcm_data["url"] = "/app/notification"
             message = messaging.Message(
                 notification=messaging.Notification(
                     title=title,
