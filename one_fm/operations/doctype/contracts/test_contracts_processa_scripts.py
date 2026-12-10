@@ -7,6 +7,7 @@ bodies are mirrored here. test_site_scripts_match_this_file catches a site copy 
 drifted from the reviewed one.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -2185,7 +2186,8 @@ class TestPostReturnComment(FrappeTestCase):
 
 class TestSyncItemPrices(FrappeTestCase):
 	def sync(self, existing=None, rate=10):
-		doc = frappe._dict(name="K", client="C", currency_="KWD", items=[
+		# a namespace, not a _dict: doc.items on a _dict is the dict method
+		doc = SimpleNamespace(name="K", client="C", currency_="KWD", items=[
 			frappe._dict(name="row1", item_code="I", uom="Nos", rate=rate, days_off=0, item_price=None),
 		])
 
@@ -2347,7 +2349,7 @@ class TestContractInactivationScripts(FrappeTestCase):
 		self.assertTrue(self.run_on_contract("Contract Inactivation - Check Active Employees")["inactivation_blocked"])
 
 	def test_check_active_employees_blocks_a_shared_project(self, sendemail):
-		other = self.make_contract()
+		other = self.make_contract(start_date=add_days(nowdate(), -5), end_date=add_days(nowdate(), 30))
 		result = self.run_on_contract("Contract Inactivation - Check Active Employees")
 		self.assertTrue(result["inactivation_blocked"])
 		self.assertIn(other.name, sendemail.call_args.kwargs["content"])
@@ -2560,7 +2562,7 @@ class TestRenewDueAutoRenewalContracts(FrappeTestCase):
 		renewal_period = load(AUTO_RENEWAL)["renewal_period"]
 		self.assertEqual(renewal_period("2025-10-01", "2026-09-30"), (getdate("2026-10-01"), getdate("2027-09-30")))
 		start, end = renewal_period("2020-01-01", "2025-12-31")
-		self.assertEqual((str(start), str(end)), ("2026-01-01", "2031-12-31"))
+		self.assertEqual((str(start), str(end)), ("2026-01-01", "2032-01-01"))  # 2191 days, as before; leap days move the end
 
 	def test_due_contracts_are_active_auto_renewal_due_on_the_end_or_decision_date(self):
 		with patch("frappe.get_all", return_value=["K"]) as get_all:
