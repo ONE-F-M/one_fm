@@ -873,6 +873,7 @@ override_whitelisted_methods = {
     "erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_invoice":"one_fm.overrides.purchase_order.make_purchase_invoice",
     "frappe.desk.form.utils.get_next": "one_fm.utils.get_next",
 	"frappe.desk.query_report.get_script": "one_fm.overrides.reports.stock_balance_override.custom_get_script",
+	"frappe.workflow.doctype.workflow_action.workflow_action.confirm_action": "one_fm.overrides.workflow.confirm_action",
 }
 
 
@@ -929,8 +930,14 @@ before_migrate = [
 
 # add more info to session on boot
 on_session_creation = [
-    # "one_fm.api.api.initialize_firebase"
+    "one_fm.utils.on_session_creation"
 ]
+before_request = ["one_fm.monkey_patches.apply"]
+before_job = ["one_fm.monkey_patches.apply"]
+extend_doctype_class = {
+	"Item Price": ["one_fm.overrides.item_price.ItemPriceOverride"],
+	"Assignment Rule": ["one_fm.overrides.assignment_rule.AssignmentRuleOverride"],
+}
 update_website_context = [
 	"one_fm.api.doc_methods.user.filter_subcontractor_sidebar"
 ]

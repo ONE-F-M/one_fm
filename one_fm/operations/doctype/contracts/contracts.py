@@ -65,7 +65,7 @@ class Contracts(Document):
             uom = row.uom or frappe.db.get_value("Item", row.item_code, "stock_uom")
             currency = self.currency_ or "KWD"
 
-            # Unique key for Item Price (matching the custom logic in one_fm/api/doc_methods/item_price.py)
+            # Unique key for Item Price (matching the custom logic in one_fm/overrides/item_price.py)
             group_key = (row.item_code, uom, currency, gender, shift_hours, days_off)
             
             if group_key not in sync_groups:

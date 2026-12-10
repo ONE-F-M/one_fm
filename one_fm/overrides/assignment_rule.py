@@ -74,77 +74,53 @@ def get_workflow_assignment_rule_description(doc, user):
     message_html += get_workflow_action_buttons(doc, user)
     return message_html
 
-def do_assignment(self, doc):
-    # clear existing assignment, to reassign
-    if frappe.session.user == "Guest":
-        frappe.set_user('Administrator')
+class AssignmentRuleOverride:
+	def do_assignment(self, doc):
+		# Only this rule's open assignments are cancelled, so other rules on the document keep theirs
+		active_assignments = frappe.get_all(
+			"ToDo",
+			fields=["name", "allocated_to"],
+			filters={"reference_type": doc.get("doctype"), "reference_name": doc.get("name"), "status": "Open", "assignment_rule": self.name},
+		)
+		for assignment in active_assignments:
+			assign_to.set_status(
+				doc.get("doctype"),
+				doc.get("name"),
+				todo=assignment.name,
+				assign_to=assignment.allocated_to,
+				status="Cancelled",
+				ignore_permissions=True,
+			)
 
-    active_assignments = frappe.get_all(
-        "ToDo",
-        fields=["name", "allocated_to"],
-        filters={"reference_type": doc.get("doctype"), "reference_name": doc.get("name"), "status": "Open", "assignment_rule": self.name},
-        ignore_permissions=True,
-    )
-    for assignment in active_assignments:
-        assign_to.set_status(
-            doc.get("doctype"), 
-            doc.get("name"), 
-            todo=assignment.name, 
-            assign_to=assignment.allocated_to, 
-            status="Cancelled", 
-            ignore_permissions=True
-        )
+		user = self.get_user(doc)
+		if not user or not frappe.db.exists("User", user):
+			return False
 
+		description = self.description
+		if self.is_assignment_rule_with_workflow:
+			if self.description:
+				description = self.description + get_workflow_action_buttons(doc, user)
+			else:
+				description = get_workflow_assignment_rule_description(doc, user)
 
-    user = self.get_user(doc)
+		assign_to._add(
+			dict(
+				assign_to=[user],
+				doctype=doc.get("doctype"),
+				name=doc.get("name"),
+				description=frappe.render_template(description, doc, restrict_globals=True),
+				assignment_rule=self.name,
+				notify=True,
+				date=doc.get(self.due_date_based_on) if self.due_date_based_on else None,
+			),
+			ignore_permissions=True,
+		)
 
-    if user:
-        if self.is_assignment_rule_with_workflow:
-            if self.description:
-                # Use the assignment rule's stored description (supports Jinja ternary
-                # expressions like {{ 'Arrival Time' if log_type == 'IN' else 'Leaving Time' }})
-                # and append the dynamic workflow action buttons.
-                description = self.description + get_workflow_action_buttons(doc, user)
-            else:
-                # Default: auto-generate the table from the doctype's mandatory fields.
-                description = get_workflow_assignment_rule_description(doc, user)
-        else:
-            description = self.description
+		# set for reference in round robin
+		self.db_set("last_user", user)
+		return True
 
-        assign_to.add(
-            dict(
-                assign_to=[user],
-                doctype=doc.get("doctype"),
-                name=doc.get("name"),
-                description=frappe.render_template(description, doc),
-                assignment_rule=self.name,
-                notify=True,
-                date=doc.get(self.due_date_based_on) if self.due_date_based_on else None,
-            )
-        )
-
-        # set for reference in round robin
-        self.db_set("last_user", user)
-        return True
-
-    return False
-
-def get_user_based_on_process_task(self):
-    """
-    Fetch the employee user assigned to process task
-    """
-    process_task_user = frappe.db.get_value('Process Task', { 'name': self.custom_routine_task }, 'employee_user')
-    return process_task_user
-
-def get_user(self, doc):
-    """
-	Get the next user for assignment
-	"""
-    if self.rule == "Round Robin":
-        return self.get_user_round_robin()
-    elif self.rule == "Load Balancing":
-        return self.get_user_load_balancing()
-    elif self.rule == "Based on Field":
-        return self.get_user_based_on_field(doc)
-    elif self.rule == "Based on Process Task":
-        return self.get_user_based_on_process_task()
+	def get_user(self, doc):
+		if self.rule == "Based on Process Task":
+			return frappe.db.get_value("Process Task", self.custom_routine_task, "employee_user")
+		return super().get_user(doc)

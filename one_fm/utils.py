@@ -11,8 +11,6 @@ from six import string_types
 from firebase_admin import messaging
 import frappe
 from frappe import _
-from frappe.auth import validate_ip_address
-from frappe.utils.nestedset import validate_loop
 from frappe.query_builder import DocType
 from frappe.desk.form.assign_to import add as add_assignment
 from frappe.desk.notifications import extract_mentions
@@ -44,7 +42,6 @@ from erpnext.setup.doctype.employee.employee import (
 
 
 from hrms.hr.utils import get_holidays_for_employee
-from hrms.hr.doctype.interview_feedback.interview_feedback import get_applicable_interviewers
 from hrms.hr.doctype.leave_ledger_entry.leave_ledger_entry import (
     expire_allocation, create_leave_ledger_entry
 )
@@ -843,21 +840,6 @@ def get_leave_type_details():
         leave_type_details.setdefault(d.name, d)
     return leave_type_details
 
-def get_existing_leave_count(doc):
-    ledger_entries = frappe.get_all(
-        "Leave Ledger Entry",
-        filters={
-            "transaction_type": "Leave Allocation",
-            "transaction_name": doc.name,
-            "employee": doc.employee,
-            "company": doc.company,
-            "leave_type": doc.leave_type,
-            "is_carry_forward": 0,
-            "docstatus": 1,
-        },
-        fields=["SUM(leaves) as total_leaves"],
-    )
-    return ledger_entries[0].total_leaves if ledger_entries[0].total_leaves else 0
 
 def create_leave_allocation(employee, policy_detail, leave_type_details, from_date, to_date):
 	''' Creates leave allocation for the given employee in the provided leave policy '''
@@ -3326,59 +3308,41 @@ def check_employee_permission_on_doc(doc):
         pass
 
 
-def post_login(self, session_end: str | None = None, audit_user: str | None = None):
-    self.run_trigger("on_login")
-    validate_ip_address(self.user)
-    self.validate_hour()
-    self.get_user_info()
-    self.make_session(session_end=session_end, audit_user=audit_user)
-    self.setup_boot_cache()
-    self.set_user_info()
+def on_session_creation():
+	"""Logs Administrator logins and caches the employee of every other user."""
+	user = frappe.session.user
+	if user == "Guest":
+		return
 
-    # log administrator
-    try:
-        if frappe.session.user == 'Administrator':
-            session = frappe.session.data
-            environ = frappe._dict(frappe.local.request.environ)
-            doc = frappe.get_doc(
-                {
-                'doctype':'Administrator Auto Log',
-                'ip': session.session_ip,
-                'login_time': session.last_updated,
-                'session_expiry': session.session_expiry,
-                'device': session.device,
-                'session_country': json.dumps(session.session_country),
-                'http_sec_ch_ua':environ.HTTP_SEC_CH_UA,
-                'user_agent':environ.HTTP_USER_AGENT,
-                'platform':environ.HTTP_SEC_CH_UA_PLATFORM,
-                'ip_detail': json.dumps(requests.get(f'https://ipapi.co/{session.session_ip}/json/').json())
-                }
-            ).insert()
-            frappe.db.commit()
-        else:
-            if not frappe.cache().get_value(frappe.session.user):
-                try:
-                    if not frappe.session.user:
-                        frappe.cache().set_value(frappe.session.user, frappe._dict({}))
-                    else:
-                        employee = frappe.db.get_value('Employee', {'user_id':frappe.session.user }, 'name')
-                        frappe.cache().set_value(frappe.session.user, frappe._dict({'employee':employee}))
-                except:
-                    frappe.cache().set_value(frappe.session.user, frappe._dict({}))
-    except:
-        pass
+	if user != "Administrator":
+		if not frappe.cache.get_value(user):
+			employee = frappe.db.get_value("Employee", {"user_id": user}, "name")
+			frappe.cache.set_value(user, frappe._dict({"employee": employee}))
+		return
+
+	session = frappe.session.data
+	# bench browse logs Administrator in without a request
+	environ = frappe._dict(frappe.request.environ if frappe.request else {})
+	log = frappe.get_doc(
+		{
+			"doctype": "Administrator Auto Log",
+			"ip": session.session_ip,
+			"login_time": session.last_updated,
+			"session_expiry": session.session_expiry,
+			"device": session.device,
+			"session_country": json.dumps(session.session_country),
+			"http_sec_ch_ua": environ.HTTP_SEC_CH_UA,
+			"user_agent": environ.HTTP_USER_AGENT,
+			"platform": environ.HTTP_SEC_CH_UA_PLATFORM,
+		}
+	).insert()
+	frappe.enqueue(set_login_ip_detail, log_name=log.name, ip=session.session_ip, enqueue_after_commit=True)
 
 
+def set_login_ip_detail(log_name, ip):
+	response = requests.get(f"https://ipapi.co/{ip}/json/", timeout=10)
+	frappe.db.set_value("Administrator Auto Log", log_name, "ip_detail", json.dumps(response.json()))
 
-def validate_reports_to(self):
-    if self.reports_to == self.name and self.designation != "General Manager":
-        frappe.throw(frappe._("Employee cannot report to himself."))
-
-
-def custom_validate_nestedset_loop(doctype, name, lft, rgt):
-    if doctype == "Employee":
-        return
-    validate_loop(doctype, name, lft, rgt)
 
 def is_assignment_exist_for_the_shift(shift_field, assignment_doctype, shift_name, date_field, assignment_after_date=None):
 	'''
@@ -3452,18 +3416,6 @@ def translate_words(word: str, target_language_code: str="ar") -> str:
             frappe.log_error(message=frappe.get_traceback(), title="Error while translating word")
             return word
     return word
-
-
-def custom_validate_interviewer(self):
-    if frappe.session.user != "Guest":
-        applicable_interviewers = get_applicable_interviewers(self.interview)
-        if self.interviewer not in applicable_interviewers:
-            frappe.throw(
-                _("{0} is not allowed to submit Interview Feedback for the Interview: {1}").format(
-                    frappe.bold(self.interviewer), frappe.bold(self.interview)
-                )
-            )
-
 
 
 @frappe.whitelist()
