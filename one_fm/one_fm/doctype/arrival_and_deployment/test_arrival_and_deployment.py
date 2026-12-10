@@ -267,10 +267,11 @@ if backend_removed and state == "Pending Onboarding" and moved and doc.onboardin
             cells.append("<td " + cell + ">" + frappe.utils.escape_html(str(v or "")) + "</td>")
         cells.insert(1, "<td " + cell + '><a href="/app/arrival-and-deployment/' + doc.name + '">'
                      + frappe.utils.escape_html(doc.name) + "</a></td>")
+        # no "+=" either: a Server Script cannot run augmented assignment
         header_row = "<tr>"
         for h in headers:
-            header_row += "<th " + cell + ">" + h + "</th>"
-        header_row += "</tr>"
+            header_row = header_row + "<th " + cell + ">" + h + "</th>"
+        header_row = header_row + "</tr>"
         table = ("<p><b>Arrival Date:</b> " + frappe.utils.escape_html(heading) + "</p>"
                  + '<table style="border-collapse:collapse">' + header_row + "<tr>" + "".join(cells) + "</tr></table>")
 
