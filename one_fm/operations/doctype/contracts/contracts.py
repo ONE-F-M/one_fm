@@ -12,8 +12,8 @@ from frappe.model.document import Document
 from collections import deque
 
 from frappe.utils import (
-    cstr,month_diff,today,getdate,date_diff,add_years, cint, add_to_date, get_first_day,
-    get_last_day, get_datetime, flt, add_days,add_months,get_date_str, now
+    cstr, getdate, date_diff, cint, add_to_date, get_first_day,
+    get_last_day, get_datetime, flt, get_date_str
 )
 from frappe import _
 from one_fm.processor import sendemail
@@ -421,27 +421,6 @@ def insert_login_credential(url, user_name, password, client):
     )
 
     return 	password_management
-
-#renew contracts by one year
-def auto_renew_contracts():
-    from one_fm.operations.doctype.operations_post.operations_post import create_new_schedule_for_project
-    filters = {
-        'end_date' : today(),
-        'is_auto_renewal' : 1,
-        'workflow_state': 'Active'
-    }
-    contracts_list = frappe.db.get_list('Contracts', fields="name", filters=filters, order_by="start_date")
-    for contract in contracts_list:
-        contract_doc = frappe.get_doc('Contracts', contract)
-        contract_date = contract_doc.append('contract_date')
-        contract_date.contract_start_date = contract_doc.start_date
-        contract_date.contract_end_date = contract_doc.end_date
-        duration = date_diff(contract_doc.end_date, contract_doc.start_date)
-        contract_doc.start_date = add_days(contract_doc.end_date, 1)
-        contract_doc.end_date = add_days(contract_doc.end_date, duration + 1)
-        contract_doc.save()
-        frappe.db.commit()
-        create_new_schedule_for_project(contract_doc.project)
 
 def get_service_items_invoice_amounts(contract, date, current_month=False):
     # use date args instead of system date
@@ -1092,86 +1071,11 @@ def send_contract_reminders(is_scheduled_event=True):
     except Exception as e:
         frappe.log_error(message=str(e), title="Contract Reminder Error")
 
-@frappe.whitelist()
-def renew_contracts_by_termination_date():
-    """
-    Renew an existing contract by the Termination date
-    """
-    all_due_contracts = frappe.get_all("Contracts",{'workflow_state': 'Active','is_auto_renewal':1,'contract_termination_decision_period_date':getdate()},\
-        ['contract_end_internal_notification','contract_termination_decision_period','start_date','name','end_date','project'])
-    if all_due_contracts:
-
-        for each in all_due_contracts:
-            old_start_date = each.start_date
-            old_end_date = each.end_date
-            contract_doc = frappe.get_doc('Contracts', each.name)
-            contract_date = contract_doc.append('contract_date')
-            contract_date.contract_start_date = contract_doc.start_date
-            contract_date.contract_end_date = contract_doc.end_date
-            duration = date_diff(contract_doc.end_date, contract_doc.start_date)
-            contract_doc.start_date = add_days(contract_doc.end_date, 1)
-            contract_doc.end_date = add_days(contract_doc.end_date, duration+1)
-            contract_doc.save()
-            frappe.db.commit()
-
-            frappe.enqueue(prepare_employee_schedules,project=each.project,old_start=old_start_date,\
-                old_end=old_end_date,new_start=contract_doc.start_date,new_end=contract_doc.end_date,\
-                duration=int(duration)+1,queue='long',timeout=6000,job_name=f"Creating Employee Schedules for {each.project}")
-
-        #Get all operations post that belong to a project and recreate the post schedule for that period
-
-        relevant_projects = [i.project for i in all_due_contracts] if all_due_contracts else []
-        all_operations_post = frappe.get_all("Operations Post",{'project':['IN',relevant_projects]})
-        all_operations_post_ = [frappe.get_doc("Operations Post",i.name) for i in all_operations_post]
-
-        if all_operations_post_:
-            frappe.enqueue(create_post_schedules, operations_posts=all_operations_post_, queue="long",job_name = 'Create Post Schedules')
-
-
-
 def create_post_schedules(operations_posts):
     from one_fm.operations.doctype.operations_post.operations_post import create_post_schedule_for_operations_post
     list(map(create_post_schedule_for_operations_post,operations_posts))
 
 
-
-
-def prepare_employee_schedules(project,old_start,old_end,new_start,new_end,duration):
-    """
-    Create Employee schedules on contracts termination based on previously created schedules
-
-    Args:
-        project: Valid Project
-    """
-    previous_schedules = frappe.db.sql("""
-        SELECT 
-            ts.employee, ts.employee_availability, ts.employee_name, ts.department, ts.date,
-            ts.operations_role, ts.post_abbrv, ts.shift, ts.shift_type, ts.site, ts.roster_type
-        FROM 
-            `tabEmployee Schedule` ts
-        INNER JOIN 
-            `tabEmployee` emp 
-        ON 
-            ts.employee = emp.name
-        WHERE 
-            ts.project = %s 
-            AND emp.status = %s 
-            AND ts.date BETWEEN %s AND %s
-    """, (project, "Active", old_start, old_end), as_dict=1)
-    
-    if previous_schedules:
-        for each in previous_schedules:
-            old_schedule_date = each.date
-            new_date = add_days(old_schedule_date,duration)
-            if not frappe.db.exists("Employee Schedule",{'employee':each.employee,'date':new_date}):
-                if add_days(each.date,duration)>=getdate(new_start) and add_days(each.date,duration) <=getdate(new_end):
-                    each.doctype = "Employee Schedule"
-                    each.date = add_days(old_schedule_date,duration)
-                    new_doc = frappe.get_doc(each)
-                    new_doc.insert()
-                    frappe.db.commit()
-                else:
-                    continue
 
 
 def calculate_rate_for_daily_rate_type(obj, period):
