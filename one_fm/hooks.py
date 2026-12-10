@@ -277,6 +277,7 @@ doc_events = {
 		"on_update": [
 			"one_fm.grd.doctype.pam_license_details.pam_license_details.update_counts_from_employee",
 			"one_fm.grd.employee_sync.sync_to_sub_documents",
+			"one_fm.face_data_retention.enqueue_on_left",
 		]
 	},
 	"Visa Request": {
@@ -637,6 +638,9 @@ default_log_clearing_doctypes = {
 # ---------------
 
 scheduler_events = {
+	"daily_long": [
+		"one_fm.face_data_retention.retry_pending",
+	],
 	"daily": [
 		'one_fm.utils.pam_salary_certificate_expiry_date',
 		'one_fm.utils.pam_authorized_signatory',
@@ -664,8 +668,6 @@ scheduler_events = {
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_day_process_task',
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_last_day_process_task',
 		'one_fm.fleet_management.vehicle_branding_expiry.notify_vehicle_branding_expiry',
-		# WI-002431: raise a cancellation for every visa that has reached its expiry.
-		'one_fm.visa_management.doctype.visa_cancellation_request.visa_cancellation_request.cancel_expired_visas',
 	],
 	"hourly": [
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",

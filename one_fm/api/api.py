@@ -155,7 +155,7 @@ def store_fcm_token(employee_id ,fcm_token,device_os):
 
 
 @frappe.whitelist()
-def push_notification_for_checkin(employee_id, title, body, checkin, arriveLate ,checkout):
+def push_notification_for_checkin(employee_id: str, title: str, body: str, checkin: bool | str, arriveLate: bool | str, checkout: bool | str):
     """
     This Function send push notification to group of devices. here, we use 'firebase admin' library to send the message.
     
@@ -180,7 +180,7 @@ def push_notification_for_checkin(employee_id, title, body, checkin, arriveLate 
                 "showButtonCheckIn": checkin,
                 "showButtonCheckOut": checkout,
                 "showButtonArrivingLate": arriveLate,
-                "url": "/checkin"
+                "url": "/app/employee-checkin"
                 },
                 apns=messaging.APNSConfig(
                     payload=messaging.APNSPayload(
@@ -197,7 +197,7 @@ def push_notification_for_checkin(employee_id, title, body, checkin, arriveLate 
     return response
 
 @frappe.whitelist()
-def push_notification_rest_api_for_checkin(employee_id, title, body, checkin, arriveLate ,checkout ):
+def push_notification_rest_api_for_checkin(employee_id: str, title: str, body: str, checkin: bool | str, arriveLate: bool | str, checkout: bool | str):
     """ 
     This function is used to send notification through Firebase CLoud Message. 
     It is a rest API that sends request to frappe.get_site_config().get("firebase_api")
@@ -230,7 +230,7 @@ def push_notification_rest_api_for_checkin(employee_id, title, body, checkin, ar
                     title=title,
                     body=body
                 ),
-                data={"url": "/checkin"},
+                data={"url": "/app/employee-checkin"},
                 token=deviceToken
             )
             res = messaging.send(message)
@@ -249,7 +249,7 @@ def push_notification_rest_api_for_checkin(employee_id, title, body, checkin, ar
             strip_html(cstr(e)) or type(e).__name__)
 
 @frappe.whitelist()
-def push_notification_rest_api_for_leave_application(employee_id, title, body, leave_id):
+def push_notification_rest_api_for_leave_application(employee_id: str, title: str, body: str, leave_id: str):
     """ 
     This function is used to send notification through Firebase CLoud Message. 
     It is a rest API that sends request to frappe.get_site_config().get("firebase_api")
@@ -272,7 +272,7 @@ def push_notification_rest_api_for_leave_application(employee_id, title, body, l
                 title=title,
                 body=body
             ),
-            data={"url": "/leaves/{0}".format(leave_id)},
+            data={"url": "/app/leave-application/{0}".format(leave_id)},
             token=deviceToken
         )
         res = messaging.send(message)

@@ -38,15 +38,8 @@ frappe.ui.form.on("Overseas Medical Appointment WAFID", {
 					limit_page_length: 1
 				},
 				callback: function(r) {
-					if (!r.message || r.message.length === 0) {
-						frappe.confirm('Do you want to create the Overseas Remedical record now?', function() {
-							frappe.route_options = {
-								candidate_country_process: frm.doc.candidate_country_process,
-								original_medical_ref: frm.doc.name
-							};
-							frappe.new_doc("Overseas Remedical");
-						});
-					} else {
+					// The CCP creates the Remedical; only redirect to an existing one.
+					if (r.message && r.message.length > 0) {
 						frappe.show_alert({message:__('Redirecting to existing Remedical record...'), indicator:'green'});
 						frappe.set_route("Form", "Overseas Remedical", r.message[0].name);
 					}
