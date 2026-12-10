@@ -1,6 +1,7 @@
 # Copyright (c) 2026, ONE FM and Contributors
 # See license.txt
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -22,48 +23,492 @@ def tearDownModule():
 	CCP_RULES.stop()
 
 
+# The two map scripts and the three site Server Scripts, as saved on the site.
 SCRIPTS = {
-	"Arrival Details Mandatory": """# The Arrival Date is needed before the arrival goes to onboarding, and an overseas hire
-# also needs the ticket attached.
-missing = []
+	"Arrival - Set Recruiter": r'''# The Recruiter owns the Submit to Onboarding task. An arrival made from a Candidate Country Process has no
+# Recruiter yet, so the user who created it becomes the Recruiter.
+if not doc.recruiter and doc.owner not in ("Administrator", "Guest"):
+	frappe.db.set_value("Arrival and Deployment", doc.name, "recruiter", doc.owner, update_modified=False)
+''',
+	"Arrival - Bulk Emails": r'''# Rules for the grouped emails the Arrival and Deployment list buttons send. The buttons call these functions
+# through one_fm.one_fm.processa_rules.site_rules after the map has moved each arrival; this script takes no map step.
+from one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment import get_onboarding_mailbox, send_arrivals_email
 
-if not doc.arrival_date:
-	missing.append(frappe._("Please ensure Arrival Date is filled before submitting to Onboarding."))
-if doc.candidate_country_process and not doc.ticket_attachment:
-	missing.append(frappe._("Please attach the Ticket for Overseas hires before submitting to Onboarding."))
 
-if missing:
-	frappe.msgprint("<br>".join(missing), title=frappe._("Arrival and Deployment"), indicator="red")
+def send_onboarding_emails(arrivals, sent_by):
+	"""Submit to Onboarding: one email per Onboarding Officer pair, listing their arrivals."""
+	groups = {}
+	for arrival in arrivals:
+		key = (arrival.onboarding_officer, arrival.second_onboarding_officer, arrival.email_onboarding_mailbox)
+		groups.setdefault(key, []).append(arrival)
 
-result["arrival_details_valid"] = not missing
-""",
-	"Transportation Manager is Mandatory": """# An overseas hire needs a Transportation Manager for the airport pickup. A local hire has
-# no airport pickup, so a pickup cannot be arranged for one.
-errors = []
+	for (officer, second_officer, copy_mailbox), group in groups.items():
+		recipients = []
+		for user in (officer, second_officer):
+			email = user and frappe.db.get_value("User", user, "email")
+			if email:
+				recipients.append(email)
+		send_arrivals_email(
+			recipients=recipients,
+			cc=get_onboarding_mailbox() if copy_mailbox else None,
+			subject=frappe._("New Arrivals Ready for Onboarding: {0} candidates").format(len(group)),
+			intro=frappe._("Dear Onboarding Team,<br>Find new arrival details for the following candidates:"),
+			arrivals=group,
+			sent_by=sent_by,
+		)
 
-if task_data.get("action") == "Arrange Pick Up" and not doc.candidate_country_process:
-	errors.append(frappe._("A pickup is arranged only for overseas hires. Please mark the arrival instead."))
-elif doc.candidate_country_process and not doc.transportation_manager:
-	errors.append(frappe._("Please fill in the Transportation Manager before confirming onboarding."))
 
-if errors:
-	frappe.msgprint("<br>".join(errors), title=frappe._("Arrival and Deployment"), indicator="red")
+def send_pickup_emails(arrivals):
+	"""Confirm Onboarding: one email per Transportation Manager and Recruiter, listing the pickups to arrange."""
+	groups = {}
+	for arrival in arrivals:
+		if arrival.transportation_manager:
+			groups.setdefault((arrival.transportation_manager, arrival.recruiter), []).append(arrival)
 
-result["transportation_manager_valid"] = not errors
-""",
+	for (transportation_manager, recruiter), group in groups.items():
+		send_arrivals_email(
+			recipients=[frappe.db.get_value("User", transportation_manager, "email")],
+			cc=None,
+			subject=frappe._("Airport Pickups to Arrange: {0} arrivals").format(len(group)),
+			intro=frappe._("Dear {0},<br>Kindly arrange the airport pickup for the following arrivals:").format(
+				frappe.db.get_value("User", transportation_manager, "full_name")
+			),
+			arrivals=group,
+			sent_by=recruiter,
+		)
+''',
+	"Arrival v3 - Validate": r'''# Site Server Script (not part of the map). Type DocType Event, reference doctype Arrival and Deployment, event Before Save. Copied from BA (2026-11-18 12:29:09.458733).
+# Replaces the Arrival and Deployment controller validate(): who may move the state, what must be filled first,
+# the plain Status, designation, hiring type, department and the Candidate Country Process tracker row.
+CCP = "Candidate Country Process"
+DETAILS = "Candidate Country Process Details"
+ARRIVING = ("Onboarding Confirmed", "Pick Up Arranged", "Pending Support Departments")
+ARRIVED = ("Arrived", "Joined")
+state = doc.get("workflow_state")
+ccp = doc.candidate_country_process
+
+# 1. Designation (the Job Applicant's Designation, else its One FM Designation) and hiring type
+designation = None
+if doc.job_applicant:
+    ja = frappe.db.get_value("Job Applicant", doc.job_applicant, ["designation", "one_fm_designation"], as_dict=True)
+    if ja:
+        designation = ja.designation or ja.one_fm_designation
+doc.designation = designation
+doc.hiring_type = "Overseas" if ccp else "Local"
+
+# 2. Who may move the state (the Workflow buttons check this too)
+if doc.has_value_changed("workflow_state") and frappe.session.user != "Administrator":
+    roles = frappe.get_all("Has Role", filters={"parent": frappe.session.user, "parenttype": "User"}, pluck="role")
+    if "System Manager" not in roles:
+        if state == "Onboarding Confirmed" and "Onboarding Officer" not in roles and "Recruiter" not in roles:
+            frappe.throw("Only the Onboarding Officer or the Recruiter can confirm onboarding.")
+        if state == "Pick Up Arranged" and "Transportation Manager" not in roles:
+            frappe.throw("Only the Transportation Manager can arrange the pickup.")
+        if state in ("Arrived", "Did Not Arrive"):
+            needed = "Transportation Manager" if ccp else "Onboarding Officer"
+            if needed not in roles and "Recruiter" not in roles:
+                frappe.throw("Only the " + needed + " or the Recruiter can mark whether the candidate arrived.")
+
+# 3. What must be filled before the step
+if state == "Onboarding Confirmed" and ccp and not doc.transportation_manager:
+    frappe.throw("Please fill in the Transportation Manager before confirming onboarding.")
+if state == "Pending Onboarding":
+    if not doc.arrival_date:
+        frappe.throw("Please ensure Arrival Date is filled before submitting to Onboarding.")
+    if ccp and not doc.ticket_attachment:
+        frappe.throw("Please attach the Ticket for Overseas hires before submitting to Onboarding.")
+    # Changed from BA: the map gives the Confirm Onboarding task to this field
+    if not doc.onboarding_officer:
+        frappe.throw("Please fill in the Onboarding Officer before submitting to Onboarding.")
+
+# 4. The plain Status follows the workflow state (Draft and Pending Onboarding stay as they are)
+if state in ARRIVING:
+    doc.status = "Arriving"
+elif state in ARRIVED:
+    doc.status = "Joined"
+elif state == "Did Not Arrive":
+    doc.status = "Did Not Arrive"
+
+# 5. The department on the Candidate Country Process wins
+ccp_department = frappe.db.get_value(CCP, ccp, "department") if ccp else None
+doc.department = ccp_department or doc.department
+
+# 6. Candidate Country Process tracker row "Arrival & Deployment"
+if ccp:
+    rows = frappe.get_all(DETAILS, filters={"parent": ccp, "process_name": "Arrival & Deployment"}, pluck="name", limit=1)
+    if rows:
+        sync_status = doc.status
+        if state in ARRIVED:
+            sync_status = "Joined"
+        elif state == "Did Not Arrive":
+            sync_status = "Did Not Arrive"
+        updates = {"status": sync_status}
+        if doc.arrival_date:
+            updates["actual_date"] = doc.arrival_date
+        frappe.db.set_value(DETAILS, rows[0], updates, update_modified=True)
+''',
+	"Arrival v3 - After Save": r'''# Site Server Script (not part of the map). Type DocType Event, reference doctype Arrival and Deployment, event After Save. Copied from BA (2026-11-18 12:29:09.818401).
+# Replaces the Arrival and Deployment controller on_update(). The map gives the Onboarding Officer and the
+# Transportation Manager their tasks; this script closes old assignments, sets the Candidate Country Process status,
+# refreshes its plan and sends the emails.
+CCP = "Candidate Country Process"
+ARRIVED = ("Arrived", "Joined")
+MAP_PROCESS_ID = "arrival_and_deployment_lifecycle_v3"
+
+before = doc.get_doc_before_save()
+old = before.get("workflow_state") if before else None
+state = doc.get("workflow_state")
+ccp = doc.candidate_country_process
+moved = state != old
+
+# The one_fm controller sends the emails and the Second Onboarding Officer's ToDo until its removal is confirmed on
+# the Process, so the script sends them only after that (nobody gets them twice).
+process_name = frappe.db.get_value("BPMN Process Model", {"process_id": MAP_PROCESS_ID}, "process_name")
+backend_removed = bool(process_name) and frappe.db.get_value(
+    "Process", process_name, "backend_code_removal_status") == "Removed on Production"
+
+# Candidate name for the emails: the Job Applicant's name, else the one on the arrival
+display_name = doc.candidate_name
+if ccp:
+    ja = frappe.db.get_value(CCP, ccp, "job_applicant")
+    if ja:
+        display_name = frappe.db.get_value("Job Applicant", ja, "applicant_name") or doc.candidate_name
+
+# Which old (non-map) assignments to finish, and how. While the one_fm controller is still there it does this itself
+# (and has just given the Transportation Manager a new ToDo), so the script leaves the ToDos alone.
+close_all = False
+cancel_pickup = False
+if state == "Onboarding Confirmed" and moved and ccp:
+    close_all = True
+if old == "Onboarding Confirmed" and ccp and (state in ARRIVED or state == "Did Not Arrive"):
+    cancel_pickup = True
+if (state == "Did Not Arrive" and moved) or (state in ARRIVED and old not in ARRIVED):
+    close_all = True
+
+if not backend_removed:
+    close_all = False
+    cancel_pickup = False
+if cancel_pickup and doc.transportation_manager:
+    for t in frappe.get_all("ToDo", filters={"reference_type": doc.doctype, "reference_name": doc.name,
+                                             "status": "Open", "allocated_to": doc.transportation_manager},
+                            fields=["name", "type"]):
+        if t.type != "Process":
+            frappe.db.set_value("ToDo", t.name, "status", "Cancelled")
+if close_all:
+    for t in frappe.get_all("ToDo", filters={"reference_type": doc.doctype, "reference_name": doc.name, "status": "Open"},
+                            fields=["name", "type"]):
+        if t.type != "Process":
+            frappe.db.set_value("ToDo", t.name, "status", "Closed")
+if close_all or cancel_pickup:
+    still_open = frappe.get_all("ToDo", filters={"reference_type": doc.doctype, "reference_name": doc.name,
+                                                 "status": "Open"}, pluck="allocated_to")
+    frappe.db.set_value(doc.doctype, doc.name, "_assign", json.dumps(sorted(set(still_open))), update_modified=False)
+
+# Sender of the emails: the outgoing mailbox under the Recruiter's name (else whoever is acting), replies to them
+sender_user = doc.recruiter or frappe.session.user
+sender_full_name = frappe.db.get_value("User", sender_user, "full_name")
+sender_email = frappe.db.get_value("User", sender_user, "email")
+outgoing = frappe.db.get_value("Email Account", {"default_outgoing": 1, "enable_outgoing": 1}, "email_id")
+sender = None
+if outgoing:
+    sender = (sender_full_name.replace(",", " ") + " <" + outgoing + ">") if sender_full_name else outgoing
+assigned_by = "<p>Arrival ticket was assigned by " + frappe.utils.escape_html(sender_full_name or sender_user) + ".</p>"
+
+# 1. Submitted to onboarding: the Second Onboarding Officer's ToDo and one email to both officers
+bulk_call = str(frappe.form_dict.get("cmd") or "").endswith("bulk_submit_to_onboarding")
+if backend_removed and state == "Pending Onboarding" and moved and doc.onboarding_officer:
+    second = doc.second_onboarding_officer
+    if second and second != doc.onboarding_officer and not frappe.db.exists(
+        "ToDo", {"reference_type": doc.doctype, "reference_name": doc.name, "status": "Open", "allocated_to": second}
+    ):
+        frappe.get_doc({
+            "doctype": "ToDo",
+            "allocated_to": second,
+            "reference_type": doc.doctype,
+            "reference_name": doc.name,
+            "assigned_by": frappe.session.user,
+            "description": "Dear Onboarding Officer,\n\nKindly prepare onboarding for " + str(display_name)
+                           + ", arriving on " + str(doc.arrival_date or "TBD") + ".",
+        }).insert()
+
+    officer_emails = []
+    for officer in (doc.onboarding_officer, doc.second_onboarding_officer):
+        if officer:
+            email = frappe.db.get_value("User", officer, "email")
+            if email:
+                officer_emails.append(email)
+
+    if officer_emails and not bulk_call:
+        # The candidate table, under its arrival date (e.g. 25th May 2023)
+        if doc.arrival_date:
+            d = frappe.utils.getdate(doc.arrival_date)
+            if 11 <= d.day % 100 <= 13 or d.day % 10 not in (1, 2, 3):
+                suffix = "th"
+            elif d.day % 10 == 1:
+                suffix = "st"
+            elif d.day % 10 == 2:
+                suffix = "nd"
+            else:
+                suffix = "rd"
+            months = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+                      "October", "November", "December"]
+            heading = str(d.day) + suffix + " " + months[d.month - 1] + " " + str(d.year)
+        else:
+            heading = "TBD"
+        cell = 'style="border:1px solid #ccc;padding:4px 8px"'
+        headers = ["S.No", "Arrival and Deployment", "Job Applicant", "Hiring Type", "Agency", "Department",
+                   "Designation", "Candidate Name", "Nationality", "Gender", "DOB", "Passport #"]
+        values = [1, doc.job_applicant, doc.hiring_type or ("Overseas" if ccp else "Local"), doc.agency_name,
+                  doc.department, doc.designation, doc.candidate_name, doc.nationality, doc.gender,
+                  frappe.utils.formatdate(doc.date_of_birth) if doc.date_of_birth else "", doc.passport_number]
+        # plain loops: a Server Script's list comprehension cannot see the script's own variables
+        cells = []
+        for v in values:
+            cells.append("<td " + cell + ">" + frappe.utils.escape_html(str(v or "")) + "</td>")
+        cells.insert(1, "<td " + cell + '><a href="/app/arrival-and-deployment/' + doc.name + '">'
+                     + frappe.utils.escape_html(doc.name) + "</a></td>")
+        # no "+=" either: a Server Script cannot run augmented assignment
+        header_row = "<tr>"
+        for h in headers:
+            header_row = header_row + "<th " + cell + ">" + h + "</th>"
+        header_row = header_row + "</tr>"
+        table = ("<p><b>Arrival Date:</b> " + frappe.utils.escape_html(heading) + "</p>"
+                 + '<table style="border-collapse:collapse">' + header_row + "<tr>" + "".join(cells) + "</tr></table>")
+
+        cc = None
+        if doc.email_onboarding_mailbox:
+            cc = frappe.db.get_value("Arrival Department Email",
+                                     {"parenttype": "Hiring Settings", "department": "Onboarding"}, "email")
+        frappe.sendmail(
+            recipients=officer_emails,
+            cc=cc,
+            sender=sender,
+            reply_to=sender_email,
+            subject="New Candidate Ready for Onboarding: " + frappe.utils.escape_html(str(display_name))
+                    + ", arriving " + frappe.utils.formatdate(doc.arrival_date),
+            message="<p>Dear Onboarding Team,</p><p>A new candidate is ready for onboarding:</p>" + table
+                    + '<p>Please review the <a href="/app/arrival-and-deployment/' + doc.name
+                    + '">Arrival and Deployment Document</a> and prepare accordingly.</p>' + assigned_by,
+        )
+
+# 2. Arrived or Did Not Arrive: tell the Recruiter
+outcome = None
+if state == "Did Not Arrive" and moved:
+    outcome = "Did Not Arrive"
+elif state in ARRIVED and old not in ARRIVED:
+    outcome = "Joined"
+if backend_removed and outcome and doc.recruiter:
+    recruiter_email = frappe.db.get_value("User", doc.recruiter, "email")
+    if recruiter_email:
+        designation = None
+        if ccp:
+            ja = frappe.db.get_value(CCP, ccp, "job_applicant")
+            if ja:
+                row = frappe.db.get_value("Job Applicant", ja, ["designation", "one_fm_designation"], as_dict=True)
+                if row:
+                    designation = row.designation or row.one_fm_designation
+        arrived = outcome == "Joined"
+        name_html = frappe.utils.escape_html(doc.candidate_name or "")
+        frappe.sendmail(
+            recipients=[recruiter_email],
+            subject=("Candidate Arrived" if arrived else "Urgent: Candidate Did Not Arrive") + " - " + name_html,
+            message="<p>Dear Recruiter,</p><p>Please be informed that the candidate <b>" + name_html + "</b> ("
+                    + (frappe.utils.escape_html(designation) if designation else "N/A") + ") "
+                    + ("has arrived as scheduled." if arrived else "did not arrive as scheduled.")
+                    + '</p><p>Please review the <a href="/app/arrival-and-deployment/' + doc.name
+                    + '">Arrival and Deployment Document</a>' + ("" if arrived else " and take necessary action") + ".</p>",
+        )
+
+# 3. Candidate Country Process: department, status and plan
+if ccp:
+    if doc.department and not frappe.db.get_value(CCP, ccp, "department"):
+        frappe.db.set_value(CCP, ccp, "department", doc.department)
+
+    if state == "Pending Onboarding" and moved and frappe.db.get_value(CCP, ccp, "status") == "In Process":
+        frappe.db.set_value(CCP, ccp, "status", "Arriving")
+    elif state in ARRIVED and old not in ARRIVED:
+        frappe.db.set_value(CCP, ccp, "status", "Joined")
+    elif state == "Did Not Arrive" and moved:
+        frappe.db.set_value(CCP, ccp, "status", "Did Not Arrive")
+
+    # Save the CCP so it recalculates its live plan. Not on insert: the CCP that creates this arrival is still being
+    # saved, and saving it again from inside would make a second Arrival and Deployment.
+    if moved and before:
+        try:
+            frappe.get_doc(CCP, ccp).save()
+        except Exception as e:
+            frappe.log_error(title="CCP Recalculate Error",
+                             message="Failed to recalculate CCP live ETA for " + str(ccp) + ": " + str(e))
+''',
+	"Arrival v3 - Before Delete": r'''# Site Server Script (not part of the map). Type DocType Event, reference doctype Arrival and Deployment, event Before Delete. Copied from BA (2026-11-18 12:29:10.149212).
+# Replaces the Arrival and Deployment controller on_trash(): a wrong arrival is deleted, so free the Candidate Country
+# Process tracker row (the step goes back to Pending) and put the CCP back In Process if this arrival had moved it to
+# Arriving. Frappe removes the ToDos itself.
+CCP = "Candidate Country Process"
+DETAILS = "Candidate Country Process Details"
+SUBMITTED = ("Pending Onboarding", "Onboarding Confirmed", "Pick Up Arranged", "Pending Support Departments")
+ccp = doc.candidate_country_process
+
+if ccp:
+    if (
+        doc.get("workflow_state") in SUBMITTED
+        and frappe.db.get_value(CCP, ccp, "status") == "Arriving"
+        and not frappe.db.exists("Arrival and Deployment", {
+            "candidate_country_process": ccp,
+            "name": ["!=", doc.name],
+            "workflow_state": ["in", list(SUBMITTED)],
+        })
+    ):
+        frappe.db.set_value(CCP, ccp, "status", "In Process")
+
+    rows = frappe.get_all(DETAILS, filters={"parent": ccp, "reference_type": doc.doctype, "reference_name": doc.name},
+                          pluck="name")
+    for row in rows:
+        frappe.db.set_value(DETAILS, row, {"reference_name": None, "status": "Pending", "actual_date": None},
+                            update_modified=True)
+
+    if rows:
+        try:
+            frappe.get_doc(CCP, ccp).save()
+        except Exception as e:
+            frappe.log_error(title="CCP Recalculate Error",
+                             message="Failed to recalculate CCP live ETA for " + str(ccp) + ": " + str(e))
+''',
 }
 
-
-def run_script(script_name, doc, action=None):
-	"""Run a script the way the BPMN engine does and return its result."""
-	result = {}
-	with patch("frappe.msgprint"):
-		exec(SCRIPTS[script_name], {"frappe": frappe, "doc": doc, "task_data": {"action": action}, "result": result})
-	return result
+TRANSPORTATION_USER = "test_ad_transport@example.com"
+SECOND_TRANSPORTATION_USER = "test_ad_transport_2@example.com"
+SIGNING_RECRUITER = "test_ad_signing_recruiter@example.com"
 
 
-class TestArrivalProcessChecks(FrappeTestCase):
-	"""The checks the Arrival and Deployment Lifecycle process runs before a step moves on."""
+def run_script(script_name, doc):
+	"""Run a Server Script body on the arrival the way the engine or the DocType Event does."""
+	exec(SCRIPTS[script_name], {"frappe": frappe, "json": json, "doc": doc})
+
+
+def run_after_save(doc, old_state):
+	"""Run After Save as if the arrival had just moved from old_state (None: just inserted)."""
+	before = None
+	if old_state:
+		before = frappe.get_doc(doc.as_dict())
+		before.workflow_state = old_state
+	doc._doc_before_save = before
+	run_script("Arrival v3 - After Save", doc)
+
+
+def backend_removed(removed):
+	"""Answer After Save's lookup of the Process backend_code_removal_status."""
+	real_get_value = frappe.db.get_value
+
+	def get_value(doctype, *args, **kwargs):
+		if doctype == "BPMN Process Model":
+			return "Arrival and Deployment Lifecycle"
+		if doctype == "Process" and "backend_code_removal_status" in args:
+			return "Removed on Production" if removed else "Pending"
+		return real_get_value(doctype, *args, **kwargs)
+
+	return patch.object(frappe.db, "get_value", get_value)
+
+
+def bulk_email_rules(rules=True):
+	"""Stand in for site_rules("Arrival - Bulk Emails"): the script's functions, or None when it is missing."""
+	namespace = None
+	if rules:
+		namespace = {"frappe": frappe}
+		exec(SCRIPTS["Arrival - Bulk Emails"], namespace)
+	return patch("one_fm.one_fm.processa_rules.site_rules", return_value=namespace)
+
+
+def fake_process(next_state):
+	"""Stand in for the Processa step: move the arrival, or send it back when it has no Arrival Date."""
+
+	def complete(name, action):
+		if not frappe.db.get_value("Arrival and Deployment", name, "arrival_date"):
+			raise frappe.ValidationError("Please ensure Arrival Date is filled before submitting to Onboarding.")
+		doc = frappe.get_doc("Arrival and Deployment", name)
+		doc.workflow_state = next_state
+		doc.save()
+
+	return patch("one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment.complete_processa_task", complete)
+
+
+def make_user(email, first_name, last_name=None):
+	if not frappe.db.exists("User", email):
+		frappe.get_doc(
+			{"doctype": "User", "email": email, "first_name": first_name, "last_name": last_name, "send_welcome_email": 0}
+		).insert()
+
+
+def _make_ccp(candidate_name):
+	from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process import (
+		make_agency_country_process,
+	)
+
+	return frappe.get_doc(
+		{
+			"doctype": "Candidate Country Process",
+			"candidate_name": candidate_name,
+			"agency_country_process": make_agency_country_process(),
+			"start_date": "2026-10-01",
+		}
+	).insert()
+
+
+def _make_tracked_ccp(candidate_name, department=None):
+	"""A Candidate Country Process with an "Arrival & Deployment" tracker row."""
+	from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process import (
+		make_agency_country_process,
+		make_ccp_doc,
+	)
+
+	return (
+		make_ccp_doc([{"process_name": "Arrival & Deployment", "duration_in_days": 5, "status": "Pending"}])
+		.update(
+			{
+				"agency_country_process": make_agency_country_process(),
+				"candidate_name": candidate_name,
+				"department": department,
+			}
+		)
+		.insert()
+	)
+
+
+def _make_arrival(candidate_name, arrival_date="2026-10-20", transportation_manager=None, recruiter="Administrator"):
+	return frappe.get_doc(
+		{
+			"doctype": "Arrival and Deployment",
+			"candidate_name": candidate_name,
+			"arrival_date": arrival_date,
+			"recruiter": recruiter,
+			"onboarding_officer": "Administrator",
+			"transportation_manager": transportation_manager,
+		}
+	).insert()
+
+
+def _make_overseas_arrival(ccp, department=None):
+	make_user(SIGNING_RECRUITER, "Signing", "Recruiter")
+	make_user(TRANSPORTATION_USER, "Transport")
+	return frappe.get_doc(
+		{
+			"doctype": "Arrival and Deployment",
+			"candidate_country_process": ccp.name,
+			"arrival_date": "2026-10-20",
+			"ticket_attachment": "/private/files/test_ticket.pdf",
+			"recruiter": SIGNING_RECRUITER,
+			"onboarding_officer": "Administrator",
+			"transportation_manager": TRANSPORTATION_USER,
+			"department": department,
+		}
+	).insert()
+
+
+class TestArrivalMapScripts(FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_user(SIGNING_RECRUITER, "Signing", "Recruiter")
 
 	def test_site_scripts_match_this_file(self):
 		for name, body in SCRIPTS.items():
@@ -72,108 +517,206 @@ class TestArrivalProcessChecks(FrappeTestCase):
 				continue
 			self.assertEqual(saved.strip(), body.strip(), name)
 
-	def test_arrival_date_mandatory_for_onboarding(self):
+	def test_set_recruiter_takes_the_owner_when_blank(self):
+		ard = _make_arrival("Test Set Recruiter Owner", recruiter=None)
+		frappe.db.set_value("Arrival and Deployment", ard.name, {"owner": SIGNING_RECRUITER, "recruiter": None})
+		ard.reload()
+
+		run_script("Arrival - Set Recruiter", ard)
+
+		self.assertEqual(frappe.db.get_value("Arrival and Deployment", ard.name, "recruiter"), SIGNING_RECRUITER)
+
+	def test_set_recruiter_leaves_an_administrator_owner_and_a_set_recruiter_alone(self):
+		by_admin = _make_arrival("Test Set Recruiter Admin", recruiter=None)
+		frappe.db.set_value("Arrival and Deployment", by_admin.name, "recruiter", None)
+		by_admin.reload()
+		run_script("Arrival - Set Recruiter", by_admin)
+		self.assertIsNone(frappe.db.get_value("Arrival and Deployment", by_admin.name, "recruiter"))
+
+		already_set = _make_arrival("Test Set Recruiter Kept")
+		frappe.db.set_value("Arrival and Deployment", already_set.name, "owner", SIGNING_RECRUITER)
+		already_set.reload()
+		run_script("Arrival - Set Recruiter", already_set)
+		self.assertEqual(frappe.db.get_value("Arrival and Deployment", already_set.name, "recruiter"), "Administrator")
+
+
+class TestArrivalValidateScript(FrappeTestCase):
+	def test_submit_needs_the_arrival_date_the_ticket_and_the_onboarding_officer(self):
 		doc = frappe.new_doc("Arrival and Deployment")
-		self.assertFalse(run_script("Arrival Details Mandatory", doc)["arrival_details_valid"])
-		doc.arrival_date = frappe.utils.today()
-		self.assertTrue(run_script("Arrival Details Mandatory", doc)["arrival_details_valid"])
+		doc.workflow_state = "Pending Onboarding"
+		with self.assertRaisesRegex(frappe.ValidationError, "Arrival Date"):
+			run_script("Arrival v3 - Validate", doc)
 
-	def test_overseas_hire_needs_the_ticket(self):
-		doc = frappe.new_doc("Arrival and Deployment")
-		doc.candidate_country_process = "CCP-TEST-001"
-		doc.arrival_date = frappe.utils.today()
-		self.assertFalse(run_script("Arrival Details Mandatory", doc)["arrival_details_valid"])
-		doc.ticket_attachment = "/private/files/test-ticket.pdf"
-		self.assertTrue(run_script("Arrival Details Mandatory", doc)["arrival_details_valid"])
+		doc.arrival_date = "2026-10-20"
+		with self.assertRaisesRegex(frappe.ValidationError, "Onboarding Officer"):
+			run_script("Arrival v3 - Validate", doc)
 
-	def test_overseas_onboarding_needs_a_transportation_manager(self):
-		doc = frappe.new_doc("Arrival and Deployment")
-		doc.candidate_country_process = "CCP-TEST"
-		self.assertFalse(run_script("Transportation Manager is Mandatory", doc)["transportation_manager_valid"])
-		doc.transportation_manager = "Administrator"
-		self.assertTrue(run_script("Transportation Manager is Mandatory", doc)["transportation_manager_valid"])
-
-	def test_a_local_hire_needs_no_transportation_manager(self):
-		doc = frappe.new_doc("Arrival and Deployment")
-		self.assertTrue(run_script("Transportation Manager is Mandatory", doc)["transportation_manager_valid"])
-
-	def test_a_pickup_is_arranged_only_for_overseas_hires(self):
-		local = frappe.new_doc("Arrival and Deployment")
-		self.assertFalse(run_script("Transportation Manager is Mandatory", local, "Arrange Pick Up")["transportation_manager_valid"])
-		overseas = frappe.new_doc("Arrival and Deployment")
-		overseas.candidate_country_process = "CCP-TEST"
-		overseas.transportation_manager = "Administrator"
-		self.assertTrue(run_script("Transportation Manager is Mandatory", overseas, "Arrange Pick Up")["transportation_manager_valid"])
-
-	def test_the_controller_no_longer_blocks_the_save(self):
-		doc = frappe.new_doc("Arrival and Deployment")
-		doc.candidate_country_process = "CCP-TEST"
-		doc.workflow_state = "Onboarding Confirmed"
-		doc.flags.ignore_links = True
-		doc.validate()
-
-
-class TestOnboardingOfficerEmail(FrappeTestCase):
-	def test_subject_has_the_arrival_date_and_hr_mailbox_is_copied(self):
-		hiring_settings = frappe.get_single("Hiring Settings")
-		hiring_settings.set(
-			"arrival_department_emails",
-			[
-				{"department": "Onboarding", "email": "test_hr_mailbox@example.com"},
-			],
-		)
-		hiring_settings.save()
-		doc = frappe.new_doc("Arrival and Deployment")
-		doc.candidate_name = "Test Onboarding Email"
 		doc.onboarding_officer = "Administrator"
-		doc.arrival_date = "2026-10-15"
+		run_script("Arrival v3 - Validate", doc)
 
-		with patch("frappe.enqueue") as enqueue:
-			doc.notify_onboarding_officer()
+		doc.candidate_country_process = "CCP-TEST"
+		with self.assertRaisesRegex(frappe.ValidationError, "Ticket"):
+			run_script("Arrival v3 - Validate", doc)
+		doc.ticket_attachment = "/private/files/test-ticket.pdf"
+		run_script("Arrival v3 - Validate", doc)
 
-		email = enqueue.call_args.kwargs
-		self.assertIn(frappe.utils.formatdate("2026-10-15"), email["subject"])
-		self.assertIn("<b>Arrival Date:</b> 15th October 2026", email["message"])
-		self.assertIn("<th", email["message"])
-		self.assertIn("Test Onboarding Email", email["message"])
-		self.assertIn("Dear Onboarding Team,", email["message"])
-		self.assertEqual(email["cc"], "test_hr_mailbox@example.com")
+	def test_overseas_confirm_needs_a_transportation_manager(self):
+		doc = frappe.new_doc("Arrival and Deployment")
+		doc.workflow_state = "Onboarding Confirmed"
+		run_script("Arrival v3 - Validate", doc)
 
-		from frappe.email.doctype.email_account.email_account import EmailAccount
+		doc.candidate_country_process = "CCP-TEST"
+		with self.assertRaisesRegex(frappe.ValidationError, "Transportation Manager"):
+			run_script("Arrival v3 - Validate", doc)
+		doc.transportation_manager = "Administrator"
+		run_script("Arrival v3 - Validate", doc)
 
-		account = EmailAccount.find_default_outgoing()
-		self.assertEqual(email["sender"], f"Administrator <{account.email_id}>")
-		self.assertEqual(email["reply_to"], frappe.db.get_value("User", "Administrator", "email"))
-		self.assertIn("Arrival ticket was assigned by Administrator.", email["message"])
-		self.assertNotIn("Best Regards", email["message"])
+	def test_status_hiring_type_and_tracker_row_follow_the_state(self):
+		ccp = _make_tracked_ccp("_Test Validate Tracker")
+		doc = frappe.new_doc("Arrival and Deployment")
+		run_script("Arrival v3 - Validate", doc)
+		self.assertEqual(doc.hiring_type, "Local")
 
-		doc.email_onboarding_mailbox = 0
-		with patch("frappe.enqueue") as enqueue:
-			doc.notify_onboarding_officer()
-		self.assertIsNone(enqueue.call_args.kwargs["cc"])
-
-	def test_second_onboarding_officer_gets_the_email(self):
-		second = "test_second_onboarding@example.com"
-		if not frappe.db.exists("User", second):
-			frappe.get_doc(
-				{"doctype": "User", "email": second, "first_name": "Second", "send_welcome_email": 0}
-			).insert()
-		doc = frappe.get_doc(
+		doc.update(
 			{
-				"doctype": "Arrival and Deployment",
-				"candidate_name": "Test Second Officer",
-				"arrival_date": "2026-10-15",
-				"onboarding_officer": "Administrator",
-				"second_onboarding_officer": second,
+				"candidate_country_process": ccp.name,
+				"arrival_date": "2026-10-20",
+				"transportation_manager": "Administrator",
+				"workflow_state": "Onboarding Confirmed",
 			}
-		).insert()
+		)
+		run_script("Arrival v3 - Validate", doc)
+		row = ccp.agency_process_details[0]
+		row.reload()
+		self.assertEqual((doc.status, doc.hiring_type), ("Arriving", "Overseas"))
+		self.assertEqual((row.status, str(row.actual_date)), ("Arriving", "2026-10-20"))
 
-		with patch("frappe.enqueue") as enqueue:
-			doc.notify_onboarding_officer()
+		doc.workflow_state = "Arrived"
+		run_script("Arrival v3 - Validate", doc)
+		row.reload()
+		self.assertEqual((doc.status, row.status), ("Joined", "Joined"))
 
-		self.assertIn(second, enqueue.call_args.kwargs["recipients"])
-		# The process assigns the tasks; the email no longer assigns the officers.
-		self.assertFalse(frappe.db.exists("ToDo", {"reference_name": doc.name, "allocated_to": second, "status": "Open"}))
+	def test_the_department_on_the_ccp_wins(self):
+		ccp = _make_tracked_ccp("_Test Validate Department", department="_Test Arrival Department A")
+		doc = frappe.new_doc("Arrival and Deployment")
+		doc.candidate_country_process = ccp.name
+		doc.department = "_Test Arrival Department B"
+
+		run_script("Arrival v3 - Validate", doc)
+
+		self.assertEqual(doc.department, "_Test Arrival Department A")
+
+
+class TestArrivalAfterSaveScript(FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_user(SIGNING_RECRUITER, "Signing", "Recruiter")
+		make_user(TRANSPORTATION_USER, "Transport")
+
+	def submitted(self, arrival):
+		arrival.workflow_state = "Pending Onboarding"
+		with backend_removed(False):
+			run_after_save(arrival, "Draft")
+
+	def test_submit_moves_an_in_process_ccp_to_arriving_and_leaves_a_closed_one_alone(self):
+		ccp = _make_ccp("Test Arriving On Submit")
+		self.submitted(_make_overseas_arrival(ccp))
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "Arriving")
+
+		closed = _make_ccp("Test Closed CCP On Submit")
+		arrival = _make_overseas_arrival(closed)
+		frappe.db.set_value("Candidate Country Process", closed.name, "status", "on Hold")
+		self.submitted(arrival)
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", closed.name, "status"), "on Hold")
+
+	def test_the_outcome_sets_the_ccp_status(self):
+		for outcome, status in (("Arrived", "Joined"), ("Did Not Arrive", "Did Not Arrive")):
+			ccp = _make_ccp(f"Test CCP {outcome}")
+			arrival = _make_overseas_arrival(ccp)
+			arrival.workflow_state = outcome
+			with backend_removed(False):
+				run_after_save(arrival, "Pick Up Arranged")
+			self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), status)
+
+	def test_department_entered_on_the_arrival_fills_a_blank_ccp(self):
+		ccp = _make_ccp("Test Arrival Department Fills CCP")
+		arrival = _make_overseas_arrival(ccp, department="_Test Arrival Department B")
+		with backend_removed(False):
+			run_after_save(arrival, None)
+
+		self.assertEqual(
+			frappe.db.get_value("Candidate Country Process", ccp.name, "department"), "_Test Arrival Department B"
+		)
+
+	def test_emails_go_out_only_after_the_backend_code_is_removed(self):
+		arrival = _make_arrival("Test After Save Emails", recruiter=SIGNING_RECRUITER)
+		arrival.workflow_state = "Pending Onboarding"
+		with backend_removed(False), patch("frappe.sendmail") as sendmail:
+			run_after_save(arrival, "Draft")
+		sendmail.assert_not_called()
+
+		with backend_removed(True), patch("frappe.sendmail") as sendmail:
+			run_after_save(arrival, "Draft")
+		self.assertEqual(
+			sendmail.call_args.kwargs["recipients"], [frappe.db.get_value("User", "Administrator", "email")]
+		)
+		self.assertIn("Arrival ticket was assigned by Signing Recruiter.", sendmail.call_args.kwargs["message"])
+
+		arrival.workflow_state = "Arrived"
+		with backend_removed(True), patch("frappe.sendmail") as sendmail:
+			run_after_save(arrival, "Onboarding Confirmed")
+		self.assertEqual(sendmail.call_args.kwargs["recipients"], [SIGNING_RECRUITER])
+		self.assertTrue(sendmail.call_args.kwargs["subject"].startswith("Candidate Arrived"))
+
+
+class TestArrivalBeforeDeleteScript(FrappeTestCase):
+	def submit_arrival(self, ccp, candidate_name, workflow_state="Pending Onboarding"):
+		ard = _make_arrival(candidate_name)
+		frappe.db.set_value(
+			"Arrival and Deployment",
+			ard.name,
+			{"candidate_country_process": ccp.name, "workflow_state": workflow_state},
+		)
+		return ard.name
+
+	def delete(self, name):
+		run_script("Arrival v3 - Before Delete", frappe.get_doc("Arrival and Deployment", name))
+		frappe.delete_doc("Arrival and Deployment", name)
+
+	def test_deleting_an_overseas_arrival_frees_the_tracker_row(self):
+		ccp = _make_tracked_ccp("_Test Delete Arrival Frees Row")
+		arrival = self.submit_arrival(ccp, "Test Delete Frees CCP Row")
+		row = ccp.agency_process_details[0]
+		row.db_set(
+			{
+				"reference_type": "Arrival and Deployment",
+				"reference_name": arrival,
+				"status": "Arriving",
+				"actual_date": "2026-10-20",
+			}
+		)
+		frappe.db.set_value("Candidate Country Process", ccp.name, "status", "Arriving")
+
+		self.delete(arrival)
+
+		row.reload()
+		self.assertEqual((row.reference_name, row.status, row.actual_date), (None, "Pending", None))
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "In Process")
+
+	def test_ccp_stays_arriving_while_another_submitted_arrival_holds_it(self):
+		ccp = _make_tracked_ccp("_Test Delete Arrival Sibling")
+		first = self.submit_arrival(ccp, "Test Delete First Of Two")
+		second = self.submit_arrival(ccp, "Test Delete Second Of Two", workflow_state="Onboarding Confirmed")
+		draft = self.submit_arrival(ccp, "Test Delete Draft", workflow_state="Draft")
+		frappe.db.set_value("Candidate Country Process", ccp.name, "status", "Arriving")
+
+		self.delete(draft)
+		self.delete(first)
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "Arriving")
+
+		self.delete(second)
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "In Process")
 
 
 class TestPendingOnboardingEditors(FrappeTestCase):
@@ -204,10 +747,6 @@ class TestPendingOnboardingEditors(FrappeTestCase):
 		self.assertEqual(rows["Onboarding Officer"].doc_status, rows["Recruiter"].doc_status)
 
 
-TRANSPORTATION_USER = "test_ad_transport@example.com"
-SECOND_TRANSPORTATION_USER = "test_ad_transport_2@example.com"
-
-
 class TestArrivalEndsWithTransportation(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -217,11 +756,6 @@ class TestArrivalEndsWithTransportation(FrappeTestCase):
 		if not frappe.db.exists("Workflow", "Arrival and Deployment"):
 			raise unittest.SkipTest("Arrival and Deployment workflow is created by earlier patches")
 		end_arrival_at_transportation_confirmation.execute()
-		for user in (TRANSPORTATION_USER, SECOND_TRANSPORTATION_USER):
-			if not frappe.db.exists("User", user):
-				frappe.get_doc(
-					{"doctype": "User", "email": user, "first_name": "Transport", "send_welcome_email": 0}
-				).insert()
 
 	def test_workflow_offers_confirm_onboarding_then_arrival_by_hire_type(self):
 		workflow = frappe.get_doc("Workflow", "Arrival and Deployment")
@@ -249,16 +783,14 @@ class TestArrivalEndsWithTransportation(FrappeTestCase):
 		self.assertFalse([t for t in workflow.transitions if t.action == "Submit to Support Departments"])
 		self.assertFalse(frappe.db.exists("DocType", "Arrival Acknowledgement"))
 
-	def test_status_follows_the_workflow_state(self):
-		ard = _make_arrival("Test Status Follows State")
-		for state, status in (("Pending Onboarding", "Pending"), ("Onboarding Confirmed", "Arriving"), ("Arrived", "Joined")):
-			ard.workflow_state = state
-			ard.save()
-			self.assertEqual(ard.status, status, state)
-	def test_a_new_arrival_starts_in_draft(self):
-		from one_fm.patches.v15_0.default_arrival_deployment_workflow_state_to_draft import execute
+	def test_the_patch_turns_the_workflow_off_and_starts_new_arrivals_in_draft(self):
+		from one_fm.patches.v15_0.move_arrival_and_deployment_to_processa import execute
 
+		frappe.db.set_value("Workflow", "Arrival and Deployment", "is_active", 1)
 		execute()
+		execute()
+
+		self.assertEqual(frappe.db.get_value("Workflow", "Arrival and Deployment", "is_active"), 0)
 		meta = frappe.get_meta("Arrival and Deployment", cached=False)
 		self.assertEqual(meta.get_field("workflow_state").default, "Draft")
 
@@ -269,6 +801,7 @@ class TestArrivalEndsWithTransportation(FrappeTestCase):
 				meta.get_field(fieldname).mandatory_depends_on,
 				'eval:doc.workflow_state && doc.workflow_state != "Draft"',
 			)
+
 
 class TestCandidateDetails(FrappeTestCase):
 	def test_candidate_detail_fields_fetch_from_existing_fields(self):
@@ -314,13 +847,12 @@ class TestCandidateDetails(FrappeTestCase):
 			"candidate_country_process.department",
 		)
 
-	def test_hiring_type_follows_the_candidate_country_process(self):
-		local = _make_arrival("Test Local Hiring Type")
-		self.assertEqual(local.hiring_type, "Local")
+	def test_a_typed_department_saves_on_the_ccp_and_reaches_the_arrival(self):
+		ccp = _make_tracked_ccp("Test Typed Department", department="Security Guards - Avenues Mall")
+		arrival = _make_overseas_arrival(ccp)
 
-		local.candidate_country_process = _make_ccp("Test Overseas Hiring Type").name
-		local.save()
-		self.assertEqual(local.hiring_type, "Overseas")
+		self.assertFalse(frappe.db.exists("Department", "Security Guards - Avenues Mall"))
+		self.assertEqual(arrival.department, "Security Guards - Avenues Mall")
 
 	def test_backfill_sets_hiring_type_department_and_agency(self):
 		from one_fm.patches.v15_0 import set_hiring_type_and_agency_on_arrivals
@@ -397,21 +929,36 @@ class TestCandidateDetails(FrappeTestCase):
 
 		self.assertIsNone(frappe.db.get_value("Arrival and Deployment", ard.name, "job_applicant"))
 
+	def test_patch_moves_in_process_ccps_with_a_submitted_arrival_to_arriving(self):
+		from one_fm.patches.v15_0 import set_ccp_arriving_for_submitted_arrivals
+
+		submitted = _make_ccp("Test Patch Submitted")
+		draft = _make_ccp("Test Patch Draft")
+		arrival = _make_overseas_arrival(submitted)
+		frappe.db.set_value("Arrival and Deployment", arrival.name, "workflow_state", "Pending Onboarding")
+		frappe.db.set_value("Candidate Country Process", submitted.name, "status", "In Process")
+		_make_overseas_arrival(draft)
+
+		set_ccp_arriving_for_submitted_arrivals.execute()
+
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", submitted.name, "status"), "Arriving")
+		self.assertEqual(frappe.db.get_value("Candidate Country Process", draft.name, "status"), "In Process")
+
 
 class TestBulkArrivals(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		from one_fm.patches.v15_0 import end_arrival_at_transportation_confirmation
-
-		if not frappe.db.exists("Workflow", "Arrival and Deployment"):
-			raise unittest.SkipTest("Arrival and Deployment workflow is created by earlier patches")
-		end_arrival_at_transportation_confirmation.execute()
 		for user in (TRANSPORTATION_USER, SECOND_TRANSPORTATION_USER):
-			if not frappe.db.exists("User", user):
-				frappe.get_doc(
-					{"doctype": "User", "email": user, "first_name": "Transport", "send_welcome_email": 0}
-				).insert()
+			make_user(user, "Transport")
+		make_user(SIGNING_RECRUITER, "Signing", "Recruiter")
+
+	def setUp(self):
+		# Only the grouped bulk emails are under test here. After Save's own emails (sent once the backend
+		# is "Removed on Production", and skipped on a real bulk request) are in TestArrivalAfterSaveScript.
+		single_emails_off = backend_removed(False)
+		single_emails_off.start()
+		self.addCleanup(single_emails_off.stop)
 
 	def test_bulk_submit_sends_one_email_and_reports_what_could_not_move(self):
 		first = _make_arrival("Test Bulk One")
@@ -423,15 +970,14 @@ class TestBulkArrivals(FrappeTestCase):
 			bulk_submit_to_onboarding,
 		)
 
-		with fake_process("Pending Onboarding"), patch("frappe.sendmail") as sendmail, patch(
-			"frappe.enqueue"
-		) as enqueue, patch("frappe.msgprint") as msgprint:
+		with fake_process("Pending Onboarding"), bulk_email_rules(), patch("frappe.sendmail") as sendmail, patch(
+			"frappe.msgprint"
+		) as msgprint:
 			bulk_submit_to_onboarding(frappe.as_json([first.name, second.name, no_date.name]))
 
 		self.assertEqual(sendmail.call_count, 1)
 		message = sendmail.call_args.kwargs["message"]
 		self.assertIn("Arrival ticket was assigned by Administrator.", message)
-		self.assertNotIn("Best Regards", message)
 		self.assertEqual(
 			sendmail.call_args.kwargs["reply_to"], frappe.db.get_value("User", "Administrator", "email")
 		)
@@ -440,7 +986,6 @@ class TestBulkArrivals(FrappeTestCase):
 		self.assertIn(first.name, message.split("/app/arrival-and-deployment?name=")[1].split('"')[0].replace("%2D", "-"))
 		self.assertIn("Test Bulk Two", message)
 		self.assertNotIn("Test Bulk No Date", message)
-		self.assertFalse([c for c in enqueue.call_args_list if c.kwargs.get("method") is frappe.sendmail])
 		self.assertIn(no_date.name, msgprint.call_args.args[0])
 		self.assertEqual(
 			frappe.db.get_value("Arrival and Deployment", first.name, "workflow_state"), "Pending Onboarding"
@@ -463,11 +1008,57 @@ class TestBulkArrivals(FrappeTestCase):
 			bulk_confirm_onboarding,
 		)
 
-		with fake_process("Onboarding Confirmed"), patch("frappe.sendmail") as sendmail:
+		with fake_process("Onboarding Confirmed"), bulk_email_rules(), patch("frappe.sendmail") as sendmail:
 			bulk_confirm_onboarding(frappe.as_json([a.name for a in arrivals]))
 
 		recipients = sorted(tuple(c.kwargs["recipients"]) for c in sendmail.call_args_list)
 		self.assertEqual(recipients, [(TRANSPORTATION_USER,), (SECOND_TRANSPORTATION_USER,)])
+
+	def test_bulk_submit_signs_the_email_as_the_submitter(self):
+		from one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment import (
+			bulk_submit_to_onboarding,
+		)
+
+		mine = _make_arrival("Test Signed Mine")
+		theirs = _make_arrival("Test Signed Theirs", recruiter=SIGNING_RECRUITER)
+
+		with fake_process("Pending Onboarding"), bulk_email_rules(), patch("frappe.sendmail") as sendmail:
+			bulk_submit_to_onboarding(frappe.as_json([mine.name, theirs.name]))
+
+		self.assertEqual(
+			[c.kwargs["reply_to"] for c in sendmail.call_args_list],
+			[frappe.db.get_value("User", "Administrator", "email")],
+		)
+
+	def test_pickup_email_names_the_recruiter_who_assigned_the_ticket(self):
+		from one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment import (
+			bulk_confirm_onboarding,
+		)
+
+		arrival = _make_arrival(
+			"Test Signed Pickup", transportation_manager=TRANSPORTATION_USER, recruiter=SIGNING_RECRUITER
+		)
+		arrival.workflow_state = "Pending Onboarding"
+		arrival.save()
+
+		with fake_process("Onboarding Confirmed"), bulk_email_rules(), patch("frappe.sendmail") as sendmail:
+			bulk_confirm_onboarding(frappe.as_json([arrival.name]))
+
+		self.assertEqual(sendmail.call_args.kwargs["reply_to"], SIGNING_RECRUITER)
+		self.assertIn("Arrival ticket was assigned by Signing Recruiter.", sendmail.call_args.kwargs["message"])
+
+	def test_a_missing_bulk_emails_script_is_reported_and_nothing_moves(self):
+		from one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment import (
+			bulk_confirm_onboarding,
+			bulk_submit_to_onboarding,
+		)
+
+		arrival = _make_arrival("Test Bulk Emails Missing")
+		for bulk_action in (bulk_submit_to_onboarding, bulk_confirm_onboarding):
+			with fake_process("Pending Onboarding"), bulk_email_rules(rules=False), patch("frappe.sendmail"):
+				with self.assertRaisesRegex(frappe.ValidationError, "Arrival - Bulk Emails is missing"):
+					bulk_action(frappe.as_json([arrival.name]))
+		self.assertEqual(frappe.db.get_value("Arrival and Deployment", arrival.name, "workflow_state"), "Draft")
 
 	def test_an_arrival_with_no_running_process_is_reported(self):
 		from one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment import complete_processa_task
@@ -538,47 +1129,6 @@ class TestBulkArrivals(FrappeTestCase):
 		self.assertIsNone(frappe.db.get_value("Arrival and Deployment", arrived.name, "ticket_attachment"))
 
 
-def fake_process(next_state):
-	"""Stand in for the Processa step: move the arrival, or send it back when it has no Arrival Date."""
-
-	def complete(name, action):
-		if not frappe.db.get_value("Arrival and Deployment", name, "arrival_date"):
-			raise frappe.ValidationError("Please ensure Arrival Date is filled before submitting to Onboarding.")
-		doc = frappe.get_doc("Arrival and Deployment", name)
-		doc.workflow_state = next_state
-		doc.save()
-
-	return patch("one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment.complete_processa_task", complete)
-
-
-def _make_ccp(candidate_name):
-	from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process import (
-		make_agency_country_process,
-	)
-
-	return frappe.get_doc(
-		{
-			"doctype": "Candidate Country Process",
-			"candidate_name": candidate_name,
-			"agency_country_process": make_agency_country_process(),
-			"start_date": "2026-10-01",
-		}
-	).insert()
-
-
-def _make_arrival(candidate_name, arrival_date="2026-10-20", transportation_manager=None):
-	return frappe.get_doc(
-		{
-			"doctype": "Arrival and Deployment",
-			"candidate_name": candidate_name,
-			"arrival_date": arrival_date,
-			"recruiter": "Administrator",
-			"onboarding_officer": "Administrator",
-			"transportation_manager": transportation_manager,
-		}
-	).insert()
-
-
 class TestJobApplicantConnection(FrappeTestCase):
 	def test_connections_count_the_linked_job_applicant(self):
 		from one_fm.utils import get_sibling_counts
@@ -595,201 +1145,6 @@ class TestJobApplicantConnection(FrappeTestCase):
 			counts["count"]["external_links_found"],
 			[{"doctype": "Job Applicant", "count": 1, "open_count": 0}],
 		)
-
-
-SIGNING_RECRUITER = "test_ad_signing_recruiter@example.com"
-
-
-class TestOnboardingEmailSignedByRecruiter(FrappeTestCase):
-	@classmethod
-	def setUpClass(cls):
-		super().setUpClass()
-		from one_fm.patches.v15_0 import end_arrival_at_transportation_confirmation
-
-		if not frappe.db.exists("Workflow", "Arrival and Deployment"):
-			raise unittest.SkipTest("Arrival and Deployment workflow is created by earlier patches")
-		end_arrival_at_transportation_confirmation.execute()
-		if not frappe.db.exists("User", TRANSPORTATION_USER):
-			frappe.get_doc(
-				{
-					"doctype": "User",
-					"email": TRANSPORTATION_USER,
-					"first_name": "Transport",
-					"send_welcome_email": 0,
-				}
-			).insert()
-		if not frappe.db.exists("User", SIGNING_RECRUITER):
-			frappe.get_doc(
-				{
-					"doctype": "User",
-					"email": SIGNING_RECRUITER,
-					"first_name": "Signing",
-					"last_name": "Recruiter",
-					"send_welcome_email": 0,
-				}
-			).insert()
-
-	def test_single_email_names_the_recruiter_who_assigned_the_ticket(self):
-		doc = frappe.new_doc("Arrival and Deployment")
-		doc.candidate_name = "Test Signed Email"
-		doc.onboarding_officer = "Administrator"
-		doc.recruiter = SIGNING_RECRUITER
-		doc.arrival_date = "2026-10-15"
-
-		with patch("frappe.enqueue") as enqueue:
-			doc.notify_onboarding_officer()
-
-		email = enqueue.call_args.kwargs
-		self.assertTrue(email["sender"].startswith("Signing Recruiter <"))
-		self.assertEqual(email["reply_to"], SIGNING_RECRUITER)
-		self.assertIn("Arrival ticket was assigned by Signing Recruiter.", email["message"])
-
-	def test_bulk_submit_makes_the_submitter_the_recruiter_and_signs_one_email(self):
-		from one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment import (
-			bulk_submit_to_onboarding,
-		)
-
-		mine = _make_arrival("Test Signed Mine")
-		theirs = _make_arrival("Test Signed Theirs")
-		frappe.db.set_value("Arrival and Deployment", theirs.name, "recruiter", SIGNING_RECRUITER)
-
-		with fake_process("Pending Onboarding"), patch("frappe.sendmail") as sendmail:
-			bulk_submit_to_onboarding(frappe.as_json([mine.name, theirs.name]))
-
-		self.assertEqual(
-			[c.kwargs["reply_to"] for c in sendmail.call_args_list],
-			[frappe.db.get_value("User", "Administrator", "email")],
-		)
-		self.assertEqual(frappe.db.get_value("Arrival and Deployment", theirs.name, "recruiter"), "Administrator")
-
-	def test_pickup_email_names_the_recruiter_who_assigned_the_ticket(self):
-		from one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment import (
-			bulk_confirm_onboarding,
-		)
-
-		arrival = _make_arrival("Test Signed Pickup", transportation_manager=TRANSPORTATION_USER)
-		arrival.workflow_state = "Pending Onboarding"
-		arrival.save()
-		frappe.db.set_value("Arrival and Deployment", arrival.name, "recruiter", SIGNING_RECRUITER)
-
-		with fake_process("Onboarding Confirmed"), patch("frappe.sendmail") as sendmail:
-			bulk_confirm_onboarding(frappe.as_json([arrival.name]))
-
-		self.assertEqual(sendmail.call_args.kwargs["reply_to"], SIGNING_RECRUITER)
-		self.assertIn("Arrival ticket was assigned by Signing Recruiter.", sendmail.call_args.kwargs["message"])
-
-
-class TestArrivalUpdatesCandidateCountryProcess(FrappeTestCase):
-	@classmethod
-	def setUpClass(cls):
-		super().setUpClass()
-		from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process import (
-			make_agency_country_process,
-		)
-
-		cls.agency_country_process = make_agency_country_process()
-		if not frappe.db.exists("User", SIGNING_RECRUITER):
-			frappe.get_doc(
-				{
-					"doctype": "User",
-					"email": SIGNING_RECRUITER,
-					"first_name": "Signing",
-					"last_name": "Recruiter",
-					"send_welcome_email": 0,
-				}
-			).insert()
-		cls.departments = ["_Test Arrival Department A", "_Test Arrival Department B"]
-
-	def make_ccp(self, candidate_name, department=None):
-		return frappe.get_doc(
-			{
-				"doctype": "Candidate Country Process",
-				"candidate_name": candidate_name,
-				"agency_country_process": self.agency_country_process,
-				"start_date": "2026-10-01",
-				"department": department,
-			}
-		).insert()
-
-	def make_overseas_arrival(self, ccp, department=None):
-		return frappe.get_doc(
-			{
-				"doctype": "Arrival and Deployment",
-				"candidate_country_process": ccp.name,
-				"arrival_date": "2026-10-20",
-				"ticket_attachment": "/private/files/test_ticket.pdf",
-				"recruiter": SIGNING_RECRUITER,
-				"onboarding_officer": "Administrator",
-				"department": department,
-			}
-		).insert()
-
-	def test_submitting_to_onboarding_sets_the_submitter_as_recruiter_and_the_ccp_to_arriving(self):
-		ccp = self.make_ccp("Test Arriving On Submit")
-		arrival = self.make_overseas_arrival(ccp)
-
-		arrival.workflow_state = "Pending Onboarding"
-		with patch("frappe.enqueue"):
-			arrival.save()
-
-		self.assertEqual(arrival.recruiter, "Administrator")
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "Arriving")
-
-	def test_submitting_to_onboarding_leaves_a_closed_ccp_alone(self):
-		ccp = self.make_ccp("Test Closed CCP On Submit")
-		arrival = self.make_overseas_arrival(ccp)
-		frappe.db.set_value("Candidate Country Process", ccp.name, "status", "on Hold")
-
-		arrival.workflow_state = "Pending Onboarding"
-		with patch("frappe.enqueue"):
-			arrival.save()
-
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "on Hold")
-
-	def test_department_on_the_ccp_wins_and_locks_the_arrival(self):
-		ccp = self.make_ccp("Test CCP Department Wins", department=self.departments[0])
-		arrival = self.make_overseas_arrival(ccp)
-
-		arrival.department = self.departments[1]
-		arrival.save()
-		arrival.run_method("onload")
-
-		self.assertEqual(arrival.department, self.departments[0])
-		self.assertEqual(arrival.get_onload().ccp_department, self.departments[0])
-
-	def test_a_typed_department_saves_on_the_ccp_and_reaches_the_arrival(self):
-		ccp = self.make_ccp("Test Typed Department", department="Security Guards - Avenues Mall")
-		arrival = self.make_overseas_arrival(ccp)
-
-		self.assertFalse(frappe.db.exists("Department", "Security Guards - Avenues Mall"))
-		self.assertEqual(arrival.department, "Security Guards - Avenues Mall")
-
-	def test_department_entered_on_the_arrival_fills_a_blank_ccp(self):
-		ccp = self.make_ccp("Test Arrival Department Fills CCP")
-		arrival = self.make_overseas_arrival(ccp, department=self.departments[1])
-
-		self.assertEqual(arrival.department, self.departments[1])
-		self.assertEqual(
-			frappe.db.get_value("Candidate Country Process", ccp.name, "department"), self.departments[1]
-		)
-
-	def test_patch_moves_in_process_ccps_with_a_submitted_arrival_to_arriving(self):
-		from one_fm.patches.v15_0 import set_ccp_arriving_for_submitted_arrivals
-
-		submitted = self.make_ccp("Test Patch Submitted")
-		draft = self.make_ccp("Test Patch Draft")
-		arrival = self.make_overseas_arrival(submitted)
-		arrival.workflow_state = "Pending Onboarding"
-		with patch("frappe.enqueue"):
-			arrival.save()
-		# As it was before submitting set Arriving
-		frappe.db.set_value("Candidate Country Process", submitted.name, "status", "In Process")
-		self.make_overseas_arrival(draft)
-
-		set_ccp_arriving_for_submitted_arrivals.execute()
-
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", submitted.name, "status"), "Arriving")
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", draft.name, "status"), "In Process")
 
 
 class TestBulkEditArrivalDate(FrappeTestCase):
@@ -817,65 +1172,7 @@ class TestBulkEditArrivalDate(FrappeTestCase):
 			self.assertEqual(str(frappe.db.get_value("Arrival and Deployment", arrival.name, "arrival_date")), "2026-11-05")
 
 
-class TestRecruiterDeletesArrival(FrappeTestCase):
-	def make_ccp(self, candidate_name):
-		from one_fm.one_fm.doctype.candidate_country_process.test_candidate_country_process import (
-			make_agency_country_process,
-			make_ccp_doc,
-		)
-
-		return (
-			make_ccp_doc([{"process_name": "Arrival & Deployment", "duration_in_days": 5, "status": "Pending"}])
-			.update({"agency_country_process": make_agency_country_process(), "candidate_name": candidate_name})
-			.insert()
-		)
-
-	def submit_arrival(self, ccp, candidate_name, workflow_state="Pending Onboarding"):
-		ard = _make_arrival(candidate_name)
-		frappe.db.set_value(
-			"Arrival and Deployment",
-			ard.name,
-			{"candidate_country_process": ccp.name, "workflow_state": workflow_state},
-		)
-		return ard.name
-
-	def test_deleting_an_overseas_arrival_frees_the_ccp_and_replans_its_step(self):
-		ccp = self.make_ccp("_Test Delete Arrival Replans")
-		arrival = self.submit_arrival(ccp, "Test Delete Frees CCP Row")
-		row = ccp.agency_process_details[0]
-		row.db_set(
-			{
-				"reference_type": "Arrival and Deployment",
-				"reference_name": arrival,
-				"status": "Arriving",
-				"actual_date": "2026-10-20",
-			}
-		)
-		frappe.db.set_value("Candidate Country Process", ccp.name, "status", "Arriving")
-
-		frappe.delete_doc("Arrival and Deployment", arrival)
-
-		row.reload()
-		self.assertEqual((row.reference_name, row.status, row.actual_date), (None, "Pending", None))
-		# With no arrival date the step is planned again from today, and the Live Plan ETA follows it
-		self.assertEqual(row.live_plan_date, frappe.utils.getdate())
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "live_plan_eta"), frappe.utils.getdate())
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "In Process")
-
-	def test_ccp_stays_arriving_while_another_submitted_arrival_holds_it(self):
-		ccp = self.make_ccp("_Test Delete Arrival Sibling")
-		first = self.submit_arrival(ccp, "Test Delete First Of Two")
-		second = self.submit_arrival(ccp, "Test Delete Second Of Two", workflow_state="Onboarding Confirmed")
-		draft = self.submit_arrival(ccp, "Test Delete Draft", workflow_state="Draft")
-		frappe.db.set_value("Candidate Country Process", ccp.name, "status", "Arriving")
-
-		frappe.delete_doc("Arrival and Deployment", draft)
-		frappe.delete_doc("Arrival and Deployment", first)
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "Arriving")
-
-		frappe.delete_doc("Arrival and Deployment", second)
-		self.assertEqual(frappe.db.get_value("Candidate Country Process", ccp.name, "status"), "In Process")
-
+class TestArrivalPermissions(FrappeTestCase):
 	def test_recruiter_cannot_delete_a_finished_arrival(self):
 		from one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment import has_permission
 
