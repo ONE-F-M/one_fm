@@ -327,6 +327,37 @@ def verify_otp(otp, temp_id):
 			strip_html(cstr(e)) or type(e).__name__)
 
 
+def _password_strength_error(user, new_password):
+	"""Apply Frappe's password policy to new_password for this user.
+
+	When the password is too weak, this fills in the 400 WEAK_PASSWORD response and returns True,
+	so the caller must stop and return nothing. Otherwise it returns False.
+	"""
+	user_data = frappe.db.get_value(
+		"User", user,
+		["first_name", "middle_name", "last_name", "email", "birth_date"]
+	)
+	result = test_password_strength(new_password, user_data=user_data)
+	if result and result.get("feedback", {}).get("password_policy_validation_passed") is False:
+		feedback = result["feedback"]
+		response(_("Weak Password"), 400, {"feedback": feedback},
+			feedback.get("warning") or _("Your password is too weak. Please choose a stronger password."),
+			error_code="WEAK_PASSWORD")
+		return True
+	return False
+
+
+def _revoke_mobile_tokens(user):
+	"""Revoke the user's active OneFM mobile app OAuth tokens."""
+	onefm_client = frappe.db.get_value("OAuth Client", {"app_name": "OneFM"}, "client_id")
+	if onefm_client:
+		frappe.db.set_value(
+			"OAuth Bearer Token",
+			{"user": user, "client": onefm_client, "status": "Active"},
+			"status", "Revoked"
+		)
+
+
 @frappe.whitelist(allow_guest=True)
 def change_password(employee_id: str, new_password: str, password_token: str):
 	"""
@@ -363,27 +394,13 @@ def change_password(employee_id: str, new_password: str, password_token: str):
 			return response(_("Session Expired"), 400, None,
 				_("Your password reset session has expired. Please request a new code."))
 
-		user_data = frappe.db.get_value(
-			"User", employee_user,
-			["first_name", "middle_name", "last_name", "email", "birth_date"]
-		)
-		result = test_password_strength(new_password, user_data=user_data)
-		if result and result.get("feedback", {}).get("password_policy_validation_passed") is False:
-			feedback = result["feedback"]
-			return response(_("Weak Password"), 400, {"feedback": feedback},
-				feedback.get("warning") or _("Your password is too weak. Please choose a stronger password."),
-				error_code="WEAK_PASSWORD")
+		if _password_strength_error(employee_user, new_password):
+			return
 
 		_update_password(employee_user, new_password, logout_all_sessions=True)
 		frappe.db.set_value("Password Reset Token", password_token, "status", "Revoked")
 
-		onefm_client = frappe.db.get_value("OAuth Client", {"app_name": "OneFM"}, "client_id")
-		if onefm_client:
-			frappe.db.set_value(
-				"OAuth Bearer Token",
-				{"user": employee_user, "client": onefm_client, "status": "Active"},
-				"status", "Revoked"
-			)
+		_revoke_mobile_tokens(employee_user)
 
 		if password_token_info.new_password:
 			frappe.db.set_value("Employee", {"employee_id":employee_id}, "registered", 1)
@@ -393,6 +410,54 @@ def change_password(employee_id: str, new_password: str, password_token: str):
 	except Exception as e:
 		frappe.log_error(
 			title=f"Mobile API: authentication.change_password | {employee_id}",
+			message=frappe.get_traceback(),
+		)
+		frappe.db.commit()
+		return response(_("Something Went Wrong"), 500, None,
+			strip_html(cstr(e)) or type(e).__name__)
+
+
+@frappe.whitelist(methods=["POST"])
+def update_own_password(current_password: str, new_password: str):
+	"""
+	Change the password of the signed-in user. The user is always the session user.
+
+	Params:
+	current_password: the user's current password
+	new_password: new password to set
+	"""
+	user = frappe.session.user
+	try:
+		if not user or user == "Guest":
+			return response(_("Forbidden"), 403, None,
+				_("Please sign in to change your password."))
+
+		if not current_password:
+			return response(_("Missing Password"), 400, None,
+				_("Please enter your current password."), error_code="WRONG_CURRENT_PASSWORD")
+
+		if not new_password:
+			return response(_("Missing Password"), 400, None,
+				_("Please enter your new password."))
+
+		try:
+			frappe.utils.password.check_password(user, current_password)
+		except frappe.AuthenticationError:
+			return response(_("Wrong Password"), 400, None,
+				_("Your current password is incorrect."), error_code="WRONG_CURRENT_PASSWORD")
+
+		if _password_strength_error(user, new_password):
+			return
+
+		_update_password(user, new_password, logout_all_sessions=True)
+		_revoke_mobile_tokens(user)
+
+		return response("Success", 200, {
+			"message": "Password changed successfully."
+		}, "")
+	except Exception as e:
+		frappe.log_error(
+			title=f"Mobile API: authentication.update_own_password | {user}",
 			message=frappe.get_traceback(),
 		)
 		frappe.db.commit()
