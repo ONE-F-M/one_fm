@@ -7,6 +7,7 @@ bodies are mirrored here. test_site_scripts_match_this_file catches a site copy 
 drifted from the reviewed one.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -1568,7 +1569,8 @@ class TestPostReturnComment(FrappeTestCase):
 
 class TestSyncItemPrices(FrappeTestCase):
 	def sync(self, existing=None, rate=10):
-		doc = frappe._dict(name="K", client="C", currency_="KWD", items=[
+		# a namespace, not a _dict: doc.items on a _dict is the dict method
+		doc = SimpleNamespace(name="K", client="C", currency_="KWD", items=[
 			frappe._dict(name="row1", item_code="I", uom="Nos", rate=rate, days_off=0, item_price=None),
 		])
 
