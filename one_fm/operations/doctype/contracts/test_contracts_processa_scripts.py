@@ -1940,7 +1940,7 @@ class TestContractInactivationScripts(FrappeTestCase):
 		self.assertTrue(self.run_on_contract("Contract Inactivation - Check Active Employees")["inactivation_blocked"])
 
 	def test_check_active_employees_blocks_a_shared_project(self, sendemail):
-		other = self.make_contract()
+		other = self.make_contract(start_date=add_days(nowdate(), -5), end_date=add_days(nowdate(), 30))
 		result = self.run_on_contract("Contract Inactivation - Check Active Employees")
 		self.assertTrue(result["inactivation_blocked"])
 		self.assertIn(other.name, sendemail.call_args.kwargs["content"])
