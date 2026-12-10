@@ -277,6 +277,7 @@ doc_events = {
 		"on_update": [
 			"one_fm.grd.doctype.pam_license_details.pam_license_details.update_counts_from_employee",
 			"one_fm.grd.employee_sync.sync_to_sub_documents",
+			"one_fm.face_data_retention.enqueue_on_left",
 		]
 	},
 	"Visa Request": {
@@ -637,6 +638,9 @@ default_log_clearing_doctypes = {
 # ---------------
 
 scheduler_events = {
+	"daily_long": [
+		"one_fm.face_data_retention.retry_pending",
+	],
 	"daily": [
 		'one_fm.utils.pam_salary_certificate_expiry_date',
 		'one_fm.utils.pam_authorized_signatory',
@@ -647,15 +651,12 @@ scheduler_events = {
 		'one_fm.one_fm.doctype.indemnity_allocation.indemnity_allocation.allocate_daily_indemnity',
 		'one_fm.hiring.utils.notify_finance_job_offer_salary_advance',
 		'one_fm.one_fm.depreciation_custom.post_depreciation_entries',
-		'one_fm.operations.doctype.contracts.contracts.auto_renew_contracts',
 		'one_fm.hiring.utils.update_leave_policy_assignments_expires_today',
 		'one_fm.tasks.execute.daily',
 		"one_fm.one_fm.doctype.candidate_country_process.candidate_country_process.refresh_open_ccp_live_plans",
 		"one_fm.one_fm.utils.attach_abbreviation_to_roles",
   		"one_fm.api.v2.zenquotes.set_cached_quote",
 		"one_fm.operations.doctype.contracts.contracts.send_contract_reminders",
-		"one_fm.operations.doctype.contracts.contracts.renew_contracts_by_termination_date",
-		"one_fm.operations.doctype.contracts.contracts.auto_deactivate_contracts",
         "one_fm.developer.doctype.bug_buster.bug_buster.roster_bug_buster",
         'one_fm.utils.send_pending_alm_checkout_notifications',
         'one_fm.utils.send_pending_alm_checkin_notifications',
@@ -946,7 +947,6 @@ jenv = {
 after_migrate = [
     "one_fm.after_migrate.execute.replace_send_birthday_reminder",
     "one_fm.after_migrate.execute.replace_send_anniversary_reminder",
-    "one_fm.after_migrate.execute.disable_workflow_emails",
     "one_fm.after_migrate.execute.comment_process_expired_allocation_in_hrms",
     "one_fm.after_migrate.execute.replace_prompt_message_in_goal",
     "one_fm.after_migrate.execute.update_all_ticket_features",
