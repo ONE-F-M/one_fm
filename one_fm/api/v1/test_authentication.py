@@ -387,3 +387,118 @@ class TestChangePasswordStrength(FrappeTestCase):
 		self.assertEqual(result["message"], "Session Expired")
 		self.assert_old_password_works()
 		self.assertEqual(self.status("OAuth Bearer Token", self.token), "Active")
+
+
+class TestUpdateOwnPassword(FrappeTestCase):
+	"""update_own_password changes only the signed-in user's password."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		for email in (CP_USER, CP_OTHER_USER):
+			if not frappe.db.exists("User", email):
+				frappe.get_doc({
+					"doctype": "User",
+					"email": email,
+					"first_name": "Test CP",
+					"send_welcome_email": 0,
+				}).insert()
+		if not frappe.db.exists("OAuth Client", {"app_name": "OneFM"}):
+			frappe.get_doc({
+				"doctype": "OAuth Client",
+				"app_name": "OneFM",
+				"scopes": "all openid",
+				"redirect_uris": "http://localhost",
+				"default_redirect_uri": "http://localhost",
+				"grant_type": "Authorization Code",
+				"response_type": "Code",
+			}).insert(ignore_permissions=True)
+		cls.client_id = frappe.db.get_value("OAuth Client", {"app_name": "OneFM"}, "client_id")
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		frappe.local.response = frappe._dict()
+		update_password(CP_USER, CP_OLD_PASSWORD)
+		self.clean()
+
+		self.token = self.make_bearer_token(CP_USER)
+		self.other_token = self.make_bearer_token(CP_OTHER_USER)
+		frappe.qb.into("Sessions").columns("sid", "user", "sessiondata", "lastupdate", "status").insert(
+			frappe.generate_hash(length=20), CP_USER, "{}", now_datetime(), "Active"
+		).run()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		self.clean()
+
+	def clean(self):
+		for email in (CP_USER, CP_OTHER_USER):
+			frappe.db.delete("OAuth Bearer Token", {"user": email})
+		frappe.db.delete("Sessions", {"user": CP_USER})
+
+	def make_bearer_token(self, user):
+		access_token = frappe.generate_hash(length=30)
+		frappe.get_doc({
+			"doctype": "OAuth Bearer Token",
+			"client": self.client_id,
+			"user": user,
+			"scopes": "all openid",
+			"access_token": access_token,
+			"refresh_token": frappe.generate_hash(length=30),
+			"expires_in": 3600,
+			"expiration_time": add_to_date(now_datetime(), hours=1),
+			"status": "Active",
+		}).insert(ignore_permissions=True)
+		return access_token
+
+	def update_own(self, current_password, new_password, user=CP_USER):
+		frappe.set_user(user)
+		frappe.local.response = frappe._dict()
+		authentication.update_own_password(current_password, new_password)
+		return frappe.local.response
+
+	def status(self, name):
+		return frappe.db.get_value("OAuth Bearer Token", name, "status")
+
+	def assert_nothing_changed(self):
+		self.assertEqual(check_password(CP_USER, CP_OLD_PASSWORD), CP_USER)
+		self.assertEqual(self.status(self.token), "Active")
+		self.assertEqual(frappe.db.count("Sessions", {"user": CP_USER}), 1)
+
+	@change_settings("System Settings", enable_password_policy=1, minimum_password_score=2)
+	def test_wrong_current_password_returns_400_and_nothing_changes(self):
+		new_password = f"{frappe.generate_hash(length=16)}Ee5!"
+		result = self.update_own(frappe.generate_hash(length=16), new_password)
+
+		self.assertEqual(result["status_code"], 400)
+		self.assertEqual(result["error_code"], "WRONG_CURRENT_PASSWORD")
+		self.assert_nothing_changed()
+
+	@change_settings("System Settings", enable_password_policy=1, minimum_password_score=2)
+	def test_weak_password_returns_400_and_nothing_changes(self):
+		result = self.update_own(CP_OLD_PASSWORD, WEAK_PASSWORD)
+
+		self.assertEqual(result["status_code"], 400)
+		self.assertEqual(result["error_code"], "WEAK_PASSWORD")
+		self.assertFalse(result["data"]["feedback"]["password_policy_validation_passed"])
+		self.assert_nothing_changed()
+
+	@change_settings("System Settings", enable_password_policy=1, minimum_password_score=2)
+	def test_success_changes_password_and_revokes_tokens(self):
+		new_password = f"{frappe.generate_hash(length=16)}Ff6!"
+		result = self.update_own(CP_OLD_PASSWORD, new_password)
+
+		self.assertEqual(result["status_code"], 200)
+		self.assertEqual(check_password(CP_USER, new_password), CP_USER)
+		self.assertEqual(self.status(self.token), "Revoked")
+		self.assertEqual(frappe.db.count("Sessions", {"user": CP_USER}), 0)
+		# Another user's token is not touched.
+		self.assertEqual(self.status(self.other_token), "Active")
+
+	@change_settings("System Settings", enable_password_policy=1, minimum_password_score=2)
+	def test_guest_call_returns_403_and_nothing_changes(self):
+		new_password = f"{frappe.generate_hash(length=16)}Gg7!"
+		result = self.update_own(CP_OLD_PASSWORD, new_password, user="Guest")
+
+		self.assertEqual(result["status_code"], 403)
+		self.assert_nothing_changed()
