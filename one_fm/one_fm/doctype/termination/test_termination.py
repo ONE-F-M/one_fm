@@ -65,6 +65,11 @@ class TestTerminationDocType(FrappeTestCase):
 			self.assertIn(doctype, allowed)
 			self.assertTrue(frappe.get_meta(doctype).has_field(fieldname), f"{doctype}.{fieldname}")
 
+	def test_the_legal_manager_can_write_to_decide_the_legal_task(self):
+		# the Legal Manager Decision task needs write permission to complete
+		perms = [p for p in frappe.get_meta("Termination").permissions if p.role == "Legal Manager"]
+		self.assertTrue(perms and perms[0].read and perms[0].write and not perms[0].submit)
+
 
 class TestTerminationWorkflowStates(FrappeTestCase):
 	def test_the_states_exist_after_the_patch_each_with_a_style(self):
