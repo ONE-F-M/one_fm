@@ -77,6 +77,8 @@ class TestMobileNotificationList(FrappeTestCase):
         self.assertEqual(row["name"], name)
         self.assertEqual(row["read"], 0)
         self.assertEqual(row["app_path"], "/app/leave-application/HR-LAP-1")
+        self.assertEqual(row["body"], row["subject"])
+        self.assertEqual(row["time"], row["creation"].strftime("%Y-%m-%d %H:%M:%S"))
 
     def test_only_own_mobile_logs_listed(self):
         make_log("Administrator", "mine")
