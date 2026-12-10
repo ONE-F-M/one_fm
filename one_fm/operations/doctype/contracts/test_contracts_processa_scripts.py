@@ -1085,6 +1085,214 @@ from one_fm.operations.doctype.operations_post.operations_post import create_new
 if doc.project:
 	create_new_schedule_for_project(doc.project)
 """,
+	"Contract Inactivation - Apply End Date": """# Manual path: writes the end date the Finance Manager entered in the Set Inactive dialog (was
+# set_contract_inactive, which saved without validation). The next steps update the Project dates and
+# turn auto-renewal off.
+end_date = task_data.get("inactivation_end_date")
+if end_date:
+	frappe.db.set_value("Contracts", doc.name, "end_date", end_date)
+	doc.end_date = end_date
+	doc.add_comment("Comment", _("Contract End Date set to {0} for inactivation.").format(frappe.format(end_date, {"fieldtype": "Date"})))
+""",
+	"Contract Inactivation - Check End Date": """# An end date today or earlier inactivates the contract at once. A later end date keeps it Active
+# until the day after the end date (set_contract_inactive left it to the daily job, which picked
+# contracts whose end date had passed). The timer waits for inactivate_at.
+end_date = frappe.utils.getdate(doc.end_date)
+result["end_date_passed"] = end_date <= frappe.utils.getdate()
+result["inactivate_at"] = str(frappe.utils.add_days(end_date, 1))
+""",
+	"Contract Inactivation - Check Active Employees": """# Inactivation is blocked while another Active contract uses the same project, or Active employees are
+# still on its Sites or Shifts (was check_no_active_employees). Never throws: sets inactivation_blocked,
+# tells the inactivation recipients why (was notify_deactivation_blocked) and the map ends with the
+# contract still Active. The daily scheduler asks again the next day.
+from one_fm.processor import sendemail
+
+
+def recipients():
+	users = [d.user for d in frappe.get_single("Operation Settings").contract_inactivation_recipients]
+	users += [d.user for d in doc.notification_members]
+	return list(dict.fromkeys(u for u in users if u and u != "Administrator"))
+
+
+reason = ""
+other = frappe.db.exists(
+	"Contracts", {"project": doc.project, "workflow_state": "Active", "name": ["!=", doc.name]}
+)
+if other:
+	reason = _("Contract {0} cannot be set to Inactive: Project {1} is also used by the Active contract {2}.").format(
+		doc.name, doc.project, other
+	)
+else:
+	Employee = frappe.qb.DocType("Employee")
+	Site = frappe.qb.DocType("Operations Site")
+	Shift = frappe.qb.DocType("Operations Shift")
+	employees = (
+		frappe.qb.from_(Employee)
+		.select(Employee.name, Employee.employee_name)
+		.where(Employee.status == "Active")
+		.where(
+			Employee.site.isin(frappe.qb.from_(Site).select(Site.name).where(Site.project == doc.project))
+			| Employee.shift.isin(frappe.qb.from_(Shift).select(Shift.name).where(Shift.project == doc.project))
+		)
+	).run(as_dict=True)
+	if employees:
+		reason = _("Contract {0} cannot be set to Inactive: {1} Active employee(s) are still on its Sites or Shifts. Reassign or off-board them first:").format(
+			doc.name, len(employees)
+		)
+		for e in employees:
+			reason += "<br/><a href='/app/employee/{0}'>{0}: {1}</a>".format(e.name, e.employee_name)
+
+result["inactivation_blocked"] = bool(reason)
+if reason:
+	doc.add_comment("Comment", reason)
+	frappe.msgprint(reason, title=_("Contract left Active"), indicator="orange")
+	to = recipients()
+	if to:
+		sendemail(
+			recipients=to,
+			subject=_("Contract {0} could not be set to Inactive").format(doc.name),
+			content=reason,
+			reference_doctype="Contracts",
+			reference_name=doc.name,
+		)
+""",
+	"Contract Inactivation - Deactivate Operations": """# Switches off the project (Open to Completed, progress Manual) and its Active Sites, Shifts, Roles and
+# Posts, recording each one on the contract so a reactivation restores exactly these (was
+# Contracts.deactivate_operations). Safe to retry: only rows still Open or Active are touched.
+CASCADE_DOCTYPES = ("Operations Site", "Operations Shift", "Operations Role", "Operations Post")
+today = frappe.utils.today()
+
+
+def record(doctype, name, previous_value=None):
+	doc.append("deactivated_records", {
+		"reference_doctype": doctype,
+		"reference_name": name,
+		"previous_value": previous_value,
+		"deactivated_on": today,
+	}).db_insert()
+
+
+project = frappe.db.get_value("Project", doc.project, ["status", "percent_complete_method"], as_dict=True)
+if project and project.status == "Open":
+	record("Project", doc.project, frappe.as_json(project))
+	frappe.db.set_value("Project", doc.project, {"status": "Completed", "percent_complete_method": "Manual"})
+
+for doctype in CASCADE_DOCTYPES:
+	table = frappe.qb.DocType(doctype)
+	fields = [table.name]
+	if doctype == "Operations Post":
+		fields += [table.start_date, table.end_date]
+	rows = (
+		frappe.qb.from_(table).select(*fields).where(table.project == doc.project).where(table.status == "Active")
+	).run(as_dict=True)
+	for row in rows:
+		previous = None
+		if doctype == "Operations Post":
+			previous = frappe.as_json({"start_date": str(row.start_date or ""), "end_date": str(row.end_date or "")})
+		record(doctype, row.name, previous)
+	if rows:
+		frappe.qb.update(table).set(table.status, "Inactive").where(table.name.isin([r.name for r in rows])).run()
+""",
+	"Contract Inactivation - Send Inactivation Email": """# Emails the Operation Settings inactivation recipients and the contract's notification members, listing
+# what was switched off (was Contracts.send_inactivation_email).
+from one_fm.processor import sendemail
+
+users = [d.user for d in frappe.get_single("Operation Settings").contract_inactivation_recipients]
+users += [d.user for d in doc.notification_members]
+to = list(dict.fromkeys(u for u in users if u and u != "Administrator"))
+
+if not to:
+	frappe.log_error(
+		title=_("Contract Inactivation Email Skipped"),
+		message=_("No notification members configured for contract {0}. Inactivation email was not sent.").format(doc.name),
+	)
+else:
+	switched_off = {}
+	for d in doc.get("deactivated_records") or []:
+		if not d.restored_on:
+			switched_off.setdefault(d.reference_doctype, []).append(d.reference_name)
+	message = frappe.render_template(
+		"one_fm/templates/emails/contract_inactivation.html",
+		context={
+			"contract_id": doc.name,
+			"client_name": frappe.db.get_value("Customer", doc.client, "customer_name") or doc.client,
+			"end_date": frappe.utils.formatdate(doc.end_date),
+			"link": frappe.utils.get_url_to_form("Contracts", doc.name),
+			"switched_off": switched_off,
+		},
+	)
+	sendemail(
+		recipients=to,
+		subject=_("Contract Inactivation Notification — {0}").format(doc.name),
+		content=message,
+		reference_doctype="Contracts",
+		reference_name=doc.name,
+	)
+""",
+	"Contract Inactivation - Cancel Future Post Schedules": """# Deletes the project's Employee Schedules (by project or by one of its shifts) and Post Schedules from
+# tomorrow on; today and the past stay (was purge_future_schedules, queued by deactivate_operations).
+if doc.project:
+	tomorrow = frappe.utils.add_days(frappe.utils.today(), 1)
+	ES = frappe.qb.DocType("Employee Schedule")
+	Shift = frappe.qb.DocType("Operations Shift")
+	frappe.qb.from_(ES).delete().where(ES.date >= tomorrow).where(
+		(ES.project == doc.project)
+		| ES.shift.isin(frappe.qb.from_(Shift).select(Shift.name).where(Shift.project == doc.project))
+	).run()
+	PS = frappe.qb.DocType("Post Schedule")
+	frappe.qb.from_(PS).delete().where(PS.project == doc.project).where(PS.date >= tomorrow).run()
+""",
+	"Contract Auto-Deactivation - Request Inactivation": """# Daily (was auto_deactivate_contracts): every Active contract whose end date has passed gets a Contract
+# Inactivation Lifecycle instance on the automatic path. A contract that already has an open inactivation
+# (a manual one waiting for its end date) is refused by start_contract_process and skipped.
+from one_fm.operations.doctype.contracts.contracts import start_contract_process
+
+started, skipped = [], []
+for name in frappe.get_all(
+	"Contracts", filters={"workflow_state": "Active", "end_date": ["<", frappe.utils.today()]}, pluck="name"
+):
+	try:
+		start_contract_process(name, "contract_inactivation_lifecycle_8a817c25", {"trigger_type": "auto"})
+		started.append(name)
+	except Exception:
+		skipped.append(name)
+		frappe.log_error(title=f"Auto Deactivate Contract Error: {name}")
+result["started"] = started
+result["skipped"] = skipped
+""",
+	"Contract Lifecycle - Restore Operations": """# Reactivation: switches back on, parent first, only what the inactivation switched off and has not been
+# restored (was Contracts.reactivate_operations, run when the state became Active). Posts get the new
+# contract window so Create Post Schedules fills it. Runs in the renewal map before Set Active.
+CASCADE_DOCTYPES = ("Operations Site", "Operations Shift", "Operations Role", "Operations Post")
+pending = [d for d in doc.get("deactivated_records") or [] if not d.restored_on]
+# Re-read the window: an earlier step in the same pass may have saved new dates.
+window = frappe.db.get_value("Contracts", doc.name, ["start_date", "end_date"], as_dict=True)
+
+for d in pending:
+	if d.reference_doctype == "Project" and d.previous_value:
+		frappe.db.set_value("Project", d.reference_name, frappe.parse_json(d.previous_value))
+
+for doctype in CASCADE_DOCTYPES:
+	names = [d.reference_name for d in pending if d.reference_doctype == doctype]
+	if not names:
+		continue
+	table = frappe.qb.DocType(doctype)
+	query = frappe.qb.update(table).set(table.status, "Active").where(table.name.isin(names))
+	if doctype == "Operations Post":
+		start = max(frappe.utils.getdate(), frappe.utils.getdate(window.start_date))
+		query = query.set(table.start_date, start).set(table.end_date, window.end_date)
+	query.run()
+
+if pending:
+	Record = frappe.qb.DocType("Contract Deactivated Record")
+	(
+		frappe.qb.update(Record)
+		.set(Record.restored_on, frappe.utils.today())
+		.where(Record.name.isin([d.name for d in pending]))
+	).run()
+
+result["operations_restored"] = len(pending)
+""",
 }
 
 
@@ -1633,3 +1841,230 @@ class TestRetireContractsWorkflow(FrappeTestCase):
 			if frappe.db.exists("Assignment Rule", rule):
 				self.assertEqual(frappe.db.get_value("Assignment Rule", rule, "disabled"), 1, rule)
 		frappe.db.rollback()
+
+
+from frappe.utils import add_days, nowdate
+
+CASCADE_PROJECT = "Test Cascade Project"
+CASCADE_CLIENT = "TEST-CLIENT-CASCADE"
+CASCADE_USER = "test_cascade_notify@example.com"
+
+
+class TestCheckEndDate(FrappeTestCase):
+	def check(self, end_date):
+		return run("Contract Inactivation - Check End Date", frappe._dict(name="K", end_date=end_date))
+
+	def test_today_and_past_pass_a_future_date_waits_for_the_next_day(self):
+		self.assertTrue(self.check(nowdate())["end_date_passed"])
+		self.assertTrue(self.check(add_days(nowdate(), -3))["end_date_passed"])
+		result = self.check(add_days(nowdate(), 5))
+		self.assertFalse(result["end_date_passed"])
+		self.assertEqual(result["inactivate_at"], str(getdate(add_days(nowdate(), 6))))
+
+
+@patch("one_fm.processor.sendemail")
+class TestContractInactivationScripts(FrappeTestCase):
+	"""The inactivation scripts on real records. The scripts write with db calls, so fixtures are
+	inserted raw and removed with a commit."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.cleanup()
+		if not frappe.db.exists("Customer", CASCADE_CLIENT):
+			frappe.get_doc({
+				"doctype": "Customer", "customer_name": CASCADE_CLIENT, "customer_name_in_arabic": CASCADE_CLIENT,
+				"customer_group": "Commercial", "territory": "All Territories",
+			}).insert(ignore_permissions=True)
+		if not frappe.db.exists("User", CASCADE_USER):
+			frappe.get_doc({"doctype": "User", "email": CASCADE_USER, "first_name": "Cascade", "send_welcome_email": 0}).insert(
+				ignore_permissions=True
+			)
+		frappe.get_doc({"doctype": "Project", "project_name": CASCADE_PROJECT}).insert(ignore_permissions=True)
+		frappe.get_doc({
+			"doctype": "Action User", "user": CASCADE_USER, "parent": "Operation Settings",
+			"parenttype": "Operation Settings", "parentfield": "contract_inactivation_recipients",
+		}).db_insert()
+
+		self.insert("Operations Site", "TCASC Site", status="Active")
+		self.insert("Operations Site", "TCASC Site Off", status="Inactive")
+		self.insert("Operations Shift", "TCASC Shift", site="TCASC Site", status="Active")
+		self.insert("Operations Role", "TCASC Role", shift="TCASC Shift", site="TCASC Site", post_abbrv="TC", status="Active")
+		self.insert(
+			"Operations Post", "TCASC Post", post_name="TCASC Post", post_template="TCASC Role",
+			site_shift="TCASC Shift", site="TCASC Site", status="Active",
+			start_date=add_days(nowdate(), -60), end_date=add_days(nowdate(), -30),
+		)
+		self.contract = self.make_contract()
+
+	def tearDown(self):
+		self.cleanup()
+
+	def cleanup(self):
+		frappe.db.rollback()
+		for doctype in ("Employee Schedule", "Post Schedule", "Operations Post", "Operations Role", "Operations Shift", "Operations Site"):
+			frappe.db.delete(doctype, {"project": CASCADE_PROJECT})
+		for doctype in ("Employee Schedule", "Post Schedule", "Employee"):
+			frappe.db.delete(doctype, {"name": ("like", "TCASC-%")})
+		frappe.db.delete("Contract Deactivated Record", {"parent": ("like", f"{CASCADE_CLIENT}-%")})
+		frappe.db.delete("Contracts", {"client": CASCADE_CLIENT})
+		frappe.db.delete("Project", {"name": CASCADE_PROJECT})
+		frappe.db.delete("Action User", {"parent": "Operation Settings", "parentfield": "contract_inactivation_recipients"})
+		frappe.db.commit()
+
+	def make_contract(self, **fields):
+		with patch("one_fm.one_fm.processa_rules.site_rules", side_effect=load):
+			contract = frappe.get_doc({
+				"doctype": "Contracts", "client": CASCADE_CLIENT, "project": CASCADE_PROJECT,
+				"start_date": add_days(nowdate(), -60), "end_date": add_days(nowdate(), 10), **fields,
+			}).insert(ignore_permissions=True)
+		contract.db_set("workflow_state", "Active")
+		return frappe.get_doc("Contracts", contract.name)
+
+	def insert(self, doctype, name, **fields):
+		doc = frappe.get_doc({"doctype": doctype, "name": name, "project": CASCADE_PROJECT, **fields})
+		doc.db_insert()
+		return doc
+
+	def run_on_contract(self, script_name, task_data=None):
+		self.contract = frappe.get_doc("Contracts", self.contract.name)
+		with patch("frappe.msgprint"):
+			return run(script_name, self.contract, task_data=task_data)
+
+	def status(self, doctype, name):
+		return frappe.db.get_value(doctype, name, "status")
+
+	def test_check_active_employees_blocks_an_employee_on_a_site(self, sendemail):
+		self.insert("Employee", "TCASC-EMP-1", employee_name="Cascade Guard", status="Active", site="TCASC Site")
+		result = self.run_on_contract("Contract Inactivation - Check Active Employees")
+		self.assertTrue(result["inactivation_blocked"])
+		sendemail.assert_called_once()
+		self.assertEqual(sendemail.call_args.kwargs["recipients"], [CASCADE_USER])
+		self.assertIn("TCASC-EMP-1", sendemail.call_args.kwargs["content"])
+
+	def test_check_active_employees_blocks_an_employee_on_a_shift(self, sendemail):
+		self.insert("Employee", "TCASC-EMP-2", employee_name="Cascade Shift", status="Active", shift="TCASC Shift")
+		self.assertTrue(self.run_on_contract("Contract Inactivation - Check Active Employees")["inactivation_blocked"])
+
+	def test_check_active_employees_blocks_a_shared_project(self, sendemail):
+		other = self.make_contract(start_date=add_days(nowdate(), -5), end_date=add_days(nowdate(), 30))
+		result = self.run_on_contract("Contract Inactivation - Check Active Employees")
+		self.assertTrue(result["inactivation_blocked"])
+		self.assertIn(other.name, sendemail.call_args.kwargs["content"])
+
+	def test_check_active_employees_passes_a_clear_project(self, sendemail):
+		self.assertFalse(self.run_on_contract("Contract Inactivation - Check Active Employees")["inactivation_blocked"])
+		sendemail.assert_not_called()
+
+	def test_deactivate_records_each_row_once_and_restore_brings_back_only_those(self, sendemail):
+		self.run_on_contract("Contract Inactivation - Deactivate Operations")
+		self.run_on_contract("Contract Inactivation - Deactivate Operations")
+
+		project = frappe.db.get_value("Project", CASCADE_PROJECT, ["status", "percent_complete_method"], as_dict=True)
+		self.assertEqual((project.status, project.percent_complete_method), ("Completed", "Manual"))
+		rows = [d.reference_name for d in frappe.get_doc("Contracts", self.contract.name).deactivated_records]
+		self.assertEqual(sorted(rows), sorted([CASCADE_PROJECT, "TCASC Site", "TCASC Shift", "TCASC Role", "TCASC Post"]))
+		for doctype, name in (("Operations Site", "TCASC Site"), ("Operations Post", "TCASC Post")):
+			self.assertEqual(self.status(doctype, name), "Inactive", doctype)
+
+		result = self.run_on_contract("Contract Lifecycle - Restore Operations")
+		self.assertEqual(result["operations_restored"], 5)
+		self.assertEqual(frappe.db.get_value("Project", CASCADE_PROJECT, "status"), "Open")
+		for doctype, name in (("Operations Site", "TCASC Site"), ("Operations Shift", "TCASC Shift"),
+				("Operations Role", "TCASC Role"), ("Operations Post", "TCASC Post")):
+			self.assertEqual(self.status(doctype, name), "Active", doctype)
+		self.assertEqual(self.status("Operations Site", "TCASC Site Off"), "Inactive")
+		self.assertEqual(
+			str(frappe.db.get_value("Operations Post", "TCASC Post", "end_date")), str(self.contract.end_date)
+		)
+		self.assertEqual(self.run_on_contract("Contract Lifecycle - Restore Operations")["operations_restored"], 0)
+
+	def test_send_inactivation_email_lists_what_was_switched_off(self, sendemail):
+		self.run_on_contract("Contract Inactivation - Deactivate Operations")
+		self.run_on_contract("Contract Inactivation - Send Inactivation Email")
+		sendemail.assert_called_once()
+		self.assertEqual(sendemail.call_args.kwargs["recipients"], [CASCADE_USER])
+		self.assertIn("TCASC Post", sendemail.call_args.kwargs["content"])
+
+	def test_send_inactivation_email_without_recipients_logs_the_skip(self, sendemail):
+		frappe.db.delete("Action User", {"parent": "Operation Settings", "parentfield": "contract_inactivation_recipients"})
+		with patch("frappe.log_error") as log:
+			self.run_on_contract("Contract Inactivation - Send Inactivation Email")
+		sendemail.assert_not_called()
+		log.assert_called_once()
+
+	def test_cancel_future_post_schedules_keeps_today_and_the_past(self, sendemail):
+		dates = {"past": add_days(nowdate(), -1), "today": nowdate(), "tomorrow": add_days(nowdate(), 1)}
+		for key, date in dates.items():
+			self.insert("Employee Schedule", f"TCASC-ES-{key}", employee="TCASC-EMP-X", shift="TCASC Shift", date=date)
+			self.insert("Post Schedule", f"TCASC-PS-{key}", post="TCASC Post", date=date)
+		frappe.get_doc({"doctype": "Employee Schedule", "name": "TCASC-ES-shift", "shift": "TCASC Shift", "date": dates["tomorrow"]}).db_insert()
+
+		self.run_on_contract("Contract Inactivation - Cancel Future Post Schedules")
+
+		self.assertTrue(frappe.db.exists("Employee Schedule", "TCASC-ES-past"))
+		self.assertTrue(frappe.db.exists("Employee Schedule", "TCASC-ES-today"))
+		self.assertFalse(frappe.db.exists("Employee Schedule", "TCASC-ES-tomorrow"))
+		self.assertFalse(frappe.db.exists("Employee Schedule", "TCASC-ES-shift"))
+		self.assertTrue(frappe.db.exists("Post Schedule", "TCASC-PS-today"))
+		self.assertFalse(frappe.db.exists("Post Schedule", "TCASC-PS-tomorrow"))
+
+	def test_apply_end_date_then_update_project_dates_moves_the_project_end(self, sendemail):
+		end_date = add_days(nowdate(), 3)
+		self.run_on_contract("Contract Inactivation - Apply End Date", {"inactivation_end_date": end_date})
+		self.run_on_contract("Contract Lifecycle - Update Project Dates")
+		self.assertEqual(str(frappe.db.get_value("Contracts", self.contract.name, "end_date")), end_date)
+		self.assertEqual(str(frappe.db.get_value("Project", CASCADE_PROJECT, "expected_end_date")), end_date)
+
+
+class TestRequestInactivation(FrappeTestCase):
+	def test_starts_one_instance_per_due_contract_and_logs_a_failure(self):
+		def start(name, process_id, initial_data):
+			if name == "K2":
+				raise frappe.ValidationError("open instance")
+
+		with patch("frappe.get_all", return_value=["K1", "K2", "K3"]) as get_all, \
+				patch("one_fm.operations.doctype.contracts.contracts.start_contract_process", side_effect=start) as started, \
+				patch("frappe.log_error") as log:
+			result = run("Contract Auto-Deactivation - Request Inactivation")
+		self.assertEqual(get_all.call_args.kwargs["filters"]["workflow_state"], "Active")
+		self.assertEqual(result, {"started": ["K1", "K3"], "skipped": ["K2"]})
+		started.assert_any_call("K1", "contract_inactivation_lifecycle_8a817c25", {"trigger_type": "auto"})
+		log.assert_called_once()
+
+
+class TestStartContractInactivation(FrappeTestCase):
+	def start(self, writable=True, open_instance=False, model="Contract Inactivation Lifecycle - v1"):
+		from one_fm.operations.doctype.contracts.contracts import start_contract_inactivation
+
+		contract = MagicMock()
+		if not writable:
+			contract.check_permission.side_effect = frappe.PermissionError
+		with patch("frappe.get_doc", return_value=contract), patch("frappe.db.get_value", return_value=model), \
+				patch("frappe.db.exists", return_value=open_instance), \
+				patch("processa.api.instances.start_process", return_value={"name": "I-1"}) as start_process:
+			result = start_contract_inactivation("K", "2027-01-31")
+		return result, start_process
+
+	def test_refused_without_write_permission(self):
+		with self.assertRaises(frappe.PermissionError):
+			self.start(writable=False)
+
+	def test_refused_with_an_open_instance_or_no_model(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.start(open_instance=True)
+		with self.assertRaises(frappe.ValidationError):
+			self.start(model=None)
+
+	def test_starts_the_manual_path(self):
+		result, start_process = self.start()
+		self.assertEqual(result, {"name": "I-1"})
+		model, doctype, name, data = start_process.call_args.args
+		self.assertEqual((model, doctype, name), ("Contract Inactivation Lifecycle - v1", "Contracts", "K"))
+		self.assertEqual(frappe.parse_json(data), {"trigger_type": "manual", "inactivation_end_date": "2027-01-31"})
+
+	def test_the_moved_inactivation_code_is_gone(self):
+		from one_fm.operations.doctype.contracts import contracts
+
+		for name in ("set_contract_inactive", "auto_deactivate_contracts", "notify_deactivation_blocked",
+				"purge_future_schedules", "rebuild_post_schedules", "ContractDeactivationBlocked", "CASCADE_DOCTYPES"):
+			self.assertFalse(hasattr(contracts, name), name)
