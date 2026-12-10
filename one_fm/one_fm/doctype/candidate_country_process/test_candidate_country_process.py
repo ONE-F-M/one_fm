@@ -286,8 +286,6 @@ class TestCandidateOutcome(FrappeTestCase):
 	def ccp_status(self, ccp):
 		return frappe.db.get_value("Candidate Country Process", ccp.name, "status")
 
-	# The PCC outcome tests moved to pcc_clearance/test_pcc_clearance.py (WI-005335).
-
 	def test_completed_visa_cancellation_finds_the_tracker_through_the_job_offer(self):
 		from one_fm.visa_management.doctype.visa_cancellation_request.visa_cancellation_request import (
 			EXPIRY_REASON,

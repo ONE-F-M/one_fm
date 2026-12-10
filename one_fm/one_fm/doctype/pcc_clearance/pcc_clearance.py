@@ -6,4 +6,5 @@ from frappe.model.document import Document
 
 
 class PCCClearance(Document):
-    pass
+	# The site scripts "PCC v3 - Validate" and "PCC v3 - Update CCP" sync the tracker and update the CCP.
+	pass
