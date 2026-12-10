@@ -1,9 +1,10 @@
+import inspect
 from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from one_fm.api import api
+from one_fm.api import api, tasks
 from one_fm.utils import send_push_notification
 
 
@@ -31,11 +32,11 @@ class TestPushNotificationUrl(FrappeTestCase):
 
 	def test_default_url_is_notification(self):
 		self.assertTrue(send_push_notification("HR-EMP-0001", "Title", "Body"))
-		self.assertEqual(self.sent_data(), {"url": "/notification"})
+		self.assertEqual(self.sent_data(), {"url": "/app/notification"})
 
 	def test_default_url_added_to_existing_data_without_changing_keys(self):
 		send_push_notification("HR-EMP-0001", "Title", "Body", data={"type": "x", "count": 3})
-		self.assertEqual(self.sent_data(), {"type": "x", "count": "3", "url": "/notification"})
+		self.assertEqual(self.sent_data(), {"type": "x", "count": "3", "url": "/app/notification"})
 
 	def test_caller_url_is_kept(self):
 		send_push_notification("HR-EMP-0001", "Title", "Body", data={"url": "/custom"})
@@ -43,16 +44,26 @@ class TestPushNotificationUrl(FrappeTestCase):
 
 	def test_leave_application_url(self):
 		api.push_notification_rest_api_for_leave_application("HR-EMP-0001", "Leave", "Approved", "HR-LAP-2026-00001")
-		self.assertEqual(self.sent_data()["url"], "/leaves/HR-LAP-2026-00001")
+		self.assertEqual(self.sent_data()["url"], "/app/leave-application/HR-LAP-2026-00001")
 
 	def test_checkin_rest_url(self):
 		api.push_notification_rest_api_for_checkin("HR-EMP-0001", "Check in", "Reminder", "true", "false", "false")
-		self.assertEqual(self.sent_data()["url"], "/checkin")
+		self.assertEqual(self.sent_data()["url"], "/app/employee-checkin")
 
 	def test_checkin_url_with_buttons(self):
 		api.push_notification_for_checkin("HR-EMP-0001", "Check in", "Reminder", "true", "false", "false")
 		data = self.sent_data()
-		self.assertEqual(data["url"], "/checkin")
+		self.assertEqual(data["url"], "/app/employee-checkin")
 		self.assertEqual(data["showButtonCheckIn"], "true")
 		self.assertEqual(data["showButtonCheckOut"], "false")
 		self.assertEqual(data["showButtonArrivingLate"], "false")
+
+	def test_tasks_reminder_email_links_to_app_employee_checkin(self):
+		for fn in (
+			tasks.send_checkin_hourly_reminder,
+			tasks.notify_checkin_checkout_final_reminder,
+			tasks.initiate_checkin_notification,
+		):
+			source = inspect.getsource(fn)
+			self.assertIn("https://mobile.one-fm.com/app/employee-checkin", source)
+			self.assertNotIn("https://mobile.one-fm.com/checkin", source)
