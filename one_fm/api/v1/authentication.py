@@ -3,7 +3,7 @@ import pyotp
 from frappe.utils import getdate, cstr, strip_html, cint, get_datetime
 from frappe.twofactor import get_otpsecret_for_, process_2fa_for_sms, confirm_otp_token, get_email_subject_for_2fa,get_email_body_for_2fa, ExpiredLoginException
 from frappe.integrations.oauth2 import get_token
-from frappe.core.doctype.user.user import generate_keys
+from frappe.core.doctype.user.user import generate_keys, test_password_strength
 from frappe.utils.background_jobs import enqueue
 from frappe.core.doctype.sms_settings.sms_settings import send_sms
 from frappe.frappeclient import FrappeClient
@@ -328,7 +328,7 @@ def verify_otp(otp, temp_id):
 
 
 @frappe.whitelist(allow_guest=True)
-def change_password(employee_id, new_password, password_token):
+def change_password(employee_id: str, new_password: str, password_token: str):
 	"""
 	Params: 
 	Employee ID: The ID of the employee
@@ -363,8 +363,28 @@ def change_password(employee_id, new_password, password_token):
 			return response(_("Session Expired"), 400, None,
 				_("Your password reset session has expired. Please request a new code."))
 
-		_update_password(employee_user, new_password)
+		user_data = frappe.db.get_value(
+			"User", employee_user,
+			["first_name", "middle_name", "last_name", "email", "birth_date"]
+		)
+		result = test_password_strength(new_password, user_data=user_data)
+		if result and result.get("feedback", {}).get("password_policy_validation_passed") is False:
+			feedback = result["feedback"]
+			return response(_("Weak Password"), 400, {"feedback": feedback},
+				feedback.get("warning") or _("Your password is too weak. Please choose a stronger password."),
+				error_code="WEAK_PASSWORD")
+
+		_update_password(employee_user, new_password, logout_all_sessions=True)
 		frappe.db.set_value("Password Reset Token", password_token, "status", "Revoked")
+
+		onefm_client = frappe.db.get_value("OAuth Client", {"app_name": "OneFM"}, "client_id")
+		if onefm_client:
+			frappe.db.set_value(
+				"OAuth Bearer Token",
+				{"user": employee_user, "client": onefm_client, "status": "Active"},
+				"status", "Revoked"
+			)
+
 		if password_token_info.new_password:
 			frappe.db.set_value("Employee", {"employee_id":employee_id}, "registered", 1)
 		return response ("Success", 200, {
