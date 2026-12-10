@@ -1359,6 +1359,170 @@ for row in doc.contract_items_operation or []:
 
 result["post_schedules_cancelled"] = cancelled
 """,
+	"Renew Due Auto-renewal Contracts": """# Contract auto-renewal. Every Active contract with Is Auto Renewal set is renewed on its Contract
+# Termination Decision Period Date, or on its Contract End Date (the date a contract with no decision
+# period reaches). This is the old auto_renew_contracts and renew_contracts_by_termination_date jobs.
+# The new period starts the day after the current end date and has as many days as the current period.
+# The current dates are kept as a Contract Date row and the contract is saved, so its duration and its
+# decision and notification dates follow the new period; the Project dates follow through the script
+# Contract Lifecycle - Update Project Dates.
+# Each renewed contract then gets one long job that makes the project's post schedules for the new
+# period and copies the employee schedules of the current period into it, and the contract
+# reminder recipients get a confirmation email.
+# The timer sweep stops after 5 minutes, so the map pass only queues this script on the long queue;
+# the queued pass has in_background set and renews. A contract that fails is logged and the rest run.
+# extend_contract_schedules is also run by the Contract Renewal Lifecycle after a manual renewal.
+
+SCRIPT_NAME = "Renew Due Auto-renewal Contracts"
+
+
+def renewal_period(start_date, end_date):
+	start_date, end_date = frappe.utils.getdate(start_date), frappe.utils.getdate(end_date)
+	days = frappe.utils.date_diff(end_date, start_date)
+	return frappe.utils.add_days(end_date, 1), frappe.utils.add_days(end_date, days + 1)
+
+
+def due_contracts(today):
+	return frappe.get_all(
+		"Contracts",
+		filters={"workflow_state": "Active", "is_auto_renewal": 1},
+		or_filters={"end_date": today, "contract_termination_decision_period_date": today},
+		order_by="start_date",
+		pluck="name",
+	)
+
+
+def renew_contract(name):
+	contract = frappe.get_doc("Contracts", name)
+	old_start, old_end = contract.start_date, contract.end_date
+	contract.append("contract_date", {"contract_start_date": old_start, "contract_end_date": old_end})
+	contract.start_date, contract.end_date = renewal_period(old_start, old_end)
+	contract.save()
+	from one_fm.one_fm.processa_rules import site_rules
+
+	rules = site_rules("Contract Lifecycle - Update Project Dates")
+	if rules is None:
+		frappe.throw("The Server Script Contract Lifecycle - Update Project Dates is missing. Import the Contract Creation Lifecycle process configuration.")
+	rules["update_project_dates"](contract)
+	return contract, old_start, old_end
+
+
+def copy_employee_schedules(project, old_start, old_end, new_start, new_end):
+	# Each schedule of an Active employee in the old period is copied the same number of days forward,
+	# when the new date falls in the new period and the employee has no schedule on it yet.
+	shift_days = frappe.utils.date_diff(new_start, old_start)
+	new_start, new_end = frappe.utils.getdate(new_start), frappe.utils.getdate(new_end)
+	ES = frappe.qb.DocType("Employee Schedule")
+	Employee = frappe.qb.DocType("Employee")
+	rows = (
+		frappe.qb.from_(ES)
+		.join(Employee).on(ES.employee == Employee.name)
+		.select(
+			ES.employee, ES.employee_availability, ES.employee_name, ES.department, ES.date,
+			ES.operations_role, ES.post_abbrv, ES.shift, ES.shift_type, ES.site, ES.roster_type,
+		)
+		.where(ES.project == project)
+		.where(Employee.status == "Active")
+		.where(ES.date.between(old_start, old_end))
+	).run(as_dict=True)
+	for row in rows:
+		new_date = frappe.utils.add_days(row.date, shift_days)
+		if frappe.db.exists("Employee Schedule", {"employee": row.employee, "date": new_date}):
+			continue
+		if not new_start <= frappe.utils.getdate(new_date) <= new_end:
+			continue
+		row.update({"doctype": "Employee Schedule", "date": new_date})
+		frappe.get_doc(row).insert()
+		frappe.db.commit()
+
+
+def extend_contract_schedules(contract, old_start, old_end, copy_employees=True):
+	# Long job, one per renewed contract (queued through one_fm.one_fm.processa_rules.run_rule).
+	from one_fm.operations.doctype.operations_post.operations_post import create_new_schedule_for_project
+
+	renewed = frappe.db.get_value("Contracts", contract, ["project", "start_date", "end_date"], as_dict=True)
+	create_new_schedule_for_project(renewed.project)
+	if copy_employees:
+		copy_employee_schedules(renewed.project, old_start, old_end, renewed.start_date, renewed.end_date)
+
+
+def queue_extend_contract_schedules(contract, old_start, old_end, copy_employees=True):
+	frappe.enqueue(
+		"one_fm.one_fm.processa_rules.run_rule",
+		queue="long",
+		timeout=6000,
+		job_id="Contract renewal schedules " + contract,
+		deduplicate=True,
+		script_name=SCRIPT_NAME,
+		function="extend_contract_schedules",
+		contract=contract,
+		old_start=str(old_start),
+		old_end=str(old_end),
+		copy_employees=copy_employees,
+	)
+
+
+def send_renewal_confirmation(contract, old_start, old_end):
+	# Recipients: the contract reminder recipients (ONEFM General Setting > Notify Contract Expiry Users).
+	recipients = list(set(frappe.get_all(
+		"Action User", {"parent": "ONEFM General Setting", "parenttype": "ONEFM General Setting"}, pluck="user"
+	)))
+	if not recipients:
+		return
+	from one_fm.processor import sendemail
+
+	sendemail(
+		recipients=recipients,
+		subject="Contract Auto-renewed — {0}".format(contract.name),
+		content=(
+			"<p>Contract <a href='{0}'>{1}</a> was renewed automatically.</p>"
+			"<p>Previous period: {2} to {3}<br>New period: {4} to {5}</p>"
+		).format(
+			frappe.utils.get_url_to_form("Contracts", contract.name), contract.name,
+			frappe.utils.formatdate(old_start), frappe.utils.formatdate(old_end),
+			frappe.utils.formatdate(contract.start_date), frappe.utils.formatdate(contract.end_date),
+		),
+		reference_doctype="Contracts",
+		reference_name=contract.name,
+		is_scheduler_email=True,
+	)
+
+
+def renew_due_contracts(result):
+	renewed, failed = [], []
+	for name in due_contracts(frappe.utils.getdate()):
+		try:
+			contract, old_start, old_end = renew_contract(name)
+			frappe.db.commit()
+		except Exception:
+			frappe.db.rollback()
+			failed.append(name)
+			frappe.log_error(title="Contract Auto-renewal: " + name, message=frappe.get_traceback())
+			frappe.db.commit()
+			continue
+		renewed.append(name)
+		queue_extend_contract_schedules(name, old_start, old_end)
+		try:
+			send_renewal_confirmation(contract, old_start, old_end)
+		except Exception:
+			frappe.log_error(title="Contract Auto-renewal Email: " + name, message=frappe.get_traceback())
+	result["renewed"] = renewed
+	result["failed"] = failed
+
+
+if task_data.get("in_background"):
+	renew_due_contracts(result)
+elif bpmn_id:
+	frappe.enqueue(
+		"one_fm.grd.processa.run_server_script_in_background",
+		queue="long",
+		timeout=3600,
+		job_id=SCRIPT_NAME,
+		deduplicate=True,
+		script_name=SCRIPT_NAME,
+	)
+	result["queued"] = True
+""",
 }
 
 
@@ -2207,3 +2371,106 @@ class TestStartContractModification(FrappeTestCase):
 		from one_fm.operations.doctype.contracts import contracts
 
 		self.assertFalse(hasattr(contracts, "cancel_unselected_day_schedules"))
+
+
+AUTO_RENEWAL = "Renew Due Auto-renewal Contracts"
+
+
+class TestRenewDueAutoRenewalContracts(FrappeTestCase):
+	def test_the_new_period_follows_the_end_date_with_the_same_length(self):
+		renewal_period = load(AUTO_RENEWAL)["renewal_period"]
+		self.assertEqual(renewal_period("2025-10-01", "2026-09-30"), (getdate("2026-10-01"), getdate("2027-09-30")))
+		start, end = renewal_period("2020-01-01", "2025-12-31")
+		self.assertEqual((str(start), str(end)), ("2026-01-01", "2031-12-31"))
+
+	def test_due_contracts_are_active_auto_renewal_due_on_the_end_or_decision_date(self):
+		with patch("frappe.get_all", return_value=["K"]) as get_all:
+			self.assertEqual(load(AUTO_RENEWAL)["due_contracts"]("2026-12-10"), ["K"])
+		kwargs = get_all.call_args.kwargs
+		self.assertEqual(kwargs["filters"], {"workflow_state": "Active", "is_auto_renewal": 1})
+		self.assertEqual(kwargs["or_filters"], {"end_date": "2026-12-10", "contract_termination_decision_period_date": "2026-12-10"})
+
+	def test_a_failing_contract_is_logged_rolled_back_and_the_rest_renewed(self):
+		rules = load(AUTO_RENEWAL)
+
+		def renew(name):
+			if name == "K1":
+				raise frappe.ValidationError("bad contract")
+			return frappe._dict(name=name), "2026-01-01", "2026-12-31"
+
+		rules.update({
+			"due_contracts": lambda today: ["K1", "K2"], "renew_contract": renew,
+			"queue_extend_contract_schedules": MagicMock(), "send_renewal_confirmation": MagicMock(),
+		})
+		result = {}
+		with patch("frappe.db.commit"), patch("frappe.db.rollback") as rollback, patch("frappe.log_error") as log:
+			rules["renew_due_contracts"](result)
+		self.assertEqual(result, {"renewed": ["K2"], "failed": ["K1"]})
+		rollback.assert_called_once()
+		log.assert_called_once()
+		rules["queue_extend_contract_schedules"].assert_called_once_with("K2", "2026-01-01", "2026-12-31")
+
+	def renew(self, update_project_rules):
+		contract = MagicMock(start_date="2026-01-01", end_date="2026-12-31")
+		with patch("frappe.get_doc", return_value=contract), \
+				patch("one_fm.one_fm.processa_rules.site_rules", return_value=update_project_rules):
+			load(AUTO_RENEWAL)["renew_contract"]("K")
+		return contract
+
+	def test_renew_contract_archives_the_old_dates_and_moves_the_project_dates(self):
+		update = MagicMock()
+		contract = self.renew({"update_project_dates": update})
+		contract.append.assert_called_once_with("contract_date", {"contract_start_date": "2026-01-01", "contract_end_date": "2026-12-31"})
+		self.assertEqual((str(contract.start_date), str(contract.end_date)), ("2027-01-01", "2027-12-31"))
+		contract.save.assert_called_once()
+		update.assert_called_once_with(contract)
+
+	def test_renew_contract_stops_when_update_project_dates_is_missing(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.renew(None)
+
+	def test_copy_employee_schedules_moves_rows_forward_inside_the_new_period(self):
+		rows = [
+			frappe._dict(employee="E1", date=getdate("2026-03-01")),
+			frappe._dict(employee="E2", date=getdate("2026-03-01")),
+			frappe._dict(employee="E3", date=getdate("2026-12-31")),
+		]
+		inserted = []
+
+		def get_doc(row):
+			inserted.append(dict(row))
+			return MagicMock()
+
+		with patch("frappe.db.sql", return_value=rows), patch("frappe.db.commit"), \
+				patch("frappe.db.exists", side_effect=lambda dt, f: f["employee"] == "E2"), \
+				patch("frappe.get_doc", side_effect=get_doc):
+			load(AUTO_RENEWAL)["copy_employee_schedules"]("P", "2026-01-01", "2026-12-31", "2027-01-01", "2027-06-30")
+		self.assertEqual([(r["employee"], str(r["date"])) for r in inserted], [("E1", "2027-03-01")])
+		self.assertEqual(inserted[0]["doctype"], "Employee Schedule")
+
+	def test_extend_contract_schedules_builds_posts_and_copies_employees_on_request(self):
+		rules = load(AUTO_RENEWAL)
+		rules["copy_employee_schedules"] = MagicMock()
+		renewed = frappe._dict(project="P", start_date="2027-01-01", end_date="2027-12-31")
+		with patch("frappe.db.get_value", return_value=renewed), \
+				patch("one_fm.operations.doctype.operations_post.operations_post.create_new_schedule_for_project") as create:
+			rules["extend_contract_schedules"]("K", "2026-01-01", "2026-12-31", copy_employees=False)
+			rules["copy_employee_schedules"].assert_not_called()
+			rules["extend_contract_schedules"]("K", "2026-01-01", "2026-12-31")
+		self.assertEqual(create.call_count, 2)
+		rules["copy_employee_schedules"].assert_called_once_with("P", "2026-01-01", "2026-12-31", "2027-01-01", "2027-12-31")
+
+	def test_the_map_pass_only_queues_and_site_rules_run_nothing(self):
+		with patch("frappe.enqueue") as enqueue, patch("frappe.get_all") as get_all:
+			result = run(AUTO_RENEWAL, bpmn_id="sc_renew")
+			load(AUTO_RENEWAL)
+		self.assertEqual(result, {"queued": True})
+		enqueue.assert_called_once()
+		self.assertEqual(enqueue.call_args.args[0], "one_fm.grd.processa.run_server_script_in_background")
+		get_all.assert_not_called()
+
+	def test_the_renewal_jobs_left_python(self):
+		from one_fm.operations.doctype.contracts import contracts
+
+		for name in ("auto_renew_contracts", "renew_contracts_by_termination_date", "prepare_employee_schedules"):
+			self.assertFalse(hasattr(contracts, name), name)
