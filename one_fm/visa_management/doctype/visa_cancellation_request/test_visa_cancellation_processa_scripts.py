@@ -34,6 +34,8 @@ SCRIPTS = {
 # Skipped: an applicant who is already an Employee, and a visa that already has a cancellation standing
 # (one not cancelled and not "Rejected by PRO").
 # The request is left in Draft. The Visa Cancellation Lifecycle map starts on its insert.
+# The run inserts as Administrator, so the request is then handed to the GRD Operator copied from the
+# Visa Request: owner, the waiting Review task and its ToDo. Without a GRD Operator it stays with Administrator.
 # A request that fails is logged and the run carries on.
 # The map pass only queues this script on the long queue. The queued pass has in_background set and
 # does the work, so a day with many expiries never hits the 5-minute limit of the timer sweep.
@@ -52,6 +54,29 @@ else:
 		build_cancellation,
 		live_cancellation,
 	)
+
+	def hand_to_grd_operator(cancellation):
+		from processa.processa_engine.assignment import add_frappe_assignment, remove_frappe_assignment
+
+		old_owner = cancellation.owner
+		new_owner = cancellation.grd_operator
+		frappe.db.set_value("Visa Cancellation Request", cancellation.name, "owner", new_owner, update_modified=False)
+		instances = frappe.get_all(
+			"BPMN Process Instance",
+			filters={"context_doctype": "Visa Cancellation Request", "context_docname": cancellation.name, "status": "Active"},
+			pluck="name",
+		)
+		for instance_name in instances:
+			instance = frappe.get_doc("BPMN Process Instance", instance_name)
+			tasks = frappe.get_all(
+				"BPMN Active Task",
+				filters={"parent": instance_name, "status": "Waiting", "assigned_user": old_owner},
+				fields=["name", "task_name"],
+			)
+			for task in tasks:
+				frappe.db.set_value("BPMN Active Task", task.name, "assigned_user", new_owner)
+				remove_frappe_assignment(instance, old_owner, status="Cancelled")
+				add_frappe_assignment(instance, new_owner, task_name=task.task_name or "")
 
 	EXPIRY_REASON = "Cancellation Due to Visa Expiry"
 
@@ -82,6 +107,8 @@ else:
 				continue
 			cancellation = build_cancellation(frappe.get_doc("Visa Request", row.name), EXPIRY_REASON)
 			cancellation.insert()
+			if cancellation.grd_operator and cancellation.owner != cancellation.grd_operator:
+				hand_to_grd_operator(cancellation)
 			raised.append(cancellation.name)
 		except Exception:
 			frappe.log_error(
@@ -210,6 +237,26 @@ class TestRaiseExpiryCancellations(FrappeTestCase):
 		self.assertEqual(_raised_for(visa), [])
 		self.assertEqual(frappe.db.count("Error Log", {"method": title}), 0)
 		self.assertEqual(frappe.db.count("Error Log", {"error": ["like", f"%{visa}%"]}), 0)
+
+	def test_the_request_is_handed_to_the_visa_request_grd_operator(self):
+		operator = frappe.get_all(
+			"User", filters={"enabled": 1, "user_type": "System User", "name": ["not in", ["Administrator", "Guest"]]}, limit=1, pluck="name"
+		)
+		if not operator:
+			self.skipTest("No system user to act as GRD Operator")
+		visa = _visa_request("K", visa_expiry_date=today())
+		frappe.db.set_value("Visa Request", visa, "grd_operator", operator[0])
+
+		run()
+
+		name = live_cancellation(visa)
+		self.assertEqual(frappe.db.get_value(DOCTYPE, name, "owner"), operator[0])
+		waiting = frappe.get_all(
+			"BPMN Active Task",
+			filters={"target_docname": name, "status": "Waiting"},
+			pluck="assigned_user",
+		)
+		self.assertNotIn("Administrator", waiting)
 
 	def test_the_map_pass_only_enqueues(self):
 		visa = _visa_request("J", visa_expiry_date=today())
