@@ -328,7 +328,7 @@ def verify_otp(otp, temp_id):
 
 
 @frappe.whitelist(allow_guest=True)
-def change_password(employee_id, new_password, password_token):
+def change_password(employee_id: str, new_password: str, password_token: str):
 	"""
 	Params: 
 	Employee ID: The ID of the employee
@@ -377,7 +377,6 @@ def change_password(employee_id, new_password, password_token):
 		_update_password(employee_user, new_password, logout_all_sessions=True)
 		frappe.db.set_value("Password Reset Token", password_token, "status", "Revoked")
 
-		# Sign out every other phone: revoke the user's active OneFM bearer tokens.
 		onefm_client = frappe.db.get_value("OAuth Client", {"app_name": "OneFM"}, "client_id")
 		if onefm_client:
 			frappe.db.set_value(

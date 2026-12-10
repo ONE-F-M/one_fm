@@ -303,11 +303,9 @@ class TestChangePasswordStrength(FrappeTestCase):
 
 		self.token = self.make_bearer_token(CP_USER)
 		self.other_token = self.make_bearer_token(CP_OTHER_USER)
-		frappe.db.sql(
-			"""insert into `tabSessions` (sid, user, sessiondata, lastupdate, status)
-			values (%s, %s, '{}', NOW(), 'Active')""",
-			(frappe.generate_hash(length=20), CP_USER),
-		)
+		frappe.qb.into("Sessions").columns("sid", "user", "sessiondata", "lastupdate", "status").insert(
+			frappe.generate_hash(length=20), CP_USER, "{}", now_datetime(), "Active"
+		).run()
 
 		get_value_patch = patch("frappe.get_value", side_effect=_cp_get_value)
 		get_value_patch.start()
