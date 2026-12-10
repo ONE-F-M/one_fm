@@ -28,53 +28,6 @@ frappe.ui.form.on('Contracts', {
 		};
 	},
 	before_workflow_action(frm) {
-		// --- "Set Inactive" interceptor ---
-		if (frm.selected_workflow_action === 'Set Inactive') {
-			return new Promise((resolve, reject) => {
-				frappe.dom.unfreeze();
-				let submitted = false;
-				let d = new frappe.ui.Dialog({
-					title: __('Set Inactive'),
-					fields: [
-						{
-							label: __('Contract End Date'),
-							fieldname: 'contract_end_date',
-							fieldtype: 'Date',
-							reqd: 1,
-							description: __('Enter the final working date for the contract. Both past and future dates are accepted.')
-						}
-					],
-					primary_action_label: __('Submit'),
-					primary_action(values) {
-						submitted = true;
-						d.hide();
-						frappe.call({
-							method: 'one_fm.operations.doctype.contracts.contracts.set_contract_inactive',
-							args: {
-								contract_name: frm.doc.name,
-								contract_end_date: values.contract_end_date
-							},
-							freeze: true,
-							freeze_message: __('Processing...'),
-							callback: function(r) {
-								if (!r.exc) {
-									frm.reload_doc();
-								}
-								reject();
-							},
-							error: function() {
-								reject();
-							}
-						});
-					}
-				});
-				d.onhide = () => {
-					if (!submitted) reject();
-				};
-				d.show();
-			});
-		}
-
 		// --- "Set as Active" interceptor ---
 		if (frm.selected_workflow_action === 'Set as Active') {
 			return new Promise((resolve, reject) => {
@@ -261,6 +214,42 @@ frappe.ui.form.on('Contracts', {
 			});
 
 		} else if(frm.doc.workflow_state=='Active' && frappe.user_roles.includes("Finance Manager")){
+			// Starts the Contract Inactivation Lifecycle process
+			frm.add_custom_button(__("Set Inactive"), function() {
+				let d = new frappe.ui.Dialog({
+					title: __("Set Inactive"),
+					fields: [
+						{
+							label: __("Contract End Date"),
+							fieldname: "end_date",
+							fieldtype: "Date",
+							reqd: 1,
+							description: __("The final working date of the contract. Past and future dates are accepted.")
+						}
+					],
+					primary_action_label: __("Submit"),
+					primary_action(values) {
+						d.hide();
+						frappe.call({
+							method: "one_fm.operations.doctype.contracts.contracts.start_contract_inactivation",
+							type: "POST",
+							args: {
+								contract_name: frm.doc.name,
+								end_date: values.end_date
+							},
+							freeze: true,
+							freeze_message: __("Processing..."),
+							callback: function(r) {
+								if (!r.exc) {
+									frm.reload_doc();
+								}
+							}
+						});
+					}
+				});
+				d.show();
+			});
+
 			// create Delivery Note
 			frm.add_custom_button(__("Create Delivery Note"), function() {
 				create_delivery_note(frm);
