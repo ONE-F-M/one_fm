@@ -1191,88 +1191,6 @@ def calculate_rate_for_daily_rate_type(obj, period):
     }
 
 
-def cancel_unselected_day_schedules(contract_doc):
-    """
-    When specific operating days are unchecked on a Contract Items Operation row,
-    cancel all future Planned post schedules that fall on those now-excluded weekdays.
-    Reads from contract_items_operation (not items) since weekday flags live there.
-    """
-    day_fields = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-    today = getdate()
-
-    old_doc = contract_doc.get_doc_before_save()
-    if not old_doc:
-        return
-
-    old_ops_map = {item.name: item for item in (old_doc.contract_items_operation or [])}
-
-    for item in (contract_doc.contract_items_operation or []):
-        if not item.select_specific_days:
-            continue
-
-        old_item = old_ops_map.get(item.name)
-        if not old_item:
-            continue
-
-        if not old_item.select_specific_days:
-            continue
-
-        unchecked = {
-            i for i, f in enumerate(day_fields)
-            if old_item.get(f) and not item.get(f)
-        }
-
-        if not unchecked:
-            continue
-
-        operations_roles = frappe.db.get_list("Operations Role",
-            filters={
-                "project": contract_doc.project,
-                "sale_item": item.item_code,
-                "status": "Active"
-            },
-            pluck="name"
-        )
-
-        if not operations_roles:
-            continue
-
-        operations_posts = frappe.db.get_list("Operations Post",
-            filters={
-                "project": contract_doc.project,
-                "post_template": ["in", operations_roles],
-                "status": "Active"
-            },
-            pluck="name"
-        )
-
-        if not operations_posts:
-            continue
-
-        future_schedules = frappe.db.get_list("Post Schedule",
-            filters={
-                "post": ["in", operations_posts],
-                "date": [">=", today],
-                "post_status": "Planned"
-            },
-            fields=["name", "date"]
-        )
-
-        names_to_cancel = [
-            s.name for s in future_schedules
-            if getdate(s.date).weekday() in unchecked
-        ]
-
-        if names_to_cancel:
-            frappe.db.sql("""
-                UPDATE `tabPost Schedule`
-                SET post_status = 'Cancelled', modified = %s, modified_by = %s
-                WHERE name IN ({})
-            """.format(",".join(["%s"] * len(names_to_cancel))),
-                [now(), frappe.session.user] + names_to_cancel
-            )
-            frappe.db.commit()
-
 @frappe.whitelist()
 def set_contract_active(contract_name: str, new_start_date: str, new_end_date: str):
 	"""Re-activate an Inactive contract by setting new start/end dates.
@@ -1350,3 +1268,11 @@ def start_contract_inactivation(contract_name: str, end_date: str):
 		"contract_inactivation_lifecycle_8a817c25",
 		{"trigger_type": "manual", "inactivation_end_date": end_date},
 	)
+
+
+@frappe.whitelist(methods=["POST"])
+def start_contract_modification(contract_name: str):
+	"""Start the Contract Modification Lifecycle on a contract."""
+	doc = frappe.get_doc("Contracts", contract_name)
+	doc.check_permission("write")
+	return start_contract_process(contract_name, "contract_modification_lifecycle_94d3deeb")

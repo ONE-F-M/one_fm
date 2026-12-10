@@ -1293,6 +1293,72 @@ if pending:
 
 result["operations_restored"] = len(pending)
 """,
+	"Contract Modification - Record Request": """# The person who pressed Request Modification picks the route of the change and gets the task back when
+# the contract fails validation. The first run also records each operations row's operating days, so the
+# end of the map can cancel Post Schedules on days that get unticked.
+DAY_FIELDS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+requester = task_data.get("requester") or frappe.session.user
+result["requester"] = requester
+result["assigned_user"] = requester
+result["assigned_role"] = ""
+if "operating_days_before" not in task_data:
+	result["operating_days_before"] = {
+		row.name: [1 if row.get(f) else 0 for f in DAY_FIELDS] if row.select_specific_days else None
+		for row in doc.contract_items_operation or []
+	}
+""",
+	"Contract Modification - Cancel Unselected Day Schedules": """# Cancels future Planned Post Schedules that fall on operating days unticked during this change
+# (was cancel_unselected_day_schedules, run on every save). Rows that did not use specific days
+# before the change are left alone, as before.
+DAY_FIELDS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+before = task_data.get("operating_days_before") or {}
+today = frappe.utils.getdate()
+cancelled = 0
+
+for row in doc.contract_items_operation or []:
+	old = before.get(row.name)
+	if not row.select_specific_days or not old:
+		continue
+	unchecked = {i for i, field in enumerate(DAY_FIELDS) if old[i] and not row.get(field)}
+	if not unchecked:
+		continue
+	roles = frappe.get_all(
+		"Operations Role",
+		filters={"project": doc.project, "sale_item": row.item_code, "status": "Active"},
+		pluck="name",
+	)
+	if not roles:
+		continue
+	posts = frappe.get_all(
+		"Operations Post",
+		filters={"project": doc.project, "post_template": ["in", roles], "status": "Active"},
+		pluck="name",
+	)
+	if not posts:
+		continue
+	names = [
+		s.name
+		for s in frappe.get_all(
+			"Post Schedule",
+			filters={"post": ["in", posts], "date": [">=", today], "post_status": "Planned"},
+			fields=["name", "date"],
+		)
+		if frappe.utils.getdate(s.date).weekday() in unchecked
+	]
+	if names:
+		PS = frappe.qb.DocType("Post Schedule")
+		(
+			frappe.qb.update(PS)
+			.set(PS.post_status, "Cancelled")
+			.set(PS.modified, frappe.utils.now())
+			.set(PS.modified_by, frappe.session.user)
+			.where(PS.name.isin(names))
+		).run()
+		cancelled += len(names)
+
+result["post_schedules_cancelled"] = cancelled
+""",
 }
 
 
@@ -2060,3 +2126,84 @@ class TestStartContractInactivation(FrappeTestCase):
 		for name in ("set_contract_inactive", "auto_deactivate_contracts", "notify_deactivation_blocked",
 				"purge_future_schedules", "rebuild_post_schedules", "ContractDeactivationBlocked", "CASCADE_DOCTYPES"):
 			self.assertFalse(hasattr(contracts, name), name)
+
+
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def operations_row(name, specific=1, **days):
+	return frappe._dict({"name": name, "item_code": "I", "select_specific_days": specific, **{d: days.get(d, 1) for d in DAYS}})
+
+
+class TestRecordModificationRequest(FrappeTestCase):
+	def test_first_run_records_the_requester_and_the_operating_days(self):
+		doc = frappe._dict(name="K", contract_items_operation=[operations_row("r1", tuesday=0), operations_row("r2", specific=0)])
+		result = run("Contract Modification - Record Request", doc)
+		self.assertEqual(result["requester"], frappe.session.user)
+		self.assertEqual(result["assigned_user"], frappe.session.user)
+		self.assertEqual(result["assigned_role"], "")
+		self.assertEqual(result["operating_days_before"], {"r1": [1, 0, 1, 1, 1, 1, 1], "r2": None})
+
+	def test_a_second_run_keeps_both_and_gives_the_task_back(self):
+		task_data = {"requester": "sales@example.com", "operating_days_before": {"r1": [1] * 7}}
+		result = run("Contract Modification - Record Request", frappe._dict(name="K", contract_items_operation=[]), task_data=task_data)
+		self.assertEqual(result["assigned_user"], "sales@example.com")
+		self.assertNotIn("operating_days_before", result)
+
+
+class TestCancelUnselectedDaySchedules(FrappeTestCase):
+	def cancel(self, rows, before):
+		today = getdate()
+		monday = add_days(today, (7 - today.weekday()) % 7 or 7)
+		schedules = [frappe._dict(name="PS-MON", date=monday), frappe._dict(name="PS-TUE", date=add_days(monday, 1))]
+
+		def get_all(doctype, *args, **kwargs):
+			return {"Operations Role": ["R"], "Operations Post": ["P"], "Post Schedule": schedules}[doctype]
+
+		with patch("frappe.get_all", side_effect=get_all), patch("frappe.db.sql") as update:
+			result = run("Contract Modification - Cancel Unselected Day Schedules",
+				frappe._dict(name="K", project="P", contract_items_operation=rows), task_data={"operating_days_before": before})
+		return result["post_schedules_cancelled"], update
+
+	def test_unticking_monday_cancels_only_monday_schedules(self):
+		cancelled, update = self.cancel([operations_row("r1", monday=0)], {"r1": [1] * 7})
+		self.assertEqual(cancelled, 1)
+		update.assert_called_once()
+
+	def test_rows_without_specific_days_before_are_left_alone(self):
+		cancelled, update = self.cancel([operations_row("r1", monday=0)], {"r1": None})
+		self.assertEqual(cancelled, 0)
+		update.assert_not_called()
+		cancelled, _ = self.cancel([operations_row("r1")], {"r1": [1] * 7})
+		self.assertEqual(cancelled, 0)
+
+
+class TestStartContractModification(FrappeTestCase):
+	def start(self, writable=True, open_instance=False):
+		from one_fm.operations.doctype.contracts.contracts import start_contract_modification
+
+		contract = MagicMock()
+		if not writable:
+			contract.check_permission.side_effect = frappe.PermissionError
+		with patch("frappe.get_doc", return_value=contract), \
+				patch("frappe.db.get_value", return_value="Contract Modification Lifecycle - v1") as get_value, \
+				patch("frappe.db.exists", return_value=open_instance), \
+				patch("processa.api.instances.start_process", return_value={"name": "I-1"}) as start_process:
+			start_contract_modification("K")
+		return get_value, start_process
+
+	def test_refused_without_write_permission_or_with_an_open_instance(self):
+		with self.assertRaises(frappe.PermissionError):
+			self.start(writable=False)
+		with self.assertRaises(frappe.ValidationError):
+			self.start(open_instance=True)
+
+	def test_starts_the_modification_model(self):
+		get_value, start_process = self.start()
+		self.assertEqual(get_value.call_args.args[1]["process_id"], "contract_modification_lifecycle_94d3deeb")
+		start_process.assert_called_once_with("Contract Modification Lifecycle - v1", "Contracts", "K", None)
+
+	def test_cancel_unselected_day_schedules_left_python(self):
+		from one_fm.operations.doctype.contracts import contracts
+
+		self.assertFalse(hasattr(contracts, "cancel_unselected_day_schedules"))

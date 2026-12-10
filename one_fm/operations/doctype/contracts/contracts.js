@@ -181,6 +181,27 @@ frappe.ui.form.on('Contracts', {
 			}
 		}
 
+		// Starts the Contract Modification Lifecycle process
+		if (frm.doc.workflow_state == "Active"
+			&& ["Sales Manager", "Legal Manager", "Finance Manager", "Operation Admin"].some(role => frappe.user_roles.includes(role))) {
+			frm.add_custom_button(__("Request Modification"), function() {
+				frappe.confirm(__("Start a modification of this contract? It leaves Active while the change is reviewed."), () => {
+					frappe.call({
+						method: "one_fm.operations.doctype.contracts.contracts.start_contract_modification",
+						type: "POST",
+						args: { contract_name: frm.doc.name },
+						freeze: true,
+						freeze_message: __("Processing..."),
+						callback: function(r) {
+							if (!r.exc) {
+								frm.reload_doc();
+							}
+						}
+					});
+				});
+			});
+		}
+
 		// create delivery note and reroute to the form in draft mode
 		if (frm.doc.workflow_state == "Active" && frappe.user_roles.includes("Operations Manager")){
 
