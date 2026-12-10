@@ -953,6 +953,13 @@ class TestBulkArrivals(FrappeTestCase):
 			make_user(user, "Transport")
 		make_user(SIGNING_RECRUITER, "Signing", "Recruiter")
 
+	def setUp(self):
+		# Only the grouped bulk emails are under test here. After Save's own emails (sent once the backend
+		# is "Removed on Production", and skipped on a real bulk request) are in TestArrivalAfterSaveScript.
+		single_emails_off = backend_removed(False)
+		single_emails_off.start()
+		self.addCleanup(single_emails_off.stop)
+
 	def test_bulk_submit_sends_one_email_and_reports_what_could_not_move(self):
 		first = _make_arrival("Test Bulk One")
 		second = _make_arrival("Test Bulk Two")
