@@ -1,74 +1,161 @@
 import frappe
 from frappe import _
-from frappe.utils import cstr, strip_html
-from one_fm.api.v1.utils import check_own_employee, not_own_employee_response, response
+from frappe.utils import cint, cstr, strip_html
+from one_fm.api.v1.utils import response
+
+DEFAULT_PAGE_LENGTH = 20
+
+
+def _get_app_path(document_type: str = None, document_name: str = None, category: str = None) -> str:
+    """Return the in-app (/app) address a notification opens, or an empty string
+    when the notification has no app screen."""
+    if document_type == "Leave Application" and document_name:
+        return "/app/leave-application/{0}".format(document_name)
+    if document_type == "Shift Request" and document_name:
+        return "/app/shift-request/{0}".format(document_name)
+    if document_type == "Employee Resignation":
+        return "/app/employee-resignation"
+    if category == "Attendance":
+        return "/app/employee-checkin"
+    return ""
+
+
+def _mobile_log_filters(**extra) -> dict:
+    filters = {"for_user": frappe.session.user, "one_fm_mobile_app": 1}
+    filters.update(extra)
+    return filters
+
 
 @frappe.whitelist()
-def get_notification_list(employee_id: str = None) -> dict:
-    """This method returns the list of notifications for a particular user.
+def get_notification_list(start: int = 0, page_length: int = DEFAULT_PAGE_LENGTH) -> dict:
+    """Return a page of the session user's mobile notifications, newest first.
+
+    Args:
+        start (int): Number of rows to skip. Defaults to 0.
+        page_length (int): Rows per page. Defaults to 20.
 
     Returns:
         dict: {
-			message (str): Brief message indicating the response,
-			status_code (int): Status code of response.
-			data (List[dict]): List of notification objects -> 
-            [
+            message (str): Brief message indicating the response,
+            status_code (int): Status code of response,
+            data (List[dict]): [
                 {
-                    name,
-                    title,
-                    body,
-                    notification_category,
-                    time,
-                    url
+                    name, title, subject, category, creation, read,
+                    document_type, document_name, app_path
                 },
-            ].
-			error (str): Any error handled.
+            ] - an empty list when there are no notifications,
+            error (str): Any error handled.
         }
     """
     try:
-        if not employee_id:
-            return response(_("Missing Employee ID"), 400, None,
-                            _("Please enter your Employee ID."))
+        start = max(cint(start), 0)
+        page_length = cint(page_length)
+        if page_length <= 0:
+            page_length = DEFAULT_PAGE_LENGTH
 
-        if not isinstance(employee_id, str):
-            return response(_("Invalid Employee ID"), 400, None,
-                            _("Please enter a valid Employee ID."))
+        notification_list = frappe.get_list(
+            "Notification Log",
+            filters=_mobile_log_filters(),
+            fields=["name", "title", "subject", "category", "creation", "read",
+                    "document_type", "document_name"],
+            order_by="creation desc, name desc",
+            start=start,
+            page_length=page_length,
+        )
 
-        site = frappe.local.conf.app_url
-
-		# notifications created for mobile app
-        if not check_own_employee(employee_id):
-            return not_own_employee_response()
-        employee_user_email = frappe.db.get_value("Employee", {"employee_id": employee_id}, ["user_id"])
-
-        if not employee_user_email:
-            return response(_("No Login Account"), 404, None,
-                            _("No login account is set up for Employee ID {0}. "
-                              "Please contact the IT Helpdesk.").format(employee_id))
-        
-        notification_list = frappe.get_all("Notification Log", filters={'for_user': employee_user_email, 'one_fm_mobile_app': 1}, fields=["name", "title", "subject", "category", "creation"])
-	
         result = []
-        
-        if not notification_list or len(notification_list) == 0:
-            return response("Success", 200, [{"title": "No notifications found for user {employee_id}".format(employee_id=employee_id)}])
-        
         for notification in notification_list:
-            notify = {
-				"name": notification.name,
-				"title": notification.title,
-				"body": notification.subject,
-				"notification_category": notification.category,
-				"time": (notification.creation).strftime("%Y-%m-%d %H:%M:%S"),
-				"url": site+"app/notification-log/"+notification.name
-			}
-            result.append(notify)
+            result.append({
+                "name": notification.name,
+                "title": notification.title,
+                "subject": notification.subject,
+                "category": notification.category,
+                "creation": notification.creation,
+                "read": cint(notification.read),
+                "document_type": notification.document_type,
+                "document_name": notification.document_name,
+                "app_path": _get_app_path(
+                    notification.document_type, notification.document_name, notification.category
+                ),
+            })
 
-        return response("Success", 200, result)
+        response("Success", 200, result)
+        # response() skips falsy data, but the app expects an empty list to render its empty state.
+        frappe.local.response["data"] = result
+        return
 
     except Exception as error:
         frappe.log_error(
-            title=f"Mobile API: notification.get_notification_list | {employee_id}",
+            title=f"Mobile API: notification.get_notification_list | {frappe.session.user}",
+            message=frappe.get_traceback(),
+        )
+        frappe.db.commit()
+        return response(_("Something Went Wrong"), 500, None,
+                        strip_html(cstr(error)) or type(error).__name__)
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_notification_read(name: str = None, all: int = 0) -> dict:
+    """Mark the session user's notification(s) as read.
+
+    Args:
+        name (str): Notification Log to mark read. It must belong to the session user.
+        all (int): 1 to mark all of the session user's mobile notifications as read.
+
+    Returns:
+        dict: {message (str), status_code (int), data (dict), error (str)}
+        403 is returned when the log belongs to another user; nothing is changed.
+    """
+    try:
+        if cint(all):
+            frappe.db.set_value(
+                "Notification Log", _mobile_log_filters(read=0), "read", 1, update_modified=False
+            )
+            return response("Success", 200, {"all": 1})
+
+        if not name:
+            return response(_("Missing Notification"), 400, None,
+                            _("Please provide a notification name, or set all to 1."))
+
+        if not isinstance(name, str):
+            return response(_("Invalid Notification"), 400, None,
+                            _("Please provide a valid notification name."))
+
+        for_user = frappe.db.get_value("Notification Log", name, "for_user")
+        if for_user is None:
+            return response(_("Not Found"), 404, None, _("This notification does not exist."))
+
+        if for_user != frappe.session.user:
+            return response(_("Forbidden"), 403, None,
+                            _("You can only mark your own notifications as read."))
+
+        frappe.db.set_value("Notification Log", name, "read", 1, update_modified=False)
+        return response("Success", 200, {"name": name})
+
+    except Exception as error:
+        frappe.log_error(
+            title=f"Mobile API: notification.mark_notification_read | {frappe.session.user}",
+            message=frappe.get_traceback(),
+        )
+        frappe.db.commit()
+        return response(_("Something Went Wrong"), 500, None,
+                        strip_html(cstr(error)) or type(error).__name__)
+
+
+@frappe.whitelist()
+def get_unread_notification_count() -> dict:
+    """Return the number of unread mobile notifications of the session user.
+
+    Returns:
+        dict: {message (str), status_code (int), data (dict): {count (int)}, error (str)}
+    """
+    try:
+        count = frappe.db.count("Notification Log", _mobile_log_filters(read=0))
+        return response("Success", 200, {"count": count})
+
+    except Exception as error:
+        frappe.log_error(
+            title=f"Mobile API: notification.get_unread_notification_count | {frappe.session.user}",
             message=frappe.get_traceback(),
         )
         frappe.db.commit()
