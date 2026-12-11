@@ -11,6 +11,7 @@
   "full_name",
   "civil_id",
   "relieving_date",
+  "date_of_joining",
   "nationality",
   "residency_expiry_date",
   "renewal_or_extend",
@@ -30,7 +31,9 @@
   "column_break_vixp",
   "ref_name",
   "column_break_wbqs",
-  "ref_doctype_status"
+  "ref_doctype_status",
+  "reference_records_section",
+  "onboard_employee"
  ],
  "fields": [
   {
@@ -203,12 +206,33 @@
    "in_list_view": 1,
    "label": "Current Stage",
    "read_only": 1
+  },
+  {
+   "fetch_from": "employee.date_of_joining",
+   "fieldname": "date_of_joining",
+   "fieldtype": "Date",
+   "label": "Date of Joining",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_records_section",
+   "fieldtype": "Section Break",
+   "label": "Reference Records"
+  },
+  {
+   "depends_on": "eval:parent.category==\"Onboarding\"",
+   "fieldname": "onboard_employee",
+   "fieldtype": "Link",
+   "label": "Onboard Employee",
+   "options": "Onboard Employee",
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "grid_page_length": 50,
  "istable": 1,
  "links": [],
- "modified": "2026-10-17 10:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Preparation Record",
