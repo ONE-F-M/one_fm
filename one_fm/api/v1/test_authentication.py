@@ -123,7 +123,9 @@ def _db_get_value(doctype, filters=None, *args, **kwargs):
 
 
 def _user_details():
-	# Stands in for the Employee lookup, so the test needs no full Employee record.
+	# Stands in for the Employee lookup of the session user, so the test needs no full Employee record.
+	if frappe.session.user != LOGIN_USER:
+		return frappe.session.user, [], None
 	employee = frappe._dict(
 		name=LOGIN_EMPLOYEE_ID, employee_id=LOGIN_EMPLOYEE_ID, employee_name="Test Login",
 		image=None, enrolled=0, designation=None, custom_enable_face_recognition=0, shift_working=0,
