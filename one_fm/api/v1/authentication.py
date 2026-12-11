@@ -683,10 +683,13 @@ def user_login(employee_id: str, password: str):
 		}
 
 		from frappe.integrations.oauth2 import get_oauth_server
+		session, session_obj = frappe.local.session, frappe.local.session_obj
 		_headers, body, token_status = get_oauth_server().create_token_response(
 			"/api/method/frappe.integrations.oauth2.get_token", "POST", urlencode(args),
 			{"Content-Type": "application/x-www-form-urlencoded"}, {}
 		)
+		# The password grant resumes the session from the request, which has no sid, so it becomes Guest.
+		frappe.local.session, frappe.local.session_obj = session, session_obj
 
 		if token_status == 200:
 			token_data = json.loads(body)
