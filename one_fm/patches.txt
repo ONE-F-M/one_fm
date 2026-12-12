@@ -754,3 +754,4 @@ one_fm.patches.v15_0.create_termination_workflow_states #2026-12-09 states the T
 one_fm.patches.v15_0.reactivate_arrival_and_deployment_workflow #2026-11-04 Processa move reverted
 one_fm.patches.v15_0.move_arrival_and_deployment_to_processa #2026-12-10 Arrival and Deployment Lifecycle map moves the record; Workflow off, workflow_state defaults to Draft
 one_fm.patches.v15_0.set_pending_default_shift_checker_workflow_state #2026-12-10 WI-005356 old Pending checkers get Pending so a migration finds them
+one_fm.patches.v15_0.processa_sync_medical_appointment___v3_c76a41 #2026-12-12 Processa sync: Medical Appointment
