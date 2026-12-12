@@ -210,56 +210,6 @@ def submit_feedback(docname, magic_link, ratings=None, noticed_damage=None, dama
         return {'success': False, 'message': _('An error occurred while submitting feedback.')}
 
 
-def rename_damage_attachment(doc, damage_attachment_url):
-    if not damage_attachment_url:
-        return
-    
-    try:
-        file_doc_name = frappe.db.get_value('File', {'file_url': damage_attachment_url}, 'name')
-        if not file_doc_name:
-            return
-        
-        file_doc = frappe.get_doc('File', file_doc_name)
-        
-        employee_id = getattr(doc, "custom_employee", None)
-        template_name = getattr(doc, "template", None)
-        if not employee_id or not template_name:
-            frappe.log_error(title="Missing custom_employee or template in doc for file rename.", message="File Rename Failed")
-            return
-        clean_template = template_name.replace(' ', '_').replace('/', '_').replace('\\', '_')
-        
-        file_ext = os.path.splitext(file_doc.file_name)[1]
-        
-        counter = 1
-        new_file_name = f"{employee_id}_{clean_template}_{counter:03d}{file_ext}"
-        
-        while frappe.db.exists('File', {'file_name': new_file_name, 'name': ['!=', file_doc.name]}):
-            counter += 1
-            new_file_name = f"{employee_id}_{clean_template}_{counter:03d}{file_ext}"
-        
-        file_doc.file_name = new_file_name
-        file_doc.save(ignore_permissions=True)
-        
-    except Exception as e:
-        frappe.log_error(message=f"{frappe.get_traceback()}\nException: {str(e)}", title='File Rename Failed')
-
-
-
-@frappe.whitelist(allow_guest=True)
-def translate_text(text, target_language='en'):
-    """
-    Translate text using Google Translate.
-    """
-    try:
-        if not text or target_language == 'en':
-            return text
-        
-        translated = translate_words(text, target_language)
-        return translated
-    except Exception as e:
-        frappe.log_error(message=frappe.get_traceback(), title='Translation Failed')
-        return text  # Return original text if translation fails
-
 @frappe.whitelist(allow_guest=True)
 def get_all_languages():
     """
