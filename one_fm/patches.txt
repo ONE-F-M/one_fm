@@ -754,4 +754,4 @@ one_fm.patches.v15_0.create_termination_workflow_states #2026-12-09 states the T
 one_fm.patches.v15_0.reactivate_arrival_and_deployment_workflow #2026-11-04 Processa move reverted
 one_fm.patches.v15_0.move_arrival_and_deployment_to_processa #2026-12-10 Arrival and Deployment Lifecycle map moves the record; Workflow off, workflow_state defaults to Draft
 one_fm.patches.v15_0.set_pending_default_shift_checker_workflow_state #2026-12-10 WI-005356 old Pending checkers get Pending so a migration finds them
-one_fm.patches.v15_0.move_preparation_scheduler_to_processa #2026-12-12 WI-005345 the monthly Preparation batch is made by the Preparation Scheduler - v1 map; the Process Task and Scheduled Job Type are turned off
+one_fm.patches.v15_0.move_preparation_scheduler_to_processa #2026-12-12 WI-005345 the monthly Preparation batch is made by a Processa timer; the old Process Task and Scheduled Job Type are turned off
