@@ -16,7 +16,7 @@ ROLE_RIGHTS = {
 def execute():
 	"""The Asset Maintenance Request map drives Asset Repair; the Workflow and its rules go off.
 
-	No backfill: Asset Repairs already open are left as they are.
+	No backfill: Asset Repairs already open are left as they are (WI-005317).
 	"""
 	retire_workflow(
 		"Asset Repair",
