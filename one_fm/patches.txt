@@ -773,3 +773,4 @@ one_fm.patches.v15_0.repair_missing_leave_attendance #2026-12-06 WI-005237 appro
 one_fm.patches.v15_0.repair_hd_ticket_description_cid_images #2026-12-07 WI-005259 email inline images broken on the edit ticket page
 one_fm.patches.v15_0.reset_pmr_pr01270_to_in_process #2026-12-08 HD-1958022 WI-005331 unlink HR-EMP-04670/04671 from PR01270 and reopen it from Completed to In Process
 one_fm.patches.v15_0.set_missing_task_type_for_hd_1967698 #2026-12-09 WI-005332 raiser's ToDos blocked by Tasks with no type
+one_fm.patches.v15_0.set_pending_default_shift_checker_workflow_state #2026-12-10 WI-005356 old Pending checkers get Pending so a migration finds them
