@@ -10,6 +10,7 @@ from frappe.utils import today, add_days
 from frappe import _
 from erpnext.stock.get_item_details import get_item_details
 from frappe.model.mapper import get_mapped_doc
+from one_fm.one_fm import processa_rules
 
 
 class EmployeeUniform(Document):
