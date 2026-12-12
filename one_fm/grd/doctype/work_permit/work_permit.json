@@ -133,7 +133,8 @@
   "pam_website",
   "section_break_yqjj",
   "rejected_work_permit",
-  "title"
+  "title",
+  "workflow_state"
  ],
  "fields": [
   {
@@ -448,7 +449,8 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
    "fetch_from": "employee.valid_upto",
@@ -842,7 +844,8 @@
   {
    "fieldname": "work_permit_expiry_date",
    "fieldtype": "Date",
-   "label": "Work Permit Expiry Date"
+   "label": "Work Permit Expiry Date",
+   "hidden": 1
   },
   {
    "allow_on_submit": 1,
@@ -1004,6 +1007,16 @@
    "no_copy": 1,
    "print_hide": 1,
    "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "is_system_generated": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State"
   }
  ],
  "is_submittable": 1,
