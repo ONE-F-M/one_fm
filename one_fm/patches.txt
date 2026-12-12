@@ -202,7 +202,6 @@ one_fm.patches.v15_0.move_rating_scale_to_quality_feedback_parameter
 one_fm.patches.v15_0.add_assignment_rule_assigning_operations_manager_for_approval
 one_fm.patches.v15_0.add_assignment_rule_returning_to_operations_supervisor_of_ojt_request
 one_fm.patches.v15_0.update_attendance_properties #1
-one_fm.patches.v15_0.create_quality_feedback_reminder_process_task
 one_fm.patches.v15_0.add_style_field_to_workflow_document_state
 one_fm.patches.v15_0.add_reason_field_to_shift_request
 one_fm.patches.v15_0.add_workflow_on_the_job_training #2
@@ -333,7 +332,6 @@ one_fm.patches.v15_0.add_feedback_fields_to_hd_ticket
 one_fm.patches.v15_0.add_assignment_rule_for_hd_ticket_process_task_based #1
 one_fm.patches.v15_0.add_quality_feedback_custom_field #2026-01-05
 one_fm.patches.v15_0.add_quality_feedback_property_setter #2025-12-04
-one_fm.patches.v15_0.add_quality_feedback_workflow #2025-12-04
 one_fm.patches.v15_0.rename_warehouse_fields_in_rfm
 one_fm.patches.v15_0.rename_job_applicant_forth_name #3
 one_fm.patches.v15_0.check_po_kwd_rates
@@ -754,3 +752,4 @@ one_fm.patches.v15_0.create_termination_workflow_states #2026-12-09 states the T
 one_fm.patches.v15_0.reactivate_arrival_and_deployment_workflow #2026-11-04 Processa move reverted
 one_fm.patches.v15_0.move_arrival_and_deployment_to_processa #2026-12-10 Arrival and Deployment Lifecycle map moves the record; Workflow off, workflow_state defaults to Draft
 one_fm.patches.v15_0.set_pending_default_shift_checker_workflow_state #2026-12-10 WI-005356 old Pending checkers get Pending so a migration finds them
+one_fm.patches.v15_0.move_quality_feedback_lifecycle_to_processa #WI-005325 Workflow off, reminder job retired
