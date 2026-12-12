@@ -121,9 +121,9 @@ def movement(**values):
 
 
 def row(**values):
-	return frappe._dict(
-		asset="AST-1", to_employee=None, target_location=None, rfm_item_reference=None
-	) | frappe._dict(values)
+	item = frappe._dict(asset="AST-1", to_employee=None, target_location=None, rfm_item_reference=None)
+	item.update(values)
+	return item
 
 
 class TestSiteScripts(FrappeTestCase):
