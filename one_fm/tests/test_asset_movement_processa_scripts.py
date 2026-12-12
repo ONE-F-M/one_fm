@@ -7,6 +7,7 @@ bodies are mirrored here. test_site_scripts_match_this_file catches a site copy 
 drifted from the reviewed one. The scripts are shared by every Asset Movement map.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
