@@ -6,44 +6,44 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
+  "workflow_state",
   "naming_series",
   "employee",
   "date_of_application",
-  "column_break_4",
-  "company_name",
+  "column_break_12488f",
   "medical_appointment_type",
   "preparation",
-  "section_break_9",
+  "section_break_fb5b8e",
   "date_and_time_confirmation",
-  "column_break_yhuu",
+  "column_break_a0ba8c",
   "upload_appointment_form",
-  "supervisor_section",
+  "section_break_ff8af6",
   "employee_supervisor",
   "pickup_location",
   "block_roster",
   "reason_for_rejection",
-  "column_break_diby",
+  "column_break_b67e7b",
   "operations_site",
   "accommodation",
   "accommodation_name",
-  "transportation_section",
-  "column_break_lutu",
+  "section_break_94aa90",
+  "column_break_3a3556",
   "required_transportation",
-  "column_break_qcdf",
+  "column_break_d7e0f2",
   "transportation_supervisor_user",
-  "section_break_4",
+  "section_break_68ad75",
   "governorate",
-  "column_break_7",
+  "column_break_1bbe92",
   "service_location",
-  "section_break_12",
+  "section_break_649b2d",
   "civil_id",
   "full_name",
   "first_name_arabic",
   "second_name_arabic",
   "third_name_arabic",
   "last_name_arabic",
-  "moi_reference_number",
-  "column_break_18",
+  "centralized_number",
+  "column_break_5b2c2d",
   "employee_id",
   "nationality",
   "first_name_english",
@@ -56,16 +56,24 @@
   "column_break_uuov",
   "payment_date",
   "bank_account",
-  "section_break_24",
+  "section_break_64dea2",
   "government_relations_operator",
   "pro_user",
-  "column_break_oemt",
+  "column_break_24037f",
   "completed_on",
-  "website",
-  "section_break_yfkx",
+  "section_break_591369",
   "amended_from"
  ],
  "fields": [
+  {
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State"
+  },
   {
    "fieldname": "naming_series",
    "fieldtype": "Select",
@@ -91,20 +99,14 @@
    "label": "Date of Application"
   },
   {
-   "fieldname": "column_break_4",
+   "fieldname": "column_break_12488f",
    "fieldtype": "Column Break"
-  },
-  {
-   "default": "One Facilities Management",
-   "fieldname": "company_name",
-   "fieldtype": "Data",
-   "label": "Company Name "
   },
   {
    "fieldname": "medical_appointment_type",
    "fieldtype": "Select",
    "label": "Medical Appointment Type",
-   "options": "\nFirst Time\nRenewal",
+   "options": "First Time\nRenewal",
    "reqd": 1
   },
   {
@@ -115,7 +117,7 @@
    "options": "Preparation"
   },
   {
-   "fieldname": "section_break_9",
+   "fieldname": "section_break_fb5b8e",
    "fieldtype": "Section Break",
    "label": "Registration Details"
   },
@@ -127,17 +129,18 @@
    "label": "Date and Time Confirmation"
   },
   {
-   "fieldname": "column_break_yhuu",
+   "fieldname": "column_break_a0ba8c",
    "fieldtype": "Column Break"
   },
   {
    "allow_on_submit": 1,
    "fieldname": "upload_appointment_form",
    "fieldtype": "Attach",
-   "label": "Upload Appointment Form"
+   "label": "Upload Appointment Form",
+   "mandatory_depends_on": "eval: doc.workflow_state && doc.workflow_state != \"Draft\""
   },
   {
-   "fieldname": "supervisor_section",
+   "fieldname": "section_break_ff8af6",
    "fieldtype": "Section Break",
    "label": "Supervisor"
   },
@@ -154,23 +157,23 @@
    "fieldname": "pickup_location",
    "fieldtype": "Select",
    "label": "Pickup Location",
-   "options": "\nAccommodation\nOperations Site"
+   "options": "Accommodation\nOperations Site"
   },
   {
    "fieldname": "block_roster",
    "fieldtype": "Select",
    "label": "Block Roster",
-   "options": "\nYes\nNo"
+   "options": "Yes\nNo"
   },
   {
    "fieldname": "reason_for_rejection",
    "fieldtype": "Select",
    "label": "Reason for Rejection",
-   "options": "\nStaff Shortage\nAnother Employee has appointment from same site\nClient requested another appointment",
+   "options": "Staff Shortage\nAnother Employee has appointment from same site\nClient requested another appointment",
    "read_only_depends_on": "eval:![\"Pending Supervisor\", \"Set Pick-up as Accommodation (Supervisor)\"].includes(doc.workflow_state)"
   },
   {
-   "fieldname": "column_break_diby",
+   "fieldname": "column_break_b67e7b",
    "fieldtype": "Column Break"
   },
   {
@@ -196,22 +199,22 @@
    "read_only": 1
   },
   {
-   "fieldname": "transportation_section",
+   "fieldname": "section_break_94aa90",
    "fieldtype": "Section Break",
    "label": "Transportation"
   },
   {
-   "fieldname": "column_break_lutu",
+   "fieldname": "column_break_3a3556",
    "fieldtype": "Column Break"
   },
   {
    "fieldname": "required_transportation",
    "fieldtype": "Select",
    "label": "Required Transportation",
-   "options": "\nYes\nNo"
+   "options": "Yes\nNo"
   },
   {
-   "fieldname": "column_break_qcdf",
+   "fieldname": "column_break_d7e0f2",
    "fieldtype": "Column Break"
   },
   {
@@ -223,7 +226,7 @@
    "options": "User"
   },
   {
-   "fieldname": "section_break_4",
+   "fieldname": "section_break_68ad75",
    "fieldtype": "Section Break"
   },
   {
@@ -233,7 +236,7 @@
    "label": "Governorate"
   },
   {
-   "fieldname": "column_break_7",
+   "fieldname": "column_break_1bbe92",
    "fieldtype": "Column Break"
   },
   {
@@ -243,7 +246,7 @@
    "options": "Location"
   },
   {
-   "fieldname": "section_break_12",
+   "fieldname": "section_break_649b2d",
    "fieldtype": "Section Break",
    "label": "Employee Details"
   },
@@ -297,13 +300,14 @@
    "read_only": 1
   },
   {
-   "fieldname": "moi_reference_number",
+   "fetch_from": "employee.one_fm_centralized_number",
+   "fieldname": "centralized_number",
    "fieldtype": "Data",
-   "label": "MOI Reference Number",
+   "label": "Centralized Number",
    "read_only": 1
   },
   {
-   "fieldname": "column_break_18",
+   "fieldname": "column_break_5b2c2d",
    "fieldtype": "Column Break"
   },
   {
@@ -385,10 +389,11 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
-   "fieldname": "section_break_24",
+   "fieldname": "section_break_64dea2",
    "fieldtype": "Section Break"
   },
   {
@@ -404,7 +409,7 @@
    "options": "User"
   },
   {
-   "fieldname": "column_break_oemt",
+   "fieldname": "column_break_24037f",
    "fieldtype": "Column Break"
   },
   {
@@ -414,15 +419,7 @@
    "read_only": 1
   },
   {
-   "allow_on_submit": 1,
-   "default": "https://www.moi.gov.kw/main/eservices/residence/",
-   "fieldname": "website",
-   "fieldtype": "Attach",
-   "hidden": 1,
-   "label": "website"
-  },
-  {
-   "fieldname": "section_break_yfkx",
+   "fieldname": "section_break_591369",
    "fieldtype": "Section Break"
   },
   {
