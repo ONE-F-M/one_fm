@@ -232,7 +232,8 @@ class TestUpdateRequestForMaterial(FrappeTestCase):
 			name="RFM-ITEM-1", qty=5, issued_quantity=0, transferred_quantity=0, custom_pending_quantity=5
 		)
 		item.update(item_values)
-		return frappe._dict(items=[item])
+		# A Document's items is an attribute; a _dict would return dict.items instead.
+		return SimpleNamespace(items=[item])
 
 	def run_script(self, doc, rfm, **task_data):
 		with patch("frappe.get_doc", return_value=rfm) as get_doc, patch("frappe.db.set_value") as set_value:
