@@ -86,7 +86,8 @@
   "reminded_grd_operator",
   "reminded_grd_operator_again",
   "section_break_zbqk",
-  "pro_user"
+  "pro_user",
+  "workflow_state"
  ],
  "fields": [
   {
@@ -101,7 +102,8 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Category",
-   "options": "First Time\nTransfer\nRenewal\nExtend\nCancellation"
+   "options": "First Time\nTransfer\nRenewal\nExtend\nCancellation",
+   "in_standard_filter": 1
   },
   {
    "fieldname": "amended_from",
@@ -290,7 +292,8 @@
    "fieldname": "nationality",
    "fieldtype": "Data",
    "label": "Nationality",
-   "read_only": 1
+   "read_only": 1,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "section_break_23",
@@ -429,7 +432,7 @@
    "print_hide": 1
   },
   {
-   "depends_on": "eval:doc.renewal_or_extend == 'Visa Extension'",
+   "depends_on": "eval:doc.category == 'Extend' && doc.preparation_category == 'Onboarding'",
    "fieldname": "visa_extension_expiry_date",
    "fieldtype": "Date",
    "label": "Visa Extension Expiry Date"
@@ -446,7 +449,8 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
    "fieldname": "column_break_34",
@@ -455,7 +459,8 @@
   {
    "fieldname": "payment_date",
    "fieldtype": "Datetime",
-   "label": "Payment Date"
+   "label": "Payment Date",
+   "allow_on_submit": 1
   },
   {
    "allow_on_submit": 1,
@@ -535,7 +540,8 @@
    "fieldtype": "Link",
    "label": "Preparation",
    "options": "Preparation",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "company_contact_number",
@@ -555,7 +561,8 @@
    "fieldname": "centeralized_number",
    "fieldtype": "Data",
    "label": "Centeralized Number",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 1
   },
   {
    "fetch_from": "employee.employee_id",
@@ -625,6 +632,15 @@
    "label": "PRO User",
    "link_filters": "[[\"User\",\"role\",\"=\",\"PRO\"]]",
    "options": "User"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State"
   }
  ],
  "is_submittable": 1,
