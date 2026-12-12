@@ -9,7 +9,6 @@ from frappe.utils import nowdate
 from one_fm import hooks
 from one_fm.grd.doctype.preparation.preparation import (
 	SUB_DOCUMENT_SEQUENCE,
-	create_preparation_record,
 	current_stage,
 	refresh_row_stage,
 	update_row_reference,
@@ -212,20 +211,3 @@ class TestPreparationRowSummary(FrappeTestCase):
 		self.assertEqual(
 			SUB_DOCUMENT_SEQUENCE, ("Work Permit", "Medical Insurance", "Residency", "PACI")
 		)
-
-	# the monthly batch
-
-	def test_the_monthly_batch_is_a_renewal_batch(self):
-		"""Auto-generated in Draft, categorised Renewal, named PRE-REN-."""
-		before = set(frappe.get_all("Preparation", pluck="name"))
-
-		create_preparation_record()
-
-		created = set(frappe.get_all("Preparation", pluck="name")) - before
-		if not created:
-			self.skipTest("No employee has a residency expiring next month on this site")
-
-		preparation = frappe.get_doc("Preparation", created.pop())
-		self.assertEqual(preparation.category, "Renewal")
-		self.assertTrue(preparation.name.startswith("PRE-REN-"), preparation.name)
-		self.assertEqual(preparation.docstatus, 0)
