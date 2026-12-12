@@ -1,7 +1,7 @@
 """Fill workflow_state on the old Pending Default Shift Checker records a Processa Legacy Migration should move.
 
-Only the newest record per employee and end date gets Pending, and only for a period that has not ended.
-Duplicates and ended periods keep an empty workflow_state, so a migration leaves them out.
+Only the newest record per employee and end date gets Pending, and only for a period that has not ended
+and has no record a process already runs. The rest keep an empty workflow_state, so a migration skips them.
 """
 
 import frappe
@@ -16,6 +16,16 @@ def execute():
 			pluck="context_docname",
 		)
 	)
+	covered = set()
+	if started:
+		covered = {
+			(d.employee, d.end_date)
+			for d in frappe.get_all(
+				"Default Shift Checker",
+				filters={"name": ["in", list(started)]},
+				fields=["employee", "end_date"],
+			)
+		}
 	records = frappe.get_all(
 		"Default Shift Checker",
 		filters={
@@ -29,7 +39,7 @@ def execute():
 	)
 	newest = {}
 	for d in records:
-		if d.name not in started:
+		if (d.employee, d.end_date) not in covered:
 			newest.setdefault((d.employee, d.end_date), d.name)
 	if newest:
 		frappe.db.set_value(
