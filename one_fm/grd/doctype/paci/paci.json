@@ -21,6 +21,7 @@
   "third_name_arabic",
   "last_name_arabic",
   "civil_id",
+  "centralized_number",
   "damj_is_applicable",
   "original_civil_id",
   "column_break_8",
@@ -63,7 +64,8 @@
   "rejection_details_section",
   "paci_rejection_reason",
   "rejected_paci",
-  "title"
+  "title",
+  "workflow_state"
  ],
  "fields": [
   {
@@ -244,7 +246,8 @@
   {
    "fieldname": "payment_date",
    "fieldtype": "Datetime",
-   "label": "Payment Date"
+   "label": "Payment Date",
+   "allow_on_submit": 1
   },
   {
    "fieldname": "upload_civil_id_datetime",
@@ -298,6 +301,15 @@
    "fieldname": "civil_id",
    "fieldtype": "Data",
    "label": "Civil ID",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:!doc.civil_id",
+   "fetch_from": "employee.one_fm_centralized_number",
+   "fieldname": "centralized_number",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Centralized Number",
    "read_only": 1
   },
   {
@@ -412,7 +424,8 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
    "default": "0",
@@ -450,6 +463,16 @@
    "no_copy": 1,
    "print_hide": 1,
    "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "is_system_generated": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State"
   }
  ],
  "is_submittable": 1,
