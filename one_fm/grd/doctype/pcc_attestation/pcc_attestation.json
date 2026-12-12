@@ -60,7 +60,8 @@
   "section_break_40",
   "pro_user",
   "column_break_cxze",
-  "amended_from"
+  "amended_from",
+  "workflow_state"
  ],
  "fields": [
   {
@@ -114,7 +115,8 @@
    "fieldtype": "Link",
    "label": "Preparation",
    "options": "Preparation",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "column_break_5",
@@ -134,7 +136,8 @@
    "fieldname": "centeralized_number",
    "fieldtype": "Data",
    "label": "Centeralized Number",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 1
   },
   {
    "fieldname": "section_break_20",
@@ -364,21 +367,24 @@
    "fieldname": "embassy_payment_bank_account",
    "fieldtype": "Link",
    "label": "Embassy Payment Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
    "depends_on": "eval:doc.mofa_payment_made_via == 'Bank'",
    "fieldname": "mofa_payment_bank_account",
    "fieldtype": "Link",
    "label": "MOFA Payment Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
    "depends_on": "eval:doc.translation_payment_made_via == 'Bank'",
    "fieldname": "translation_payment_bank_account",
    "fieldtype": "Link",
    "label": "Translation Payment Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
    "fieldname": "section_break_40",
@@ -432,6 +438,15 @@
    "fieldtype": "Check",
    "label": "Translation Required",
    "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State"
   }
  ],
  "index_web_pages_for_search": 1,
