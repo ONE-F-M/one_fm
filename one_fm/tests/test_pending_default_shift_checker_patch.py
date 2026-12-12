@@ -29,7 +29,28 @@ class TestPendingDefaultShiftCheckerPatch(FrappeTestCase):
 		other = make_checker("PLM-EMP-B", today(), end, 10)
 		ended = make_checker("PLM-EMP-C", add_days(today(), -40), add_days(today(), -1), 10)
 		done = make_checker("PLM-EMP-D", today(), end, 10, status="Completed")
+		old_of_started = make_checker("PLM-EMP-E", today(), end, 20)
+		started = make_checker("PLM-EMP-E", add_days(today(), 1), end, 10)
+		frappe.get_doc(
+			{
+				"doctype": "BPMN Process Instance",
+				"name": frappe.generate_hash(length=10),
+				"context_doctype": "Default Shift Checker",
+				"context_docname": started,
+			}
+		).db_insert()
 		execute()
-		names = (older, newer, other, ended, done)
+		names = (older, newer, other, ended, done, old_of_started, started)
 		states = {n: frappe.db.get_value("Default Shift Checker", n, "workflow_state") for n in names}
-		self.assertEqual(states, {older: None, newer: "Pending", other: "Pending", ended: None, done: None})
+		self.assertEqual(
+			states,
+			{
+				older: None,
+				newer: "Pending",
+				other: "Pending",
+				ended: None,
+				done: None,
+				old_of_started: None,
+				started: None,
+			},
+		)
