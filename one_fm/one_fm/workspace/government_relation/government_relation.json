@@ -1,10 +1,12 @@
 {
+ "app": "one_fm",
  "charts": [],
  "content": "[]",
  "creation": "2022-10-30 20:08:33.221280",
  "docstatus": 0,
  "doctype": "Workspace",
  "hide_custom": 0,
+ "icon": "folder-normal",
  "idx": 0,
  "label": "Government Relation",
  "links": [
@@ -231,9 +233,9 @@
    "type": "Link"
   }
  ],
- "modified": "2022-10-31 21:19:32.691154",
+ "modified": "2026-07-13 19:35:00.000000",
  "modified_by": "Administrator",
- "module": "One Fm",
+ "module": "GRD",
  "name": "Government Relation",
  "owner": "Administrator",
  "parent_page": "",
