@@ -22,6 +22,16 @@ class AssetOverride(Asset):
                     if customer:
                         self.customer = customer
 
+    def make_asset_movement(self):
+        # ERPNext inserts and submits a Receipt Asset Movement on Asset submit. Processa refuses
+        # a native submit on a doctype with an active map, so run it as the engine runs its own.
+        previous = frappe.flags.bpmn_engine_action
+        frappe.flags.bpmn_engine_action = True
+        try:
+            return super(AssetOverride, self).make_asset_movement()
+        finally:
+            frappe.flags.bpmn_engine_action = previous
+
     def before_save(self):
         if self.get('custom_is_refundable'):
             self.calculate_depreciation = 0
