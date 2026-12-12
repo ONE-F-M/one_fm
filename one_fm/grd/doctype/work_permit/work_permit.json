@@ -61,6 +61,7 @@
   "third_name",
   "last_name",
   "civil_id",
+  "centralized_number",
   "column_break_27",
   "first_name_in_arabic",
   "second_name_in_arabic",
@@ -133,7 +134,8 @@
   "pam_website",
   "section_break_yqjj",
   "rejected_work_permit",
-  "title"
+  "title",
+  "workflow_state"
  ],
  "fields": [
   {
@@ -203,6 +205,14 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Civil ID",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:!doc.civil_id && [\"Overseas\",\"Overseas (Government)\"].includes(doc.work_permit_type)",
+   "fetch_from": "employee.one_fm_centralized_number",
+   "fieldname": "centralized_number",
+   "fieldtype": "Data",
+   "label": "Centralized Number",
    "read_only": 1
   },
   {
@@ -448,7 +458,8 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
    "fetch_from": "employee.valid_upto",
@@ -842,7 +853,8 @@
   {
    "fieldname": "work_permit_expiry_date",
    "fieldtype": "Date",
-   "label": "Work Permit Expiry Date"
+   "label": "Work Permit Expiry Date",
+   "hidden": 1
   },
   {
    "allow_on_submit": 1,
@@ -1004,6 +1016,16 @@
    "no_copy": 1,
    "print_hide": 1,
    "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "is_system_generated": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State"
   }
  ],
  "is_submittable": 1,
