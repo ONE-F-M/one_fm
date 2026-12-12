@@ -11,16 +11,7 @@ from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.query_builder import DocType
 from frappe.utils import cint, cstr, escape_html, flt
-from frappe.utils import (
-    today,
-    add_months,
-    get_url,
-    nowdate,
-    getdate,
-    get_first_day,
-    get_last_day
-)
-import datetime
+from frappe.utils import get_url
 from one_fm.processor import sendemail
 from one_fm.grd.utils import get_pcc_attestation_fees
 from one_fm.grd.processa import cancel_document
@@ -439,79 +430,6 @@ class Preparation(Document):
                 flt(preparation.get(field)) for field in ROW_TOTAL_FIELDS
             )
 
-# Calculate the date of the next month (First & Last) (monthly cron in hooks)
-def auto_create_preparation_record():
-    """
-    runs: at the Preparation Record Creation Day configured in the HR Settings
-    This method will create preparation record that contain list of all employees that their residency expiry date will be between the first and the last date of the next month
-    This record will go to HR user to set value for each employee either renewal or extend and on the submit of this record it will ask for hr permission and approval.
-    Then, it will create wp, mi, moi, and paci records for all employees in the list.
-    """
-    preparation_record_creation_day = frappe.db.get_single_value("HR Settings", "preparation_record_creation_day")
-    if preparation_record_creation_day and preparation_record_creation_day > 0:
-        preparation_record_creation_day_date = datetime.date.today().replace(day=preparation_record_creation_day)
-        if getdate(preparation_record_creation_day_date) == getdate(today()):
-            create_preparation_record()
-
-@frappe.whitelist()
-def create_preparation_record():
-    """
-        This method will create preparation record for next month from the date of execution.
-        The record contain list of all employees that their residency expiry date will be between the first and the last date of the next month
-        This record will go to HR user to set value for each employee either renewal or extend and on the submit of this record it will ask for hr permission and approval.
-    """
-   
-    doc = frappe.new_doc('Preparation')
-    # The monthly batch is a renewal run by definition - it is built from the employees
-    # whose residency expires next month - so it names itself PRE-REN- (WI-002101).
-    doc.category = 'Renewal'
-    doc.posting_date = nowdate()
-    first_day = get_first_day(add_months(getdate(today()), 1))
-    last_day = get_last_day(getdate(first_day))
-    employee_entries = frappe.db.get_list('Employee',
-        fields=("residency_expiry_date", "name",'one_fm_nationality','status','relieving_date'),
-        filters={
-            'residency_expiry_date': ['between', (first_day, last_day)],
-            'status': 'Active',
-            'under_company_residency':['=', 1]
-        }
-    )
-    employee_entries.sort(key=sort)
-    for employee in employee_entries:
-        new_row = {"employee": employee.name, "relieving_date": employee.relieving_date}
-        
-        if employee.one_fm_nationality == "Kuwaiti":
-            new_row['renewal_or_extend'] = "Renewal (Kuwaiti)"
-        else:
-            if employee.relieving_date: 
-                new_row['renewal_or_extend'] = EXTENSION_ACTION
-                new_row['no_of_months'] = "3 Months"
-            else:
-                new_row['renewal_or_extend'] = "Renewal Expat"
-        doc.append("preparation_record", new_row)
-            
-    doc.save()
-    notify_hr(doc)
-
-# sort list based on residency expriy date to be displaied in the table based on their `residency_expiry_date`
-def sort(r):
-    return r['residency_expiry_date']
-
-def notify_hr(doc):
-    page_link = get_url(doc.get_url())
-    subject = ("Preparation Record has been created")
-    message = "<p>Kindly, Check and Fill The Renewal and Extend Field for Employees whose Residency Will Expire in the Following month <a href='{0}'></a></p>".format(page_link)
-    create_notification_log(subject, message, [doc.hr_user], doc)
-
-def notify_request_for_renewal_or_extend():# Notify finance
-    filters = {'docstatus': 1}
-    preparation_list = frappe.get_doc('Preparation', filters,['name', 'notify_finance_user'])
-    page_link = get_url(preparation_list.get_url())
-    message = "<p>Please Review the Renewal and Extend List of employee {0}<a href='{1}'></a></p>".format(page_link,preparation_list.name)
-    subject = '{0} Renewal and Extend list approved'.format("Prepare Payments")
-    send_email(preparation_list, [preparation_list.notify_finance_user], message, subject)
-    create_notification_log(subject, message, [preparation_list.notify_finance_user], preparation_list)
-
 def send_costing_notification(preparation):
     """Email the costing print of a submitted Preparation to the user set in HR Settings.
 
@@ -537,17 +455,6 @@ def send_email(doc, recipients, message, subject, attachments=None):
         reference_name=doc.name,
         attachments=attachments
     )
-
-def create_notification_log(subject, message, for_users, reference_doc):
-    for user in for_users:
-        doc = frappe.new_doc('Notification Log')
-        doc.subject = subject
-        doc.email_content = message
-        doc.for_user = user
-        doc.document_type = reference_doc.doctype
-        doc.document_name = reference_doc.name
-        doc.from_user = reference_doc.modified_by
-        doc.insert(ignore_permissions=True)
 
 @frappe.whitelist()
 def get_grd_renewal_extension_cost(renewal_or_extend: str, no_of_years: str = None):
