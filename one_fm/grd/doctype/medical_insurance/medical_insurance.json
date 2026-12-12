@@ -44,7 +44,8 @@
   "rpr_ref",
   "amount",
   "reminder_grd_operator",
-  "reminder_grd_operator_again"
+  "reminder_grd_operator_again",
+  "workflow_state"
  ],
  "fields": [
   {
@@ -209,7 +210,8 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account"
+   "options": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
   },
   {
    "fieldname": "medical_insurance_submitted_on",
@@ -241,7 +243,8 @@
   {
    "fieldname": "payment_date",
    "fieldtype": "Datetime",
-   "label": "Payment Date"
+   "label": "Payment Date",
+   "allow_on_submit": 1
   },
   {
    "allow_on_submit": 1,
@@ -257,7 +260,8 @@
    "fieldname": "centralized_number",
    "fieldtype": "Data",
    "label": "Centralized Number",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 1
   },
   {
    "collapsible": 1,
@@ -309,6 +313,16 @@
    "fieldtype": "Check",
    "hidden": 1,
    "label": "Reminder Government Relations Operator Again"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "is_system_generated": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State"
   }
  ],
  "is_submittable": 1,
