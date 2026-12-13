@@ -131,3 +131,19 @@ class TestEmployeeCancelPermission(FrappeTestCase):
 			),
 			1,
 		)
+
+
+class TestLeaveApplicationLinkIndexes(FrappeTestCase):
+	def test_links_checked_on_cancel_are_indexed(self):
+		from one_fm.patches.v15_0.index_leave_application_links import execute
+
+		execute()
+		frappe.reload_doc("operations", "doctype", "employee_schedule", force=True)
+
+		for doctype, fieldname in (
+			("Attendance", "leave_application"),
+			("Shift Assignment", "custom_leave_application"),
+			("Employee Schedule", "leave_application"),
+		):
+			self.assertTrue(frappe.get_meta(doctype).get_field(fieldname).search_index, doctype)
+			self.assertTrue(frappe.db.get_column_index(f"tab{doctype}", fieldname), doctype)
