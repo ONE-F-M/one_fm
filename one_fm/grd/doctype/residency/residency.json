@@ -86,8 +86,7 @@
   "reminded_grd_operator",
   "reminded_grd_operator_again",
   "section_break_zbqk",
-  "pro_user",
-  "workflow_state"
+  "pro_user"
  ],
  "fields": [
   {
@@ -102,8 +101,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Category",
-   "options": "First Time\nTransfer\nRenewal\nExtend\nCancellation",
-   "in_standard_filter": 1
+   "options": "First Time\nTransfer\nRenewal\nExtend\nCancellation"
   },
   {
    "fieldname": "amended_from",
@@ -292,8 +290,7 @@
    "fieldname": "nationality",
    "fieldtype": "Data",
    "label": "Nationality",
-   "read_only": 1,
-   "in_standard_filter": 1
+   "read_only": 1
   },
   {
    "fieldname": "section_break_23",
@@ -432,7 +429,7 @@
    "print_hide": 1
   },
   {
-   "depends_on": "eval:doc.category == 'Extend' && doc.preparation_category == 'Onboarding'",
+   "depends_on": "eval:doc.renewal_or_extend == 'Visa Extension'",
    "fieldname": "visa_extension_expiry_date",
    "fieldtype": "Date",
    "label": "Visa Extension Expiry Date"
@@ -449,8 +446,8 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account",
-   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]",
+   "options": "Bank Account"
   },
   {
    "fieldname": "column_break_34",
@@ -459,8 +456,7 @@
   {
    "fieldname": "payment_date",
    "fieldtype": "Datetime",
-   "label": "Payment Date",
-   "allow_on_submit": 1
+   "label": "Payment Date"
   },
   {
    "allow_on_submit": 1,
@@ -540,8 +536,7 @@
    "fieldtype": "Link",
    "label": "Preparation",
    "options": "Preparation",
-   "read_only": 1,
-   "search_index": 1
+   "read_only": 1
   },
   {
    "fieldname": "company_contact_number",
@@ -560,9 +555,9 @@
    "fetch_from": "employee.one_fm_centralized_number",
    "fieldname": "centeralized_number",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Centeralized Number",
-   "read_only": 1,
-   "in_list_view": 1
+   "read_only": 1
   },
   {
    "fetch_from": "employee.employee_id",
@@ -632,20 +627,11 @@
    "label": "PRO User",
    "link_filters": "[[\"User\",\"role\",\"=\",\"PRO\"]]",
    "options": "User"
-  },
-  {
-   "allow_on_submit": 1,
-   "fieldname": "workflow_state",
-   "fieldtype": "Link",
-   "hidden": 1,
-   "label": "Workflow State",
-   "no_copy": 1,
-   "options": "Workflow State"
   }
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-05 12:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Residency",
@@ -697,7 +683,6 @@
  "sort_field": "date_of_application",
  "sort_order": "DESC",
  "states": [],
- "title_field": "one_fm_civil_id",
  "track_changes": 1,
  "track_seen": 1,
  "track_views": 1
