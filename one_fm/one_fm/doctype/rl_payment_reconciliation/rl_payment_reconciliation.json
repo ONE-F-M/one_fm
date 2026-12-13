@@ -1,0 +1,155 @@
+{
+ "actions": [],
+ "autoname": "format:RL-{payment_date}",
+ "creation": "2026-11-01 14:58:03.241283",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "section_break_2f9daa",
+  "payment_date",
+  "remarks",
+  "reconciliation_status",
+  "workflow_state",
+  "column_break_08222c",
+  "section_break_7fd87d",
+  "payments",
+  "section_break_e73922",
+  "account_totals",
+  "reconciliation_day_key",
+  "amended_from"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_break_2f9daa",
+   "fieldtype": "Section Break",
+   "label": "Payment Day"
+  },
+  {
+   "description": "Created automatically every day at 12:30 am for the day three days earlier. Use the Actions menu (top right) to Re-fetch Records, Keep as Draft or Mark as Reconciled.",
+   "fieldname": "payment_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Payment Date",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "bold": 1,
+   "default": "Pending",
+   "description": "Managed by the BPMN process; it cannot be edited here.",
+   "fieldname": "reconciliation_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Reconciliation Status",
+   "options": "Pending\nIn Progress\nReconciled\nDiscrepancy Found",
+   "read_only": 1
+  },
+  {
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "label": "Workflow State",
+   "options": "Workflow State",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_08222c",
+   "fieldtype": "Column Break"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_break_7fd87d",
+   "fieldtype": "Section Break",
+   "label": "List of Transactions"
+  },
+  {
+   "fieldname": "payments",
+   "fieldtype": "Table",
+   "label": "List of Transactions",
+   "options": "RL Payment Reconciliation Payments Item"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_break_e73922",
+   "fieldtype": "Section Break",
+   "label": "Segregate by Bank Accounts/Cash"
+  },
+  {
+   "fieldname": "account_totals",
+   "fieldtype": "Table",
+   "label": "Segregate by Bank Accounts/Cash",
+   "options": "RL Payment Reconciliation Account Totals Item"
+  },
+  {
+   "fieldname": "reconciliation_day_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "ignore_xss_filter": 1,
+   "in_global_search": 1,
+   "label": "Reconciliation Day Key",
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "RL Payment Reconciliation",
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-12-13 08:43:41.744994",
+ "modified_by": "Administrator",
+ "module": "One Fm",
+ "name": "RL Payment Reconciliation",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "export": 1,
+   "read": 1,
+   "role": "HR User",
+   "select": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "export": 1,
+   "read": 1,
+   "role": "Accounts User",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

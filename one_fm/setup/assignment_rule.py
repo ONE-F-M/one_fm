@@ -52,7 +52,6 @@ def create_assignment_rules():
 	create_assignment_rule(get_assignment_rule_json_file("grd_operator_visa_request.json"))
 	create_assignment_rule(get_assignment_rule_json_file("recruiter_visa_request.json"))
 	create_assignment_rule(get_assignment_rule_json_file("grd_manager_visa_request.json"))
-	create_assignment_rule(get_assignment_rule_json_file("asset_movement_employee.json"))
 
 def delete_assignment_rules():
 	delete_assignment_rule(get_assignment_rule_json_file("shift_permission_approver.json"))

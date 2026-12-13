@@ -455,9 +455,6 @@ doc_events = {
 		"on_update": "one_fm.one_fm.payroll_utils.on_update_employee_incentive",
 		"on_update_after_submit": "one_fm.one_fm.payroll_utils.on_update_after_submit_employee_incentive",
 	},
-	# "Payroll Entry": {
-	# 	"on_submit": "one_fm.api.doc_methods.payroll_entry.export_payroll",
-	# },
 	"Expense Claim": {
 		"on_submit": "one_fm.api.doc_methods.expense_claim.on_submit",
 	},
@@ -738,14 +735,6 @@ scheduler_events = {
 		# "one_fm.one_fm.grd" doesnt find the module, only "one_fm.grd"
 		"30 12 * * *": [
             "one_fm.overrides.job_applicant.notify_hr_manager_about_local_transfer"
-		],
-		"00 01 24 * *": [
-			'one_fm.api.tasks.generate_site_allowance',
-			'one_fm.api.tasks.generate_ot_additional_salary',
-			'one_fm.api.tasks.generate_sick_leave_deduction'
-		],
-		"00 02 24 * *": [
-			'one_fm.api.tasks.generate_payroll'
 		],
 		"05 23 1-31 * *": [ #“At 23:05 on every day-of-month from 1 through 31.”
 			'one_fm.tasks.one_fm.daily.roster_projection_view_task',

@@ -13,8 +13,6 @@ from lending.loan_management.doctype.loan_repayment.loan_repayment import (get_a
 from frappe.utils import (cint, flt, date_diff, ceil,
 		cstr, getdate,  get_last_day, add_days, formatdate)
 
-from one_fm.api.notification import create_notification_log
-
 class SalarySlipOverride(SalarySlip):
     def validate(self):
         self.check_salary_withholding()
@@ -494,52 +492,26 @@ def calculate_lwp_ppl_and_absent_days(employee, start_date, end_date, holidays):
     return lwp, absent
 
 
-def salary_slip_before_submit(doc, method):
-    basic_salary = get_basic_salary(doc.employee)
-
-    # As per Kuwaiti law, 90% of WP salary has to be paid to an employee after factoring in deductions
-    minimum_payable_salary = 0.9 * basic_salary
-
-    if doc.net_pay < minimum_payable_salary:
-        notify_payroll(doc)
-        frappe.throw(_("Total deduction amount exceeds the permissible limit in Salary Slip for {}".format(doc.employee+":"+doc.employee_name)))
-
-
-def notify_payroll(doc):
-    email = frappe.get_value("HR Settings", "HR Settings", "payroll_notifications_email")
-    subject = _("Urgent Attention Needed: Issues with maximum deduction in Payroll")
-    message = _("Total deduction amount exceeds the permissible limit in Salary Slip for {}".format(doc.employee+":"+doc.employee_name))
-    create_notification_log(subject,message,[email], doc)
-
-
-def get_basic_salary(employee):
-	filters = {
-		'docstatus': 1,
-		'employee': employee
-	}
-	salary_structure = frappe.get_value("Salary Structure Assignment", filters, "salary_structure", order_by="from_date desc")
-	if salary_structure:
-		basic_salary = frappe.db.sql("""
-			SELECT amount FROM `tabSalary Detail`
-			WHERE parenttype="Salary Structure"
-			AND parent=%s
-			AND salary_component="Basic"
-		""",(salary_structure), as_dict=1)
-
-		return basic_salary[0].amount if len(basic_salary) > 0 else 0.00
-	else:
-		frappe.throw(_("No Assigned Salary Structure found for the selected employee."))
+CHECK_NET_PAY_SCRIPT = "Payroll Entry Lifecycle - Check Net Pay Threshold"
+NOTIFY_NET_PAY_SCRIPT = "Payroll Entry Lifecycle - Notify Net Pay Below Threshold"
 
 
 def salary_slip_before_submit(doc, method):
-    basic_salary = get_basic_salary(doc.employee)
+    """Stop a submit whose net pay is below the permissible limit (90% of Basic, Kuwaiti law).
 
-    # As per Kuwaiti law, 90% of WP salary has to be paid to an employee after factoring in deductions
-    minimum_payable_salary = 0.9 * basic_salary
+    The rule and the payroll notification live in the Payroll Entry Lifecycle map's Server Scripts.
+    """
+    from one_fm.one_fm.processa_rules import site_rules
 
-    if doc.net_pay < minimum_payable_salary:
-        notify_payroll(doc)
-        frappe.throw(_("Total deduction amount exceeds the permissible limit in Salary Slip for {}".format(doc.employee+":"+doc.employee_name)))
+    check = site_rules(CHECK_NET_PAY_SCRIPT)
+    notify = site_rules(NOTIFY_NET_PAY_SCRIPT)
+    if not check or not notify:
+        missing = CHECK_NET_PAY_SCRIPT if not check else NOTIFY_NET_PAY_SCRIPT
+        frappe.throw(_("Server Script {0} is missing. Import the Payroll Entry Lifecycle process configuration.").format(missing))
+
+    if check["below_threshold"](doc):
+        notify["notify_payroll"](doc)
+        frappe.throw(_("Total deduction amount exceeds the permissible limit in Salary Slip for {0}").format(f"{doc.employee}:{doc.employee_name}"))
 
 
 def set_earnings_and_deduction_with_respect_to_payroll_cycle(doc, method):
