@@ -640,7 +640,7 @@ def clean_proof_documents(proof_documents):
     return attachments
 
 @frappe.whitelist()
-def fetch_proof_document(file_name: str, docname: str, doctype: str) -> dict:
+def fetch_proof_document(docname: str, doctype: str, file_name: str | None = None) -> dict:
     try:
         leave = frappe.db.get_value("Leave Application", docname, ["employee", "leave_approver"], as_dict=True) \
             if doctype == "Leave Application" else None
@@ -650,7 +650,7 @@ def fetch_proof_document(file_name: str, docname: str, doctype: str) -> dict:
         if not allowed and not log_access_mismatch(f"proof document of {doctype} {docname}", docname):
             return not_own_employee_response()
 
-        if not frappe.db.exists("File", {"attached_to_name":docname, "attached_to_doctype":doctype, 'file_name':file_name}):
+        if not file_name or not frappe.db.exists("File", {"attached_to_name":docname, "attached_to_doctype":doctype, 'file_name':file_name}):
             return response(_("Document Not Found"), 404, None,
                             _("This document is no longer available. It may have been removed."))
 
