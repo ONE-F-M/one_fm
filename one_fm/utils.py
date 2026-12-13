@@ -1062,7 +1062,6 @@ def validate_item(doc, method):
         doc.is_stock_item = 0
 
     doc.description = final_description
-    doc.change_request = False
 
 def set_item_id(doc):
     next_item_id = "000000"
@@ -3132,26 +3131,6 @@ def get_users_with_role_permitted_to_doctype(role, doctype=False):
 	if filtered_users and len(filtered_users) > 0:
 		return filtered_users
 	return False
-
-@frappe.whitelist(methods=["POST"])
-def change_item_details(item: str, item_name: str | None = None, description: str | None = None) -> dict:
-    """Start the Item Amendment Lifecycle process for the given item."""
-    frappe.has_permission("Item", "read", doc=item, throw=True)
-
-    model = frappe.db.get_value(
-        "BPMN Process Model", {"process_name": "Item Amendment Lifecycle", "is_active": 1}
-    )
-    if not model:
-        frappe.throw(_("The Item Amendment Lifecycle process is not active."))
-
-    from processa.api.instances import start_process
-
-    return start_process(
-        model,
-        "Item",
-        item,
-        frappe.as_json({"new_item_name": item_name or "", "new_description": description or ""}),
-    )
 
 
 def translate_words(word: str, target_language_code: str="ar") -> str:

@@ -386,21 +386,13 @@ function change_request(frm) {
 					__('Are you sure to proceed?'),
 					function(){
 						// Yes
-						frappe.call({
-							method: 'one_fm.utils.change_item_details',
-							args: {
-								item: frm.doc.name,
-								item_name: dialog.get_value('item_name'),
-								description: dialog.get_value('description'),
-							},
-							callback: function(r) {
-								if(!r.exc) {
-									frm.reload_doc();
-								}
-							},
-							freaze: true,
-							freaze_message: __("Update Request ..")
-						});
+						frm.set_value({
+							item_name: dialog.get_value("item_name") || frm.doc.item_name,
+							description: dialog.get_value("description") || frm.doc.description,
+							change_request: 1,
+						})
+							.then(() => frm.save())
+							.catch(() => frm.reload_doc());
 						dialog.hide();
 					},
 					function(){
