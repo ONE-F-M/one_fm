@@ -117,3 +117,18 @@ class TestSalarySlipDetailsOwner(FrappeTestCase):
 	def test_method_is_not_guest_accessible(self):
 		with self.set_user("Guest"):
 			self.assertRaises(frappe.PermissionError, frappe.is_whitelisted, salary_slip_details)
+
+	def test_v2_and_mobile_details_refuse_other_employees_slip(self):
+		for path in ("one_fm.api.v2.salary_slip.salary_slip_details", "one_fm.api.mobile.salary_slip.salary_slip_details"):
+			frappe.local.response = frappe._dict()
+			with self.set_user(self.user_a):
+				returned = frappe.get_attr(path)(self.slip_b)
+			self.assertIsNone(returned, msg=path)
+			self.assertEqual(frappe.local.response.get("http_status_code"), 403, msg=path)
+			self.assertNotIn("data", frappe.local.response, msg=path)
+
+	def test_mobile_list_does_not_return_other_employees_slips(self):
+		frappe.local.response = frappe._dict()
+		with self.set_user(self.user_a):
+			returned = frappe.get_attr("one_fm.api.mobile.salary_slip.get_salary_slip_list")(self.employee_b)
+		self.assertNotIn(self.slip_b, frappe.as_json([returned, frappe.local.response]))
