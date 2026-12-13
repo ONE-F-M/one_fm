@@ -16,7 +16,7 @@ ROLE_RIGHTS = {
 def execute():
 	"""The Asset Maintenance Request map drives Asset Repair; the Workflow and its rules go off.
 
-	No backfill: Asset Repairs already open are left as they are (WI-005317).
+	Open Asset Repairs move to the map through Processa Legacy Migration.
 	"""
 	retire_workflow(
 		"Asset Repair",

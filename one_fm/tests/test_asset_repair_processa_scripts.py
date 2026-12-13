@@ -1,14 +1,10 @@
 # Copyright (c) 2026, ONE FM and Contributors
 # See license.txt
-"""The Server Scripts the Asset Maintenance Request process runs as script tasks (WI-005317).
+"""The Server Scripts the Asset Maintenance Request process runs as script tasks.
 
 The scripts live on the site and move between sites with the process export, so their
 bodies are mirrored here. test_site_scripts_match_this_file catches a site copy that has
 drifted from the reviewed one.
-
-NOTE: the reviewed bodies in corrected/WI-005317/scripts/ could not be reached when this file
-was written, so the bodies below were written from the behaviour in the Developer Breakdown.
-Compare them with the exported scripts and replace them if they differ.
 """
 
 from unittest.mock import patch
@@ -19,41 +15,37 @@ from frappe.tests.utils import FrappeTestCase
 GS_ADMIN_TASK = "Assigning Asset Maintenance Request by GS Admin"
 
 SCRIPTS = {
-	"Assign GS Admin": """# Assigns the GS Admin step to the user of the active Process Task.
-task_user = frappe.db.get_value(
+	"Asset Repair - Assign GS Admin": """# The GS Admin task goes to the employee on the Process Task below (the rule of the old
+# Assignment Rule "Assign to GS Admin-Asset Repair"). Change the employee on that Process Task,
+# or change this script, to send the task to someone else.
+TASK = "Assigning Asset Maintenance Request by GS Admin"
+
+user = frappe.db.get_value(
 	"Process Task",
-	{
-		"process_name": "Asset Maintenance",
-		"task": "Assigning Asset Maintenance Request by GS Admin",
-		"is_active": 1,
-	},
+	{"task": TASK, "erp_document": "Asset Repair", "is_active": 1},
 	"employee_user",
 )
-if not task_user:
-	frappe.throw("No active Process Task with a user is set for Assigning Asset Maintenance Request by GS Admin.")
+if not user:
+	frappe.throw(_("Set an active employee with a user on Process Task {0}.").format(TASK))
 
-result["assigned_user"] = task_user
-result["assigned_role"] = ""
+result["assigned_user"] = user
 """,
-	"Assign Warehouse Supervisor": """# Assigns the Warehouse Supervisor step to the oldest active Warehouse Supervisor
-# of the request's company who has a user.
+	"Asset Repair - Assign Warehouse Supervisor": """# The repair task goes to the first active Warehouse Supervisor of the request's company.
+filters = {"designation": "Warehouse Supervisor", "status": "Active", "user_id": ["is", "set"]}
+if doc.get("company"):
+	filters["company"] = doc.company
+
 supervisors = frappe.get_all(
 	"Employee",
-	filters={
-		"designation": "Warehouse Supervisor",
-		"status": "Active",
-		"company": doc.company,
-		"user_id": ["is", "set"],
-	},
+	filters=filters,
 	fields=["user_id"],
 	order_by="creation asc",
-	limit=1,
+	limit_page_length=1,
 )
 if not supervisors:
-	frappe.throw("No active Warehouse Supervisor with a user found for company " + str(doc.company) + ".")
+	frappe.throw(_("No active Warehouse Supervisor with a user was found."))
 
 result["assigned_user"] = supervisors[0].user_id
-result["assigned_role"] = ""
 """,
 }
 
@@ -65,6 +57,7 @@ def run(script_name, doc):
 		SCRIPTS[script_name],
 		{
 			"frappe": frappe,
+			"_": frappe._,
 			"doc": doc,
 			"task_data": {},
 			"result": result,
@@ -94,35 +87,40 @@ class TestSiteScripts(FrappeTestCase):
 class TestAssignGSAdmin(FrappeTestCase):
 	def test_active_task_user_is_assigned(self):
 		with patch("frappe.db.get_value", return_value="gs.admin@example.com") as get_value:
-			result = run("Assign GS Admin", repair())
+			result = run("Asset Repair - Assign GS Admin", repair())
 		self.assertEqual(result["assigned_user"], "gs.admin@example.com")
 		filters = get_value.call_args.args[1]
-		self.assertEqual(filters["task"], GS_ADMIN_TASK)
-		self.assertEqual(filters["is_active"], 1)
+		self.assertEqual(filters, {"task": GS_ADMIN_TASK, "erp_document": "Asset Repair", "is_active": 1})
 
 	def test_no_user_throws(self):
 		with patch("frappe.db.get_value", return_value=None):
 			with self.assertRaises(frappe.ValidationError):
-				run("Assign GS Admin", repair())
+				run("Asset Repair - Assign GS Admin", repair())
 
 
 class TestAssignWarehouseSupervisor(FrappeTestCase):
 	def test_oldest_active_supervisor_of_the_company_is_assigned(self):
 		rows = [frappe._dict(user_id="oldest.ws@example.com")]
 		with patch("frappe.get_all", return_value=rows) as get_all:
-			result = run("Assign Warehouse Supervisor", repair(company="Acme"))
+			result = run("Asset Repair - Assign Warehouse Supervisor", repair(company="Acme"))
 		self.assertEqual(result["assigned_user"], "oldest.ws@example.com")
 		kwargs = get_all.call_args.kwargs
 		self.assertEqual(kwargs["filters"]["company"], "Acme")
 		self.assertEqual(kwargs["filters"]["status"], "Active")
 		self.assertEqual(kwargs["filters"]["user_id"], ["is", "set"])
 		self.assertEqual(kwargs["order_by"], "creation asc")
-		self.assertEqual(kwargs["limit"], 1)
+		self.assertEqual(kwargs["limit_page_length"], 1)
+
+	def test_a_request_without_company_looks_in_every_company(self):
+		rows = [frappe._dict(user_id="oldest.ws@example.com")]
+		with patch("frappe.get_all", return_value=rows) as get_all:
+			run("Asset Repair - Assign Warehouse Supervisor", repair(company=None))
+		self.assertNotIn("company", get_all.call_args.kwargs["filters"])
 
 	def test_none_found_throws(self):
 		with patch("frappe.get_all", return_value=[]):
 			with self.assertRaises(frappe.ValidationError):
-				run("Assign Warehouse Supervisor", repair())
+				run("Asset Repair - Assign Warehouse Supervisor", repair())
 
 
 class TestMoveAssetRepairLifecyclePatch(FrappeTestCase):
@@ -145,3 +143,20 @@ class TestMoveAssetRepairLifecyclePatch(FrappeTestCase):
 		)
 		self.assertTrue(perm, "Employee has no Custom DocPerm on Asset Repair")
 		self.assertEqual((perm.read, perm.write, perm.create), (1, 1, 1))
+
+		perm = frappe.db.get_value(
+			"Custom DocPerm",
+			{"parent": "Asset Repair", "role": "Warehouse Supervisor", "permlevel": 0, "if_owner": 0},
+			["read", "write", "submit"],
+			as_dict=True,
+		)
+		self.assertTrue(perm, "Warehouse Supervisor has no Custom DocPerm on Asset Repair")
+		self.assertEqual((perm.read, perm.write, perm.submit), (1, 1, 1))
+
+		if frappe.db.exists("Process Task", {"task": "Assigning Warehouse Supervisor to Asset Maintenance Request"}):
+			self.assertEqual(
+				frappe.db.get_value("Process Task", {"task": "Assigning Warehouse Supervisor to Asset Maintenance Request"}, "is_active"), 0
+			)
+
+		# The patch can run again.
+		execute()
