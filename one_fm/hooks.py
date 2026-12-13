@@ -455,9 +455,6 @@ doc_events = {
 		"on_update": "one_fm.one_fm.payroll_utils.on_update_employee_incentive",
 		"on_update_after_submit": "one_fm.one_fm.payroll_utils.on_update_after_submit_employee_incentive",
 	},
-	# "Payroll Entry": {
-	# 	"on_submit": "one_fm.api.doc_methods.payroll_entry.export_payroll",
-	# },
 	"Expense Claim": {
 		"on_submit": "one_fm.api.doc_methods.expense_claim.on_submit",
 	},
