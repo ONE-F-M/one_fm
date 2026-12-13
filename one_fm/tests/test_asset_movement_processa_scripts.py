@@ -9,7 +9,7 @@ Reassignment and Receipt lifecycle maps; Update Request for Material is also run
 Asset Movement Cancellation map and by the Asset cancel override.
 """
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -378,6 +378,22 @@ class TestAssetOverrideRunsAsTheEngine(FrappeTestCase):
 
 		self.assertEqual(seen, {"make": True, "cancel": True, "delete": True})
 		self.assertFalse(frappe.flags.bpmn_engine_action)
+
+	def test_movements_from_the_asset_carry_a_reference_that_keeps_them_out_of_the_maps(self):
+		made = []
+
+		def get_doc(values):
+			made.append(values)
+			return MagicMock()
+
+		asset = frappe._dict(name="AST-1", asset_name="Chair", company="C", purchase_receipt=None, purchase_invoice="PINV-1",
+			asset_transfer=[frappe._dict(purpose="Receipt", location="L1", employee=None, transfer_date="2026-12-01"),
+				frappe._dict(purpose="Issue", location="L2", employee="EMP-1", transfer_date="2026-12-01")])
+		with patch("frappe.get_doc", side_effect=get_doc):
+			asset_custom.make_asset_movement(asset)
+
+		self.assertEqual([(m["purpose"], m["reference_doctype"], m["reference_name"]) for m in made],
+			[("Receipt", "Purchase Invoice", "PINV-1"), ("Issue", "Asset", "AST-1")])
 
 	def test_on_asset_submit_restores_the_flag_when_it_fails(self):
 		frappe.flags.bpmn_engine_action = None

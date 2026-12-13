@@ -30,7 +30,8 @@ def after_insert_asset(doc,handler=""):
 
 def make_asset_movement(doc):
     for item in doc.asset_transfer:
-        reference_doctype = reference_docname = None
+        # The Asset reference keeps these movements out of the Asset Movement maps: they are submitted below.
+        reference_doctype, reference_docname = 'Asset', doc.name
         if item.purpose == 'Receipt':
             reference_doctype = 'Purchase Receipt' if doc.purchase_receipt else 'Purchase Invoice'
             reference_docname = doc.purchase_receipt or doc.purchase_invoice
