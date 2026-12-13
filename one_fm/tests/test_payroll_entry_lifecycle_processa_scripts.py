@@ -152,7 +152,8 @@ except frappe.ValidationError as e:
 	payroll_entry.add_comment("Comment", frappe._("Salary slips were not made: {0}").format(str(e)))
 ''',
 	"Payroll Entry Lifecycle - Make Bank Entry": r'''# Makes the draft bank Journal Entry for the submitted salary slips (HRMS make_bank_entry), once their
-# submission has finished. bank_entry_status: Made, Wait (submission still queued) or Failed.
+# submission has finished. bank_entry_status: Made, Nothing to Pay (slips total 0, HRMS makes no entry),
+# Wait (submission still queued) or Failed.
 # Safe to run again: a standing bank entry for this Payroll Entry is reused.
 payroll_entry = frappe.get_doc(context_doctype, context_docname)
 existing = frappe.get_all(
@@ -172,8 +173,9 @@ if existing:
 elif payroll_entry.status == "Queued":
 	result["bank_entry_status"] = "Wait"
 elif payroll_entry.salary_slips_submitted:
-	result["bank_entry"] = payroll_entry.make_bank_entry().name
-	result["bank_entry_status"] = "Made"
+	bank_entry = payroll_entry.make_bank_entry()
+	result["bank_entry"] = bank_entry.name if bank_entry else ""
+	result["bank_entry_status"] = "Made" if bank_entry else "Nothing to Pay"
 else:
 	result["bank_entry_status"] = "Failed"
 ''',
@@ -357,6 +359,22 @@ class TestNotifyNetPayBelowThreshold(FrappeTestCase):
 		create_notification_log.assert_called_once()
 		self.assertEqual(create_notification_log.call_args.args[2], ["payroll@example.com"])
 		self.assertIn("E1:A", create_notification_log.call_args.args[1])
+
+
+class TestMakeBankEntry(FrappeTestCase):
+	def run_script(self, bank_entry, existing=()):
+		entry = frappe._dict(name="PE-1", status="Submitted", salary_slips_submitted=1, make_bank_entry=lambda: bank_entry)
+		with patch("frappe.get_doc", return_value=entry), patch("frappe.get_all", return_value=list(existing)):
+			return load(PREFIX + "Make Bank Entry")[1]
+
+	def test_a_made_entry_is_reported(self):
+		self.assertEqual(self.run_script(frappe._dict(name="JV-1")), {"bank_entry": "JV-1", "bank_entry_status": "Made"})
+
+	def test_slips_totalling_zero_make_no_entry_and_do_not_crash(self):
+		self.assertEqual(self.run_script(None), {"bank_entry": "", "bank_entry_status": "Nothing to Pay"})
+
+	def test_a_standing_entry_is_reused(self):
+		self.assertEqual(self.run_script(None, existing=["JV-0"]), {"bank_entry": "JV-0", "bank_entry_status": "Made"})
 
 
 def make_slip(net_pay=100):
