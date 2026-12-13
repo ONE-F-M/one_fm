@@ -328,11 +328,7 @@ def verify_otp(otp, temp_id):
 
 
 def _password_strength_error(user, new_password):
-	"""Apply Frappe's password policy to new_password for this user.
-
-	When the password is too weak, this fills in the 400 WEAK_PASSWORD response and returns True,
-	so the caller must stop and return nothing. Otherwise it returns False.
-	"""
+	"""Set the 400 WEAK_PASSWORD response and return True when new_password fails the password policy."""
 	user_data = frappe.db.get_value(
 		"User", user,
 		["first_name", "middle_name", "last_name", "email", "birth_date"]
@@ -419,13 +415,7 @@ def change_password(employee_id: str, new_password: str, password_token: str):
 
 @frappe.whitelist(methods=["POST"])
 def update_own_password(current_password: str, new_password: str):
-	"""
-	Change the password of the signed-in user. The user is always the session user.
-
-	Params:
-	current_password: the user's current password
-	new_password: new password to set
-	"""
+	"""Change the session user's password after checking the current one."""
 	user = frappe.session.user
 	try:
 		if not user or user == "Guest":
@@ -453,14 +443,13 @@ def update_own_password(current_password: str, new_password: str):
 		_revoke_mobile_tokens(user)
 
 		return response("Success", 200, {
-			"message": "Password changed successfully."
+			"message": _("Password changed successfully.")
 		}, "")
 	except Exception as e:
 		frappe.log_error(
 			title=f"Mobile API: authentication.update_own_password | {user}",
 			message=frappe.get_traceback(),
 		)
-		frappe.db.commit()
 		return response(_("Something Went Wrong"), 500, None,
 			strip_html(cstr(e)) or type(e).__name__)
 
