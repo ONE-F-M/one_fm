@@ -755,3 +755,4 @@ one_fm.patches.v15_0.reactivate_arrival_and_deployment_workflow #2026-11-04 Proc
 one_fm.patches.v15_0.move_arrival_and_deployment_to_processa #2026-12-10 Arrival and Deployment Lifecycle map moves the record; Workflow off, workflow_state defaults to Draft
 one_fm.patches.v15_0.set_pending_default_shift_checker_workflow_state #2026-12-10 WI-005356 old Pending checkers get Pending so a migration finds them
 one_fm.patches.v15_0.move_asset_movement_lifecycle_to_processa #2026-12-13 Asset Issue Lifecycle map drives Asset Movement; Workflow and assignment rule off
+one_fm.patches.v15_0.add_rl_payment_reconciliation_client_scripts #2026-12-13 RL Payment Reconciliation form scripts from BA
