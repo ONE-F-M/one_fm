@@ -1,10 +1,6 @@
-from datetime import datetime
-
 import frappe
 from frappe import _
 from frappe.utils import (
-	add_to_date,
-	cint,
 	getdate,
 	get_link_to_form,
 	flt
@@ -158,19 +154,20 @@ class PayrollEntryOverride(PayrollEntry):
 @frappe.whitelist()
 def get_start_end_dates(payroll_frequency, start_date=None, company=None):
 	"""Returns dict of start and end dates for given payroll frequency based on start_date"""
-	start_date, end_date = None, None
+	from one_fm.one_fm.processa_rules import site_rules
+
+	script_name = "Trigger Monthly Payroll Run - Compute Payroll Period Date"
+	# The period rule (24th to 23rd) lives in this Server Script, which the process owner maintains.
+	rules = site_rules(script_name)
+	if rules is None:
+		frappe.throw(
+			_("Server Script {0} is missing. Import the Trigger Monthly Payroll Run process configuration.").format(script_name)
+		)
+
 	if payroll_frequency == "Monthly":
-		#fetch Payroll date's day
-		date = frappe.db.get_single_value("HR and Payroll Additional Settings", "payroll_date")
-		year = getdate().year - 1 if getdate().day < cint(date) and  getdate().month == 1 else getdate().year
-		month = getdate().month if getdate().day >= cint(date) else getdate().month - 1
+		return frappe._dict(rules["payroll_period"]())
 
-		#calculate Payroll date, start and end date.
-		payroll_date = datetime(year, month, cint(date)).strftime("%Y-%m-%d")
-		start_date = add_to_date(payroll_date, months=-1)
-		end_date = add_to_date(payroll_date, days=-1)
-
-	return frappe._dict({"start_date": start_date, "end_date": end_date})
+	return frappe._dict({"start_date": None, "end_date": None})
 
 
 def get_employee_list(
