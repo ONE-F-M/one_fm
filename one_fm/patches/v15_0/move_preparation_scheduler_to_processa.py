@@ -1,6 +1,6 @@
 import frappe
 
-# WI-005345: the monthly Preparation batch is made by a Processa timer process now. The
+# The monthly Preparation batch is made by a Processa timer process now. The
 # Process Task that ran this method and its Scheduled Job Type are turned off. The Process
 # Task stays for history.
 METHOD = "one_fm.grd.doctype.preparation.preparation.create_preparation_record"
