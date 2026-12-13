@@ -211,6 +211,18 @@ def set_bank_details(self, employee_details):
 		frappe.throw(_(message))
 	return employee_details
 
+def auto_create_payroll_entry(payroll_date=None):
+	"""
+		Create Payroll Entry record with payroll cycle configured in HR and Payroll Additional Settings.
+	"""
+
+	if not payroll_date:
+		payroll_date_day = frappe.db.get_single_value('HR and Payroll Additional Settings', 'payroll_date')
+		# Calculate payroll date
+		payroll_date = (datetime(getdate().year, getdate().month, cint(payroll_date_day))).strftime("%Y-%m-%d")
+
+	# Creating payroll definition is under processing
+
 def get_start_date(date):
 	if isinstance(date, str):
 		date = datetime.strptime(date, '%Y-%m-%d')
