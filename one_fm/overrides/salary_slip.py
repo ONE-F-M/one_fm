@@ -13,8 +13,6 @@ from lending.loan_management.doctype.loan_repayment.loan_repayment import (get_a
 from frappe.utils import (cint, flt, date_diff, ceil,
 		cstr, getdate,  get_last_day, add_days, formatdate)
 
-from one_fm.api.notification import create_notification_log
-
 class SalarySlipOverride(SalarySlip):
     def validate(self):
         self.check_salary_withholding()
@@ -513,7 +511,7 @@ def salary_slip_before_submit(doc, method):
 
     if check["below_threshold"](doc):
         notify["notify_payroll"](doc)
-        frappe.throw(_("Total deduction amount exceeds the permissible limit in Salary Slip for {}".format(doc.employee+":"+doc.employee_name)))
+        frappe.throw(_("Total deduction amount exceeds the permissible limit in Salary Slip for {0}").format(f"{doc.employee}:{doc.employee_name}"))
 
 
 def set_earnings_and_deduction_with_respect_to_payroll_cycle(doc, method):
