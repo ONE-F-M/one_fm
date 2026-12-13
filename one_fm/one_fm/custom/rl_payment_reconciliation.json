@@ -1,0 +1,8 @@
+{
+ "custom_fields": [],
+ "custom_perms": [],
+ "doctype": "RL Payment Reconciliation",
+ "links": [],
+ "property_setters": [],
+ "sync_on_migrate": 1
+}
