@@ -64,8 +64,7 @@
   "rejection_details_section",
   "paci_rejection_reason",
   "rejected_paci",
-  "title",
-  "workflow_state"
+  "title"
  ],
  "fields": [
   {
@@ -246,8 +245,7 @@
   {
    "fieldname": "payment_date",
    "fieldtype": "Datetime",
-   "label": "Payment Date",
-   "allow_on_submit": 1
+   "label": "Payment Date"
   },
   {
    "fieldname": "upload_civil_id_datetime",
@@ -424,8 +422,7 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account",
-   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
+   "options": "Bank Account"
   },
   {
    "default": "0",
@@ -463,21 +460,11 @@
    "no_copy": 1,
    "print_hide": 1,
    "read_only": 1
-  },
-  {
-   "allow_on_submit": 1,
-   "fieldname": "workflow_state",
-   "fieldtype": "Link",
-   "hidden": 1,
-   "is_system_generated": 1,
-   "label": "Workflow State",
-   "no_copy": 1,
-   "options": "Workflow State"
   }
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-08 18:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "PACI",
@@ -527,6 +514,5 @@
  "sort_field": "date_of_application",
  "sort_order": "DESC",
  "states": [],
- "title_field": "title",
  "track_changes": 1
 }
