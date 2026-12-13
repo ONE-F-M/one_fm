@@ -1062,7 +1062,6 @@ def validate_item(doc, method):
         doc.is_stock_item = 0
 
     doc.description = final_description
-    doc.change_request = False
 
 def set_item_id(doc):
     next_item_id = "000000"
@@ -3132,17 +3131,6 @@ def get_users_with_role_permitted_to_doctype(role, doctype=False):
 	if filtered_users and len(filtered_users) > 0:
 		return filtered_users
 	return False
-
-@frappe.whitelist()
-def change_item_details(item, item_name=False, description=False):
-    if not item_name and  not description:
-        return
-    item_obj = frappe.get_doc('Item', item)
-    if item_name:
-        item_obj.db_set("item_name", item_name)
-    if description:
-        item_obj.db_set("description", description)
-    item_obj.db_set("change_request", True)
 
 
 def translate_words(word: str, target_language_code: str="ar") -> str:

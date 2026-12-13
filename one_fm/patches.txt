@@ -759,3 +759,4 @@ one_fm.patches.v15_0.move_quality_feedback_lifecycle_to_processa #2026-12-12 Qua
 one_fm.patches.v15_0.move_asset_repair_lifecycle_to_processa #2026-12-12 Asset Maintenance Request map drives Asset Repair; Workflow and rules off, Employee creates
 one_fm.patches.v15_0.move_asset_movement_lifecycle_to_processa #2026-12-13 Asset Issue Lifecycle map drives Asset Movement; Workflow and assignment rule off
 one_fm.patches.v15_0.add_rl_payment_reconciliation_client_scripts #2026-12-13 RL Payment Reconciliation form scripts from BA
+one_fm.patches.v15_0.clear_item_change_requests #2026-12-13 Item Amendment Lifecycle map starts on change_request; old flags cleared
