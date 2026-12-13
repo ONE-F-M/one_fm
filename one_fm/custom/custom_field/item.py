@@ -285,6 +285,15 @@ def get_item_custom_fields():
                 "fieldtype": "Check",
                 "read_only": 1,
                 "hidden": 1
+            },
+            {
+                "label": "Deactivation Recorded",
+                "fieldname": "deactivation_recorded",
+                "insert_after": "change_request",
+                "fieldtype": "Check",
+                "read_only": 1,
+                "hidden": 1,
+                "no_copy": 1
             }
         ]
     }
