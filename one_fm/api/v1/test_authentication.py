@@ -249,6 +249,27 @@ class TestUserLoginInProcessToken(FrappeTestCase):
 		self.assertEqual(frappe.db.count("OAuth Bearer Token", {"user": LOGIN_USER}), 0)
 		self.post.assert_not_called()
 
+	def test_logout_revokes_the_token_and_its_refresh_token(self):
+		login_result = self.login()
+		access_token = self.access_token(login_result)
+
+		frappe.set_user(LOGIN_USER)
+		frappe.local.response = frappe._dict()
+		authentication.logout()
+		self.assertEqual(frappe.local.response["status_code"], 200)
+		self.assertEqual(self.token_status(access_token), "Revoked")
+
+		frappe.set_user("Guest")
+		frappe.local.response = frappe._dict()
+		authentication.refresh_token(refresh_token=login_result["data"]["refresh_token"])
+		self.assertEqual(frappe.local.response["status_code"], 401)
+
+	def test_logout_without_a_session_is_refused(self):
+		frappe.set_user("Guest")
+
+		with self.assertRaises(frappe.PermissionError):
+			frappe.is_whitelisted(authentication.logout)
+
 
 CP_EMPLOYEE_ID = "TEST-CP-001"
 CP_USER = "test_cp_one@example.com"
