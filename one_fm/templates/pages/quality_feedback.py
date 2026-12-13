@@ -14,8 +14,12 @@ def check_magic_link(magic_link, docname):
     if not magic_link:
         frappe.throw(_("Magic Link is required to access this page."), frappe.PermissionError)
 
+    # authorize_magic_link refuses an unknown or expired link; it does not check what the link is for.
     magic_link_name = authenticate_magic_link(magic_link, 'Quality Feedback', 'Quality Feedback')
-    if not magic_link_name or frappe.db.get_value('Magic Link', magic_link_name, 'reference_docname') != docname:
+    reference = magic_link_name and frappe.db.get_value(
+        'Magic Link', magic_link_name, ['reference_doctype', 'reference_docname', 'link_for'], as_dict=True
+    )
+    if not reference or (reference.reference_doctype, reference.reference_docname, reference.link_for) != ('Quality Feedback', docname, 'Quality Feedback'):
         frappe.throw(_("This link does not belong to this Quality Feedback."), frappe.PermissionError)
 
 def get_context(context):
