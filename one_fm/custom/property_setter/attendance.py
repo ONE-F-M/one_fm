@@ -97,5 +97,14 @@ def get_attendance_properties():
             "property": "options",
             "property_type": "Select",
             "value": "Present\nAbsent\nOn Leave\nHalf Day\nWork From Home\nDay Off\nClient Day Off\nFingerprint Appointment\nMedical Appointment\nHoliday\nOn Hold\nClient Interview"
+        },
+        {
+            "doctype": "Property Setter",
+            "doc_type": "Attendance",
+            "doctype_or_field": "DocField",
+            "field_name": "leave_application",
+            "property": "search_index",
+            "property_type": "Check",
+            "value": "1"
         }
     ]
