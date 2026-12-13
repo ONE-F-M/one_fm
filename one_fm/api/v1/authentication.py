@@ -454,6 +454,13 @@ def update_own_password(current_password: str, new_password: str):
 			strip_html(cstr(e)) or type(e).__name__)
 
 
+@frappe.whitelist(methods=["POST"])
+def logout():
+	"""Revoke the session user's OneFM mobile app tokens; Frappe refuses a Guest caller before this runs."""
+	_revoke_mobile_tokens(frappe.session.user)
+	return response("Success", 200, {"message": _("Signed out.")})
+
+
 def update_password(otp, id, employee_id, new_password):
 	"""
 	Params: 
@@ -851,6 +858,9 @@ def refresh_token(refresh_token: str = None):
 	try:
 		if not refresh_token:
 			return response("Bad Request", 400, None, "refresh_token is required.")
+
+		if not frappe.db.exists("OAuth Bearer Token", {"refresh_token": refresh_token, "status": "Active"}):
+			return response("error", 401, None, _("Refresh token is invalid or expired. Please log in again."))
 
 		client_id = frappe.db.get_value("OAuth Client", {"app_name": "OneFM"}, "client_id")
 		if not client_id:
