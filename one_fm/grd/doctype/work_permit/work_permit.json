@@ -134,8 +134,7 @@
   "pam_website",
   "section_break_yqjj",
   "rejected_work_permit",
-  "title",
-  "workflow_state"
+  "title"
  ],
  "fields": [
   {
@@ -459,8 +458,8 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
-   "options": "Bank Account",
-   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]"
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]",
+   "options": "Bank Account"
   },
   {
    "fetch_from": "employee.valid_upto",
@@ -854,8 +853,7 @@
   {
    "fieldname": "work_permit_expiry_date",
    "fieldtype": "Date",
-   "label": "Work Permit Expiry Date",
-   "hidden": 1
+   "label": "Work Permit Expiry Date"
   },
   {
    "allow_on_submit": 1,
@@ -1017,21 +1015,11 @@
    "no_copy": 1,
    "print_hide": 1,
    "read_only": 1
-  },
-  {
-   "allow_on_submit": 1,
-   "fieldname": "workflow_state",
-   "fieldtype": "Link",
-   "hidden": 1,
-   "is_system_generated": 1,
-   "label": "Workflow State",
-   "no_copy": 1,
-   "options": "Workflow State"
   }
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-08 18:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Work Permit",
@@ -1102,6 +1090,5 @@
  "sort_field": "date_of_application",
  "sort_order": "DESC",
  "states": [],
- "title_field": "title",
  "track_changes": 1
 }
