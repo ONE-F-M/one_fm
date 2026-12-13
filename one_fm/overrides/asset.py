@@ -11,28 +11,34 @@ RFM_FUNCTION = "update_request_for_material"
 
 class AssetOverride(Asset):
     def cancel_movement_entries(self):
-        """Give the Request for Material its units back before ERPNext cancels the movements.
+        """Give the Request for Material its units back, then let ERPNext cancel the movements.
 
-        ERPNext cancels an Asset's submitted movements natively, which skips the Asset Movement
-        Cancellation map and so the Request for Material give-back. The movements are cancelled
-        by super() after the rule has run for each of them.
+        ERPNext cancels an Asset's submitted movements natively. Processa refuses a native cancel
+        on Asset Movement, and the Asset Movement Cancellation map does not run for it, so the
+        rule runs here and the cancel runs the way the engine runs its own.
         """
-        if frappe.flags.get("bpmn_engine_action"):
-            from one_fm.one_fm.processa_rules import site_rules
+        movement_names = self.get_submitted_movements()
+        if not movement_names:
+            return
 
-            rules = site_rules(RFM_SCRIPT)
-            if rules is None:
-                frappe.throw(
-                    _("Server Script {0} is missing. Import the Asset Movement process configuration.").format(
-                        RFM_SCRIPT
-                    )
+        from one_fm.one_fm.processa_rules import site_rules
+
+        rules = site_rules(RFM_SCRIPT)
+        if rules is None:
+            frappe.throw(
+                _("Server Script {0} is missing. Import the Asset Movement process configuration.").format(
+                    RFM_SCRIPT
                 )
+            )
 
-            for movement_name in self.get_submitted_movements():
-                movement = frappe.get_doc("Asset Movement", movement_name)
-                rules[RFM_FUNCTION](movement, on_cancel=True)
-
-        super(AssetOverride, self).cancel_movement_entries()
+        previous = frappe.flags.bpmn_engine_action
+        frappe.flags.bpmn_engine_action = True
+        try:
+            for movement_name in movement_names:
+                rules[RFM_FUNCTION](frappe.get_doc("Asset Movement", movement_name), on_cancel=True)
+            super(AssetOverride, self).cancel_movement_entries()
+        finally:
+            frappe.flags.bpmn_engine_action = previous
 
     def get_submitted_movements(self):
         """Names of the submitted Asset Movements that move this asset."""

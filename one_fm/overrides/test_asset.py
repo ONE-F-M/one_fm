@@ -21,21 +21,24 @@ def make_asset():
 
 class TestAssetCancelMovementEntries(FrappeTestCase):
 	def setUp(self):
-		frappe.flags.bpmn_engine_action = True
+		frappe.flags.bpmn_engine_action = None
 
 	def tearDown(self):
-		frappe.flags.bpmn_engine_action = False
+		frappe.flags.bpmn_engine_action = None
 
-	def test_rfm_rule_runs_for_each_movement_before_native_cancel(self):
+	def test_rfm_rule_runs_for_each_movement_then_native_cancel_under_the_flag(self):
 		calls = []
-		rule = MagicMock(side_effect=lambda movement, on_cancel=False: calls.append(("rule", movement, on_cancel)))
-		rules = {RFM_FUNCTION: rule}
+		rule = MagicMock(
+			side_effect=lambda movement, on_cancel=False: calls.append(
+				("rule", movement, on_cancel, frappe.flags.bpmn_engine_action)
+			)
+		)
 
 		def native(asset):
-			calls.append(("native",))
+			calls.append(("native", frappe.flags.bpmn_engine_action))
 
 		with (
-			patch(SITE_RULES, return_value=rules) as site_rules,
+			patch(SITE_RULES, return_value={RFM_FUNCTION: rule}) as site_rules,
 			patch.object(AssetOverride, "get_submitted_movements", return_value=["AM-1", "AM-2"]),
 			patch("frappe.get_doc", side_effect=lambda doctype, name: f"{doctype}:{name}"),
 			patch.object(Asset, "cancel_movement_entries", native),
@@ -46,16 +49,31 @@ class TestAssetCancelMovementEntries(FrappeTestCase):
 		self.assertEqual(
 			calls,
 			[
-				("rule", "Asset Movement:AM-1", True),
-				("rule", "Asset Movement:AM-2", True),
-				("native",),
+				("rule", "Asset Movement:AM-1", True, True),
+				("rule", "Asset Movement:AM-2", True, True),
+				("native", True),
 			],
 		)
+		self.assertIsNone(frappe.flags.bpmn_engine_action)
+
+	def test_flag_is_restored_when_the_cancel_fails(self):
+		frappe.flags.bpmn_engine_action = "before"
+		with (
+			patch(SITE_RULES, return_value={RFM_FUNCTION: MagicMock()}),
+			patch.object(AssetOverride, "get_submitted_movements", return_value=["AM-1"]),
+			patch("frappe.get_doc"),
+			patch.object(Asset, "cancel_movement_entries", MagicMock(side_effect=ValueError)),
+		):
+			with self.assertRaises(ValueError):
+				make_asset().cancel_movement_entries()
+
+		self.assertEqual(frappe.flags.bpmn_engine_action, "before")
 
 	def test_missing_script_raises_and_nothing_is_cancelled(self):
 		native = MagicMock()
 		with (
 			patch(SITE_RULES, return_value=None),
+			patch.object(AssetOverride, "get_submitted_movements", return_value=["AM-1"]),
 			patch.object(Asset, "cancel_movement_entries", native),
 		):
 			with self.assertRaises(frappe.ValidationError):
@@ -63,17 +81,17 @@ class TestAssetCancelMovementEntries(FrappeTestCase):
 
 		native.assert_not_called()
 
-	def test_without_engine_flag_only_the_native_cancel_runs(self):
-		frappe.flags.bpmn_engine_action = False
+	def test_no_submitted_movement_needs_no_script(self):
 		native = MagicMock()
 		with (
 			patch(SITE_RULES) as site_rules,
+			patch.object(AssetOverride, "get_submitted_movements", return_value=[]),
 			patch.object(Asset, "cancel_movement_entries", native),
 		):
 			make_asset().cancel_movement_entries()
 
 		site_rules.assert_not_called()
-		native.assert_called_once()
+		native.assert_not_called()
 
 	def test_submitted_movements_are_unique_and_ordered(self):
 		with patch("frappe.get_all", return_value=["AM-1", "AM-1", "AM-2"]) as get_all:
