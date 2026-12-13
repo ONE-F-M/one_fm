@@ -209,6 +209,7 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]",
    "options": "Bank Account"
   },
   {
@@ -256,6 +257,7 @@
    "fetch_from": "employee.one_fm_centralized_number",
    "fieldname": "centralized_number",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Centralized Number",
    "read_only": 1
   },
@@ -313,7 +315,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-05 12:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Medical Insurance",
@@ -363,6 +365,5 @@
  "search_fields": "civil_id,employee_id,date_of_application",
  "sort_field": "date_of_application",
  "sort_order": "DESC",
- "states": [],
- "title_field": "civil_id"
+ "states": []
 }
