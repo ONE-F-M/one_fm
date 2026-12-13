@@ -762,4 +762,4 @@ one_fm.patches.v15_0.add_rl_payment_reconciliation_client_scripts #2026-12-13 RL
 one_fm.patches.v15_0.clear_item_change_requests #2026-12-13 Item Amendment Lifecycle map starts on change_request; old flags cleared
 one_fm.patches.v15_0.let_employees_cancel_own_leave #2026-12-13 Employee role may request a Leave Application cancel
 one_fm.patches.v15_0.index_leave_application_links #2026-12-13 index Leave Application links on Attendance and Shift Assignment
-one_fm.patches.v15_0.add_item_deactivation_recorded #2026-12-14 WI-005328 approved, disabled Items are marked so the Item Deactivation and Reactivation maps start only on a new change
+one_fm.patches.v15_0.add_item_deactivation_recorded #2026-12-14 approved, disabled Items are marked so the Item Deactivation and Reactivation maps start only on a new change
