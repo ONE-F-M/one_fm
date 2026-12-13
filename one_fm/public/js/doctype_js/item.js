@@ -390,9 +390,7 @@ function change_request(frm) {
 							item_name: dialog.get_value("item_name") || frm.doc.item_name,
 							description: dialog.get_value("description") || frm.doc.description,
 							change_request: 1,
-						})
-							.then(() => frm.save())
-							.catch(() => frm.reload_doc());
+						}).then(() => frm.save());
 						dialog.hide();
 					},
 					function(){
