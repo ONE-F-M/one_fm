@@ -504,3 +504,14 @@ class TestUpdateOwnPassword(FrappeTestCase):
 
 		self.assertEqual(result["status_code"], 403)
 		self.assert_nothing_changed()
+
+	@change_settings("System Settings", enable_password_policy=1, minimum_password_score=2)
+	def test_unexpected_error_returns_500_without_commit(self):
+		new_password = f"{frappe.generate_hash(length=16)}Hh8!"
+		with patch("one_fm.api.v1.authentication._password_strength_error", side_effect=RuntimeError("boom")), \
+			patch.object(frappe.db, "commit") as commit:
+			result = self.update_own(CP_OLD_PASSWORD, new_password)
+
+		self.assertEqual(result["status_code"], 500)
+		commit.assert_not_called()
+		self.assert_nothing_changed()

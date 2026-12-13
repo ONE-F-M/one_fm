@@ -82,6 +82,7 @@ def get_leave_detail(employee_id: str = None, leave_id: str = None) -> dict:
                 filename = frappe.get_value("File",{'file_url':d.attachments},['file_name'])
                 d.update({"file_name":filename})
             data.update({"is_leave_approver":is_leave_approver})
+            data.update({"can_cancel": int(leave_details.employee == employee and not _cancel_refusal(leave_details))})
 
             return response("Success", 200, data)
 
@@ -556,6 +557,60 @@ def leave_approver_action(leave_id: str,status: str) -> dict:
         )
         return response(_("Something Went Wrong"), 500, None,
                         strip_html(cstr(e)) or type(e).__name__)
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_leave_application(leave_id: str, reason: str) -> dict:
+    """Cancel the caller's own approved, unpaid leave through the Leave Cancellation Lifecycle process."""
+    from processa.processa_engine.instances.cancellation import request_cancellation
+
+    if not frappe.db.exists("Leave Application", leave_id):
+        return response(_("Leave Not Found"), 404, None,
+                        _("This leave application no longer exists. Please refresh and try again."))
+
+    leave = frappe.get_doc("Leave Application", leave_id)
+    leave.check_permission("cancel")
+    own_employee = get_own_employee()
+    if not own_employee or leave.employee != own_employee.name:
+        return not_own_employee_response()
+
+    refusal = _cancel_refusal(leave)
+    if refusal:
+        return response(_("Cannot Cancel Leave"), 400, None, refusal)
+    if len(cstr(reason).strip()) <= 10:
+        return response(_("Reason Too Short"), 400, None,
+                        _("Please give a reason of more than 10 characters."))
+
+    leave.db_set("custom_reason_for_cancel", cstr(reason).strip())
+    try:
+        request_cancellation("Leave Application", leave_id)
+    except frappe.ValidationError as error:
+        frappe.db.rollback()
+        frappe.clear_messages()
+        return response(_("Leave Not Cancelled"), 400, None, strip_html(cstr(error)))
+
+    status = frappe.db.get_value("Leave Application", leave_id, "status")
+    if status != "Cancelled":
+        frappe.db.rollback()
+        return response(_("Leave Not Cancelled"), 400, None,
+                        _("The leave could not be cancelled. Please contact HR."))
+    return response("Success", 200, {"name": leave_id, "status": status})
+
+
+def _cancel_refusal(leave) -> str | None:
+    """Why an employee may not cancel this leave from the app, or None when they may."""
+    from processa.processa_engine.instances.cancellation import pending_cancellation
+
+    if leave.docstatus != 1 or leave.status != "Approved":
+        return _("Only an approved leave can be cancelled.")
+    if leave.custom_is_paid:
+        return _("This leave has been paid and cannot be cancelled. Please contact HR.")
+    if frappe.db.exists("Accommodation Leave Movement", {"leave_application": leave.name, "docstatus": ["!=", 2]}):
+        return _("This leave has an accommodation movement. Please ask HR to cancel it first.")
+    if pending_cancellation("Leave Application", leave.name):
+        return _("A cancellation of this leave is already in progress.")
+    return None
+
 
 @frappe.whitelist()
 def leave_application_list(

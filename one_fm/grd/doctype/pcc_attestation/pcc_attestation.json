@@ -133,6 +133,7 @@
    "fetch_from": "employee.one_fm_centralized_number",
    "fieldname": "centeralized_number",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Centeralized Number",
    "read_only": 1
   },
@@ -364,6 +365,7 @@
    "fieldname": "embassy_payment_bank_account",
    "fieldtype": "Link",
    "label": "Embassy Payment Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]",
    "options": "Bank Account"
   },
   {
@@ -371,6 +373,7 @@
    "fieldname": "mofa_payment_bank_account",
    "fieldtype": "Link",
    "label": "MOFA Payment Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]",
    "options": "Bank Account"
   },
   {
@@ -378,6 +381,7 @@
    "fieldname": "translation_payment_bank_account",
    "fieldtype": "Link",
    "label": "Translation Payment Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]",
    "options": "Bank Account"
   },
   {
@@ -437,7 +441,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-05 12:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "PCC Attestation",
