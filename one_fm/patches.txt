@@ -415,6 +415,7 @@ one_fm.patches.v15_0.add_accommodation_checked_out_field_and_update_approved_rul
 one_fm.patches.v15_0.add_client_event_field_to_attendance
 one_fm.patches.v15_0.add_asset_serial_and_warranty_fields
 one_fm.patches.v15_0.add_asset_repair_custom_fields
+one_fm.patches.v15_0.add_asset_repair_workflow_and_assignment_rules #4
 one_fm.patches.v15_0.set_todo_type_read_only
 one_fm.patches.v15_0.add_vehicle_branding_details_fields
 one_fm.patches.v15_0.add_asset_movement_handover_workflow_and_assignment_rule
@@ -753,4 +754,4 @@ one_fm.patches.v15_0.create_termination_workflow_states #2026-12-09 states the T
 one_fm.patches.v15_0.reactivate_arrival_and_deployment_workflow #2026-11-04 Processa move reverted
 one_fm.patches.v15_0.move_arrival_and_deployment_to_processa #2026-12-10 Arrival and Deployment Lifecycle map moves the record; Workflow off, workflow_state defaults to Draft
 one_fm.patches.v15_0.set_pending_default_shift_checker_workflow_state #2026-12-10 WI-005356 old Pending checkers get Pending so a migration finds them
-one_fm.patches.v15_0.move_asset_repair_lifecycle_to_processa #WI-005317 Asset Maintenance Request map drives Asset Repair; Workflow and rules off, Employee creates
+one_fm.patches.v15_0.move_asset_repair_lifecycle_to_processa #2026-12-12 Asset Maintenance Request map drives Asset Repair; Workflow and rules off, Employee creates
