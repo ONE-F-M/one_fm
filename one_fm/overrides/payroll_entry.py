@@ -1,16 +1,12 @@
-from datetime import datetime
-
 import frappe
 from frappe import _
 from frappe.utils import (
-	add_to_date,
-	cint,
 	getdate,
 	get_link_to_form,
 	flt
 )
 from hrms.payroll.doctype.payroll_entry.payroll_entry import ( PayrollEntry, get_employee_list, get_salary_structure, remove_payrolled_employees, 
-															  set_fields_to_select, set_searchfield, set_match_conditions)
+							  set_fields_to_select, set_searchfield, set_match_conditions)
 
 
 
@@ -158,19 +154,20 @@ class PayrollEntryOverride(PayrollEntry):
 @frappe.whitelist()
 def get_start_end_dates(payroll_frequency, start_date=None, company=None):
 	"""Returns dict of start and end dates for given payroll frequency based on start_date"""
-	start_date, end_date = None, None
+	from one_fm.one_fm.processa_rules import site_rules
+
+	script_name = "Trigger Monthly Payroll Run - Compute Payroll Period Date"
+	# The period rule (24th to 23rd) lives in this Server Script, which the process owner maintains.
+	rules = site_rules(script_name)
+	if rules is None:
+		frappe.throw(
+			_("Server Script {0} is missing. Import the Trigger Monthly Payroll Run process configuration.").format(script_name)
+		)
+
 	if payroll_frequency == "Monthly":
-		#fetch Payroll date's day
-		date = frappe.db.get_single_value("HR and Payroll Additional Settings", "payroll_date")
-		year = getdate().year - 1 if getdate().day < cint(date) and  getdate().month == 1 else getdate().year
-		month = getdate().month if getdate().day >= cint(date) else getdate().month - 1
+		return frappe._dict(rules["payroll_period"]())
 
-		#calculate Payroll date, start and end date.
-		payroll_date = datetime(year, month, cint(date)).strftime("%Y-%m-%d")
-		start_date = add_to_date(payroll_date, months=-1)
-		end_date = add_to_date(payroll_date, days=-1)
-
-	return frappe._dict({"start_date": start_date, "end_date": end_date})
+	return frappe._dict({"start_date": None, "end_date": None})
 
 
 def get_employee_list(
@@ -194,18 +191,6 @@ def get_employee_list(
 		return []
 
 	emp_list = get_filtered_employees(
-		sal_struct,
-		filters,
-		searchfield,
-		search_string,
-		fields,
-		as_dict=as_dict,
-		limit=limit,
-		offset=offset,
-		ignore_match_conditions=ignore_match_conditions,
-	)
-
-	set_on_hold_employees(
 		sal_struct,
 		filters,
 		searchfield,
@@ -312,16 +297,17 @@ def set_filter_conditions(query, filters, qb_object):
 
 
 def set_bank_details(self, employee_details):
-	"""This Funtion Sets the bank Details of an employee. The data is fetched from Bank Account Doctype.
+	"""Set the salary mode, IBAN and bank code of each employee row. Fetched from Employee and Bank Account.
+
+	Whether those details are complete is checked by the Payroll Entry Lifecycle map
+	("Check Employee Bank Details"), so Get Employees lists employees without stopping on them.
 
 	Args:
-		employee_details (dict): Employee Details Child Table.
+		employee_details (list): Employee Details Child Table rows.
 
 	Returns:
-		employee_details ([dict): Sets the bank account IBAN code and Bank Code.
+		employee_details (list): The rows, with salary_mode, iban_number and bank_code set.
 	"""
-	employee_missing_detail = []
-
 	for employee in employee_details:
 		try:
 			bank_account = frappe.db.get_value("Bank Account",{"party":employee.employee},["iban","bank", "bank_account_no"])
@@ -331,15 +317,6 @@ def set_bank_details(self, employee_details):
 			else:
 				iban, bank, bank_account_no = None, None, None
 
-			if not salary_mode:
-				employee_missing_detail.append(frappe._dict(
-				{"employee":employee.employee, "salary_mode":"", "issue":"No salary mode"}))
-			elif(salary_mode=="Bank" and bank is None):
-				employee_missing_detail.append(frappe._dict(
-					{"employee":employee.employee, "salary_mode":salary_mode, "issue":"No bank account"}))
-			elif(salary_mode=="Bank" and bank_account_no is None):
-				employee_missing_detail.append(frappe._dict(
-					{"employee":employee.employee, "salary_mode":salary_mode, "issue":"No account no."}))
 			employee.salary_mode = salary_mode
 			employee.iban_number = iban or bank_account_no
 			bank_code = frappe.db.get_value("Bank", {"name": bank}, ["bank_code"])
@@ -348,60 +325,32 @@ def set_bank_details(self, employee_details):
 			frappe.log_error(message=str(e), title="Payroll Entry")
 			frappe.throw(str(e))
 
-	# check for missing details, log and report
-	if len(employee_missing_detail) > 0:
-		missing_detail = []
-		for i in employee_missing_detail:
-			missing_detail.append({
-				"employee":i.employee,
-				"salary_mode":i.salary_mode,
-				"issue": i.issue
-			})
-
-		mpi_exists = frappe.db.exists("Missing Payroll Information",{"payroll_entry": self.name})
-		
-		if mpi_exists:
-			mpi = frappe.get_doc("Missing Payroll Information", mpi_exists)
-
-			# delete previous table data
-			# frappe.db.sql(f"""
-			# 	DELETE FROM `tabMissing Payroll Information Detail`
-			# 	WHERE parent="{mpi.name}"
-			# ;""")
-			# mpi.reload()
-			for i in missing_detail:
-				mpi.append("missing_payroll_information_detail", i)
-			mpi.save(ignore_permissions=True)
-			frappe.db.commit()
-		else:
-			mpi = frappe.get_doc({
-				"doctype":"Missing Payroll Information",
-				"payroll_entry": self.name,
-				"missing_payroll_information_detail":missing_detail
-			}).insert(ignore_permissions=True)
-			frappe.db.commit()
-
-		# generate html template to show to user screen
-		message = frappe.render_template(
-			"one_fm/api/doc_methods/templates/payroll/bank_issue.html",
-			context={"employees":employee_missing_detail, "mpi":mpi}
-		)
-		frappe.throw(_(message))
 	return employee_details
 
 
-@frappe.whitelist()
-def set_on_hold_employees(
-	sal_struct,
-	filters,
-	searchfield=None,
-	search_string=None,
-	fields=None,
-	as_dict=False,
-	limit=None,
-	offset=None,
-	ignore_match_conditions=False,
-) -> list:
+def on_hold_employees(payroll_entry):
+	"""The employee ids that have On Hold attendance in the Payroll Entry's period and payroll type.
+
+	Same employee selection as Get Employees, for the employees whose Attendance is On Hold.
+	Called by the Payroll Entry Lifecycle map ("Check Employee Bank Details"). Not whitelisted.
+
+	Args:
+		payroll_entry: The Payroll Entry document.
+
+	Returns:
+		list: Employee ids.
+	"""
+	filters = payroll_entry.make_filters()
+	sal_struct = get_salary_structure(
+		filters.company,
+		filters.currency,
+		filters.salary_slip_based_on_timesheet,
+		filters.payroll_frequency,
+	)
+
+	if not sal_struct:
+		return []
+
 	SalaryStructureAssignment = frappe.qb.DocType("Salary Structure Assignment")
 	Employee = frappe.qb.DocType("Employee")
 	Attendance = frappe.qb.DocType("Attendance")
@@ -420,6 +369,7 @@ def set_on_hold_employees(
 	frappe.qb.from_(Employee)
 	.join(SalaryStructureAssignment)
 	.on(Employee.name == SalaryStructureAssignment.employee)
+	.select(Employee.employee)
 	.where(
 		(SalaryStructureAssignment.docstatus == 1)
 		& (Employee.status.isin(["Active", "Vacation"]))
@@ -432,42 +382,6 @@ def set_on_hold_employees(
 		& (attendance_sub_query)
 	))
 
-	query = set_fields_to_select(query, fields)
-	query = set_searchfield(query, searchfield, search_string, qb_object=Employee)
 	query = set_filter_conditions(query, filters, qb_object=Employee)
 
-	if not ignore_match_conditions:
-		query = set_match_conditions(query=query, qb_object=Employee)
-
-	if limit:
-		query = query.limit(limit)
-
-	if offset:
-		query = query.offset(offset)
-
-	employees = query.run(as_dict=as_dict)
-
-	if len(employees) > 0:
-		mpi_exists = frappe.db.exists("Missing Payroll Information", { "payroll_entry": filters.payroll_entry})
-		missing_payroll_info = []
-		for employee in employees:
-			missing_payroll_info.append({
-				"employee": employee.employee,
-				"salary_mode": "N/A",
-				"issue": "On-Hold attendance records"
-			})
-
-		if mpi_exists:
-			mpi = frappe.get_doc("Missing Payroll Information", mpi_exists)
-			for info in missing_payroll_info:
-				mpi.append("missing_payroll_information_detail", info)
-			mpi.save(ignore_permissions=True)
-
-		else:
-			mpi = frappe.get_doc({
-				"doctype":"Missing Payroll Information",
-				"payroll_entry": filters.payroll_entry,
-				"missing_payroll_information_detail": missing_payroll_info
-			}).insert(ignore_permissions=True)
-		
-		frappe.db.commit()
+	return list(dict.fromkeys(query.run(pluck=True)))

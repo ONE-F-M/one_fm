@@ -6,10 +6,11 @@ from __future__ import unicode_literals
 import frappe
 import json
 from frappe.model.document import Document
-from frappe.utils import today, add_days
+from frappe.utils import today
 from frappe import _
 from erpnext.stock.get_item_details import get_item_details
 from frappe.model.mapper import get_mapped_doc
+from one_fm.one_fm import processa_rules
 
 
 class EmployeeUniform(Document):
@@ -364,59 +365,16 @@ def get_item_types(items):
 
 
 @frappe.whitelist()
-def create_quality_feedbacks(employee_uniform, selected_feedbacks):
+def create_quality_feedbacks(employee_uniform: str, selected_feedbacks: str | list | None = None):
     """
     Create Quality Feedback documents for each selected feedback row (item + template).
+    The rules live in the Server Script "Quality Feedback - Create Schedule"; the owner edits them there.
     selected_feedbacks: list of dicts with keys: item_code, item_name, quantity, version_no, quality_feedback_template, feedback_template_version, etc.
     """
-    employee_uniform_doc = frappe.get_doc("Employee Uniform", employee_uniform)
-    if not selected_feedbacks:
-        return
+    frappe.get_doc("Employee Uniform", employee_uniform).check_permission("write")
 
-    if isinstance(selected_feedbacks, str):
-        selected_feedbacks = json.loads(selected_feedbacks)
+    rules = processa_rules.site_rules("Quality Feedback - Create Schedule")
+    if rules is None:
+        frappe.throw(_("Server Script Quality Feedback - Create Schedule is missing. Import the Quality Feedback Lifecycle."))
 
-    for row in selected_feedbacks:
-        template = row.get("quality_feedback_template")
-        if not template:
-            continue
-        target_feedback_schedule = frappe.db.get_value(
-            "Quality Feedback Template", template, "custom_feedback_schedule")
-        if not target_feedback_schedule:
-            frappe.logger().warning(f"No feedback schedule found for template {template}.")
-            continue
-        feedback_schedules = frappe.get_all(
-            "Feedback Schedule Item",
-            filters={"parent": target_feedback_schedule},
-            pluck="name"
-        )
-        for schedule_stage in feedback_schedules:
-            # Uniqueness: one doc per item/template/schedule/employee
-            already_exists = frappe.db.exists(
-                "Quality Feedback",
-                {
-                    "template": template,
-                    "custom_feedback_schedule_stage": schedule_stage,
-                    "custom_employee": employee_uniform_doc.employee,
-                    "custom_item_code": row.get("item_code"),
-                }
-            )
-            if already_exists:
-                continue
-            schedule_stage_doc = frappe.get_doc(
-                "Feedback Schedule Item", schedule_stage)
-            feedback_doc = frappe.new_doc("Quality Feedback")
-            feedback_doc.template = template
-            feedback_doc.document_name = frappe.session.user
-            feedback_doc.custom_feedback_schedule_stage = schedule_stage
-            feedback_doc.custom_issued_on = employee_uniform_doc.issued_on
-            feedback_doc.custom_feedback_due_on = add_days(
-                employee_uniform_doc.issued_on or today(), schedule_stage_doc.days_after_issuance or 0)
-            feedback_doc.custom_employee = employee_uniform_doc.employee
-            feedback_doc.custom_item_code = row.get("item_code")
-            feedback_doc.custom_item_name = row.get("item_name")
-            feedback_doc.custom_quantity = row.get("quantity")
-            feedback_doc.custom_item_type = row.get("item_type")
-            feedback_doc.custom_version_no = row.get("version_no") or row.get("feedback_template_version")
-            feedback_doc.status = "Draft"
-            feedback_doc.insert(ignore_permissions=True)
+    return rules["create_quality_feedbacks"](employee_uniform, selected_feedbacks)

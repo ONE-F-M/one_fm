@@ -1,67 +1,32 @@
 import frappe
-from frappe.utils import get_url, today, flt
+from frappe import _
+from frappe.utils import get_url, flt
 from erpnext.quality_management.doctype.quality_feedback.quality_feedback import QualityFeedback
+from one_fm.one_fm import processa_rules
 from one_fm.one_fm.doctype.magic_link.magic_link import create_magic_link, get_encrypted_magic_link
+
+CALCULATE_SCORE_SCRIPT = "Quality Feedback - Calculate Score"
+
 
 class QualityFeedbackOverride(QualityFeedback):
     """
     Custom override for Frappe Quality Feedback DocType.
     """
     def on_update(self):
-        # Call parent's on_update if it exists
-        # QualityFeedback from ERPNext may not have on_update method
-        try:
-            super().on_update()
-        except AttributeError:
-            # Parent class doesn't have on_update, skip it
-            pass
+        # ERPNext's QualityFeedback defines no on_update; call it only when a parent does.
+        parent_on_update = getattr(super(), "on_update", None)
+        if parent_on_update:
+            parent_on_update()
 
-        quality_score_percentage = self.calculate_quality_score_percentage()
+        # The score is calculated by the Server Script, so the owner edits it there only.
+        rules = processa_rules.site_rules(CALCULATE_SCORE_SCRIPT)
+        if rules is None:
+            frappe.throw(_("Server Script Quality Feedback - Calculate Score is missing. Import the Quality Feedback Lifecycle."))
+
+        quality_score_percentage = rules["quality_score"](self)
         current_score = getattr(self, "custom_quality_score_percentage", None) or 0
         if abs(flt(current_score) - flt(quality_score_percentage)) > 0.01:  # Only update if difference > 0.01
             self.db_set("custom_quality_score_percentage", quality_score_percentage)
-
-    def calculate_quality_score_percentage(self):
-        """
-        Calculate the quality score percentage.
-        """
-        if not self.parameters:
-            return 0.0
-
-        quality_score_percentage = 0.0
-        valid_parameters = 0
-
-        # For each parameter fetch "Rating Scale Item" count associated with "custom_rating_scale_name" 
-        # and sum up "rating_score" of each "Rating Scale Item" and then find percent by formula 
-        # (parameter.custom_rating_score / total_rating_score) * 100
-        for parameter in self.parameters:
-            if not parameter.custom_rating_scale_name:
-                continue
-
-            # Get rating scale items with rating_score field
-            rating_scale_items = frappe.get_all(
-                "Rating Scale Item",
-                filters={"parent": parameter.custom_rating_scale_name},
-                fields=["rating_score"]
-            )
-
-            if not rating_scale_items:
-                continue
-
-            total_rating_score = sum([flt(item.get("rating_score") or 0) for item in rating_scale_items])
-
-            if total_rating_score == 0:
-                continue
-
-            parameter_rating_score = flt(parameter.custom_rating_score or 0)
-            parameter_percentage = (parameter_rating_score / total_rating_score) * 100
-            quality_score_percentage += parameter_percentage
-            valid_parameters += 1
-
-        if valid_parameters == 0:
-            return 0.0
-
-        return flt(quality_score_percentage / valid_parameters, precision=2)
 
     @frappe.whitelist()
     def set_parameters(self):
@@ -78,45 +43,16 @@ class QualityFeedbackOverride(QualityFeedback):
                 })
 
 @frappe.whitelist()
-def get_quality_feedback_magic_link_url(quality_feedback):
+def get_quality_feedback_magic_link_url(quality_feedback: str) -> str | None:
     """
     Create magic link url for the quality feedback.
-    """    
+    """
+    frappe.has_permission("Quality Feedback", "write", quality_feedback, throw=True)
+
     # Create a magic link for the quality feedback
     magic_link = create_magic_link("Quality Feedback", quality_feedback, "Quality Feedback")
 
     if magic_link:
         return get_url("/quality_feedback?magic_link=") + get_encrypted_magic_link(magic_link)
-    
+
     return None
-
-def send_quality_feedback_magic_link_to_employee(quality_feedback):
-    """
-    Send a push notification to the employee to submit the quality feedback.
-    """
-    from one_fm.utils import send_push_notification
-
-    magic_link_url = get_quality_feedback_magic_link_url(quality_feedback)
-
-    # Get the quality feedback document
-    quality_feedback_doc = frappe.get_doc("Quality Feedback", quality_feedback)
-
-    if magic_link_url:
-        employee_id = frappe.db.get_value("Employee", quality_feedback_doc.custom_employee, "employee_id")
-
-        send_push_notification(employee_id, "Quality Feedback", "Please submit your quality feedback", {
-            "url": magic_link_url
-        })
-        return True
-        
-    return False
-
-@frappe.whitelist()
-def send_quality_feedback_reminders():
-    """
-    Sends reminders to employees to submit quality feedback.
-    """
-    quality_feedbacks = frappe.get_all("Quality Feedback", { "docstatus": 0, "custom_feedback_due_on": today() })
-
-    for quality_feedback in quality_feedbacks:
-        send_quality_feedback_magic_link_to_employee(quality_feedback.name)
