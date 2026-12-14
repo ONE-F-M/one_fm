@@ -161,7 +161,6 @@ one_fm.patches.v15_0.add_update_workflow #2026-01-05
 one_fm.patches.v15_0.update_hd_ticket_bug_buster_assignment
 one_fm.patches.v15_0.update_timesheet_records
 one_fm.patches.v15_0.update_project_details
-one_fm.patches.v15_0.add_employee_uniform_workflow
 one_fm.patches.v15_0.update_rfp_records
 one_fm.patches.v15_0.update_purchase_order_property_setter
 one_fm.patches.v15_0.rename_moi_residency_jawazath
@@ -763,3 +762,4 @@ one_fm.patches.v15_0.clear_item_change_requests #2026-12-13 Item Amendment Lifec
 one_fm.patches.v15_0.mark_deactivated_items #2026-12-14 Item Deactivation Lifecycle map starts on deactivation_recorded; already disabled Approved Items flagged
 one_fm.patches.v15_0.let_employees_cancel_own_leave #2026-12-13 Employee role may request a Leave Application cancel
 one_fm.patches.v15_0.index_leave_application_links #2026-12-13 index Leave Application links on Attendance and Shift Assignment
+one_fm.patches.v15_0.move_employee_uniform_workflow_to_processa #2026-12-14 the Employee Uniform Issue, Return and Cancellation maps run in Processa; the Frappe Workflow is removed
