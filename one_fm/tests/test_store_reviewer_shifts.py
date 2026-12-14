@@ -84,6 +84,36 @@ class TestStoreReviewerShifts(FrappeTestCase):
 		self.assertEqual([a.shift_type for a in assignments], [self.morning, self.late])
 		self.assertEqual(get_datetime(assignments[1].end_datetime).date(), getdate(add_days(today(), 1)))
 
+	def test_keeps_slot_shift_types_when_the_reviewer_has_an_operations_shift(self):
+		operations_shift = self._an_operations_shift([self.morning, self.late])
+		site = frappe.db.get_value("Operations Shift", operations_shift, "site")
+		frappe.db.set_value("Employee", self.employee, "shift", operations_shift)
+		_set_reviewer(self.employee, [self.morning, self.late])
+
+		fill_store_reviewer_shifts()
+
+		assignments = frappe.get_all(
+			"Shift Assignment",
+			filters={"employee": self.employee, "start_date": today(), "docstatus": 1},
+			fields=["shift_type", "shift", "site"],
+			order_by="start_datetime asc",
+		)
+		self.assertEqual([a.shift_type for a in assignments], [self.morning, self.late])
+		for assignment in assignments:
+			self.assertEqual(assignment.shift, operations_shift)
+			self.assertEqual(assignment.site, site)
+
+	def _an_operations_shift(self, excluded_shift_types):
+		name = frappe.db.get_value(
+			"Operations Shift",
+			{"status": "Active", "shift_type": ["not in", excluded_shift_types], "site": ["is", "set"]},
+			"name",
+			order_by="creation asc",
+		)
+		if not name:
+			raise frappe.DoesNotExistError("No active Operations Shift on this site to test against")
+		return name
+
 	def test_running_again_adds_nothing(self):
 		_set_reviewer(self.employee, [self.morning, self.late])
 
