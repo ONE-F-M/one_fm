@@ -41,7 +41,6 @@ def create_workflows():
 	create_workflow(get_workflow_json_file("employee_checkin_issue.json"))
 	create_workflow(get_workflow_json_file("incident_form.json"))
 	create_workflow(get_workflow_json_file("client_interview_shortlist.json"))
-	create_workflow(get_workflow_json_file("employee_uniform.json"))
 	create_workflow(get_workflow_json_file("medical_appointment.json"))
 	create_workflow(get_workflow_json_file("client_event.json"))
 	create_workflow(get_workflow_json_file("on_the_job_training.json"))
