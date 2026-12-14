@@ -101,3 +101,10 @@ def get_employee_shift(employee_id, date_type='month'):
 			'status': 404,
 			'success': False
 		}
+
+
+def days_in_month(year: int, month: int) -> int:
+	"""Return the number of days in the given month of the given year."""
+	if not 1 <= month <= 12:
+		raise ValueError("Month must be between 1 and 12")
+	return calendar.monthrange(year, month)[1]
