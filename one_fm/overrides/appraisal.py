@@ -18,7 +18,7 @@ class AppraisalOverride(Appraisal):
 
         for kra in self.appraisal_kra:
             # update progress for all goals as KRA linked could be removed or changed
-            avg_goal_completion = rules["kra_goal_completion"](self.employee, kra.kra, self.appraisal_cycle)
+            avg_goal_completion = rules["kra_goal_completion"](self.employee, self.appraisal_cycle, kra.kra)
 
             kra.goal_completion = flt(avg_goal_completion, kra.precision("goal_completion"))
             kra.goal_score = flt(kra.goal_completion * kra.per_weightage / 100, kra.precision("goal_score"))

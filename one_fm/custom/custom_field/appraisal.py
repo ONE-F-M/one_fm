@@ -1,11 +1,11 @@
 def get_appraisal_custom_fields():
-    """Fields the Appraisal Lifecycle process writes (WI-005266). All are read only."""
+    """Fields the Appraisal Lifecycle process writes. All are read only."""
     return {
         "Appraisal": [
             {
                 "fieldname": "workflow_state",
                 "fieldtype": "Link",
-                "insert_after": "status",
+                "insert_after": "appraisal_cycle",
                 "label": "Workflow State",
                 "options": "Workflow State",
                 "read_only": 1,

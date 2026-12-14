@@ -5,7 +5,7 @@ from one_fm.custom.custom_field.appraisal import get_appraisal_custom_fields
 
 
 def execute():
-	"""Add the fields the Appraisal Lifecycle process writes and the Reviewed state it sets (WI-005266)."""
+	"""Add the fields the Appraisal Lifecycle process writes and the Reviewed state it sets."""
 	create_custom_fields(get_appraisal_custom_fields(), update=True)
 
 	if not frappe.db.exists("Workflow State", "Reviewed"):
