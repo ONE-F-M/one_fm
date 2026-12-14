@@ -16,19 +16,33 @@ def fill_store_reviewer_shifts():
 		filters={"employee": settings.store_reviewer, "start_date": date, "docstatus": 1, "status": "Active"},
 		pluck="shift_type",
 	)
-	operations_shift = frappe.db.get_value("Employee", settings.store_reviewer, "shift")
+	employee = frappe.db.get_value("Employee", settings.store_reviewer, ["shift", "site", "project"], as_dict=True)
+	shift = employee.shift if employee else None
+	site = employee.site if employee else None
+	project = employee.project if employee else None
+	if shift:
+		# Take site and project from the Operations Shift, which owns them.
+		shift_details = frappe.db.get_value("Operations Shift", shift, ["site", "project"], as_dict=True)
+		site = shift_details.site if shift_details else None
+		project = shift_details.project if shift_details else None
 	for row in settings.store_reviewer_shift_types:
 		if row.shift_type in assigned:
 			continue
-		frappe.get_doc(
+		# "shift" is left out on purpose: its fetch from shift.shift_type would overwrite this slot's
+		# shift type and make the slots overlap. It is set after submit instead.
+		shift_assignment = frappe.get_doc(
 			{
 				"doctype": "Shift Assignment",
 				"employee": settings.store_reviewer,
 				"shift_type": row.shift_type,
-				"shift": operations_shift,
+				"site": site,
+				"project": project,
 				"start_date": date,
 				"end_date": date,
 				"roster_type": "Basic",
 				"status": "Active",
 			}
-		).submit()
+		)
+		shift_assignment.submit()
+		if shift:
+			shift_assignment.db_set("shift", shift)
