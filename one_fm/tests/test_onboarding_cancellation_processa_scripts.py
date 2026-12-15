@@ -2,8 +2,7 @@
 # See license.txt
 """The Server Scripts the onboarding cancellation processes run as script tasks.
 
-Onboard Employee Lifecycle (Cancel on a task), Onboard Employee Cancellation and Candidate Orientation
-Cancellation. The scripts live on the site and move with the process export, so their bodies are mirrored
+Onboard Employee Cancellation and Candidate Orientation Cancellation. The scripts live on the site and move with the process export, so their bodies are mirrored
 here. test_site_scripts_match_this_file catches a site copy that has drifted from this one.
 """
 
@@ -16,21 +15,6 @@ from frappe.tests.utils import FrappeTestCase
 CANCELLATION = "processa.processa_engine.instances.cancellation"
 
 SCRIPTS = {
-	"Onboard Employee - Request Cancellation": """# Cancel on a lifecycle task: starts the Onboard Employee Cancellation process for this record, then the
-# lifecycle returns to the same task. That process confirms, cancels the record and ends this lifecycle;
-# if the cancellation is declined, the task is still open here. Never throws.
-from processa.processa_engine.instances.cancellation import pending_cancellation, request_cancellation
-
-pending = pending_cancellation(doc.doctype, doc.name)
-if pending:
-	frappe.msgprint(frappe._("A cancellation of {0} is already waiting for approval in process {1}.").format(doc.name, pending))
-elif not frappe.has_permission(doc.doctype, "cancel", doc):
-	frappe.msgprint(frappe._("You are not allowed to cancel {0}.").format(doc.name), indicator="red")
-else:
-	pending = request_cancellation(doc.doctype, doc.name).get("instance")
-	frappe.msgprint(frappe._("Cancellation requested. Waiting for approval in process {0}.").format(pending))
-result["cancellation_process"] = pending or ""
-""",
 	"Onboarding Cancellation - End Open Lifecycle": """# After Set Cancelled: ends the record's other open processes (its lifecycle map), so no task stays
 # waiting on a cancelled record, and cancels their open ToDos. Cancellation maps are left alone.
 # Safe to retry: a second run finds nothing open.
@@ -87,38 +71,6 @@ class TestSiteScripts(FrappeTestCase):
 			saved = frappe.db.get_value("Server Script", name, "script")
 			if saved is not None:
 				self.assertEqual(saved.strip(), body.strip(), name)
-
-
-class TestRequestCancellation(FrappeTestCase):
-	"""Cancel on an Onboard Employee Lifecycle task hands the record to the cancellation process."""
-
-	doc = frappe._dict(doctype="Onboard Employee", name="HR-EMP-ONB-TEST")
-
-	def hand_off(self, pending=None, allowed=True):
-		request = MagicMock(return_value={"instance": "BPMN-NEW"})
-		with patch(f"{CANCELLATION}.pending_cancellation", return_value=pending), \
-			patch(f"{CANCELLATION}.request_cancellation", request), \
-			patch("frappe.has_permission", return_value=allowed), \
-			patch("frappe.msgprint") as msgprint:
-			result = run("Onboard Employee - Request Cancellation", self.doc, action="Cancel")
-		return result, request, msgprint
-
-	def test_starts_the_cancellation_process(self):
-		result, request, _msg = self.hand_off()
-		request.assert_called_once_with("Onboard Employee", "HR-EMP-ONB-TEST")
-		self.assertEqual(result["cancellation_process"], "BPMN-NEW")
-
-	def test_a_pending_request_is_not_started_again(self):
-		result, request, msgprint = self.hand_off(pending="BPMN-OLD")
-		request.assert_not_called()
-		self.assertEqual(result["cancellation_process"], "BPMN-OLD")
-		self.assertIn("BPMN-OLD", msgprint.call_args[0][0])
-
-	def test_a_user_without_cancel_permission_is_told_and_nothing_starts(self):
-		result, request, msgprint = self.hand_off(allowed=False)
-		request.assert_not_called()
-		self.assertEqual(result["cancellation_process"], "")
-		self.assertEqual(msgprint.call_args[1]["indicator"], "red")
 
 
 class TestEndOpenLifecycle(FrappeTestCase):
