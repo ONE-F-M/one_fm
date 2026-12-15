@@ -1569,13 +1569,29 @@ else:
 	)
 """,
 	"Assign Contract Renewal Step": """# Opens the next approval to every holder of the role, by the shape id of this script task.
+# An Inactive contract shows the step it waits at in workflow_state; an Active contract stays Active,
+# because jobs and reports read only Active contracts. Contract Renewal - Restore Inactive puts back
+# Inactive when the renewal is rejected.
+STEPS = {
+	"as_finance_approve": ("Finance Manager", "Renewal Pending Finance Approval"),
+	"as_legal_review": ("Legal Manager", "Renewal Pending Legal Review"),
+	"as_finance_review": ("Finance Manager", "Renewal Pending Finance Review"),
+	"as_operations_review": ("Operation Admin", "Renewal Pending Operations Review"),
+}
+role, step_state = STEPS.get(bpmn_id, ("", ""))
+state = frappe.db.get_value("Contracts", context_docname, "workflow_state")
+if step_state and state and state != "Active":
+	frappe.db.set_value("Contracts", context_docname, "workflow_state", step_state)
+
 result["assigned_user"] = ""
-result["assigned_role"] = {
-	"as_finance_approve": "Finance Manager",
-	"as_legal_review": "Legal Manager",
-	"as_finance_review": "Finance Manager",
-	"as_operations_review": "Operation Admin",
-}.get(bpmn_id, "")
+result["assigned_role"] = role
+""",
+	"Contract Renewal - Restore Inactive": """# A rejected renewal of an Inactive contract: the contract goes back from its renewal step to Inactive.
+# An Active contract never left Active and is left as it is.
+state = frappe.db.get_value("Contracts", context_docname, "workflow_state") or ""
+if state.startswith("Renewal Pending"):
+	frappe.db.set_value("Contracts", context_docname, "workflow_state", "Inactive")
+result["renewal_restored_inactive"] = state.startswith("Renewal Pending")
 """,
 	"Apply Contract Renewal Dates": """# After the last approval: keep the current dates as a Contract Date row and set the approved
 # renewal dates, through a normal save so duration and decision/notification dates follow (the next
@@ -2687,10 +2703,50 @@ class TestValidateContractRenewalDates(FrappeTestCase):
 
 
 class TestAssignContractRenewalStep(FrappeTestCase):
+	STEPS = (
+		("as_finance_approve", "Finance Manager", "Renewal Pending Finance Approval"),
+		("as_legal_review", "Legal Manager", "Renewal Pending Legal Review"),
+		("as_finance_review", "Finance Manager", "Renewal Pending Finance Review"),
+		("as_operations_review", "Operation Admin", "Renewal Pending Operations Review"),
+	)
+
+	def assign(self, shape, state):
+		with patch("frappe.db.get_value", return_value=state), patch("frappe.db.set_value") as set_value:
+			result = run("Assign Contract Renewal Step", frappe._dict(name="K"), bpmn_id=shape)
+		return result, set_value
+
 	def test_each_step_goes_to_its_role(self):
-		for shape, role in (("as_finance_approve", "Finance Manager"), ("as_legal_review", "Legal Manager"),
-				("as_finance_review", "Finance Manager"), ("as_operations_review", "Operation Admin")):
-			self.assertEqual(run("Assign Contract Renewal Step", bpmn_id=shape), {"assigned_user": "", "assigned_role": role})
+		for shape, role, _state in self.STEPS:
+			self.assertEqual(self.assign(shape, "Active")[0], {"assigned_user": "", "assigned_role": role})
+
+	def test_an_inactive_contract_shows_each_step(self):
+		previous = "Inactive"
+		for shape, _role, step_state in self.STEPS:
+			_result, set_value = self.assign(shape, previous)
+			set_value.assert_called_once_with("Contracts", "K", "workflow_state", step_state)
+			previous = step_state
+
+	def test_an_active_contract_stays_active(self):
+		for shape, _role, _state in self.STEPS:
+			self.assign(shape, "Active")[1].assert_not_called()
+
+
+class TestRestoreInactive(FrappeTestCase):
+	def restore(self, state):
+		with patch("frappe.db.get_value", return_value=state), patch("frappe.db.set_value") as set_value:
+			result = run("Contract Renewal - Restore Inactive", frappe._dict(name="K"))
+		return result, set_value
+
+	def test_a_rejected_renewal_step_goes_back_to_inactive(self):
+		result, set_value = self.restore("Renewal Pending Legal Review")
+		set_value.assert_called_once_with("Contracts", "K", "workflow_state", "Inactive")
+		self.assertTrue(result["renewal_restored_inactive"])
+
+	def test_an_active_contract_is_left_as_it_is(self):
+		for state in ("Active", None):
+			result, set_value = self.restore(state)
+			set_value.assert_not_called()
+			self.assertFalse(result["renewal_restored_inactive"])
 
 
 class TestApplyContractRenewalDates(FrappeTestCase):
