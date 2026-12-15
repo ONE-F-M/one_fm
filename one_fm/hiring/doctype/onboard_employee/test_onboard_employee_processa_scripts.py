@@ -6,7 +6,7 @@ The scripts live on the site and move with the process export, so their bodies a
 here. test_site_scripts_match_this_file catches a site copy that drifted from this one.
 """
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -249,6 +249,40 @@ if error:
 elif made:
 	frappe.msgprint(frappe._("{0}: {1}").format(act, made), indicator="green")
 """,
+	"Raise RFM from Onboarding": """# Raises the Request for Material for the tools the ERF lists (was the form's Create > Request for Material
+# button, create_rfm_from_eo). Runs after the applicant attends orientation.
+# Skipped when no tools are needed or an RFM is already linked. Safe to retry.
+doc.reload()
+rfm_name = None
+if doc.tools_needed_for_work and doc.erf and not doc.request_for_material:
+	tools = frappe.get_all(
+		"ERF Tool Request Item",
+		filters={"parent": doc.erf, "parenttype": "ERF"},
+		fields=["item", "item_name", "quantity", "uom"],
+		order_by="idx",
+	)
+	if tools:
+		rfm = frappe.new_doc("Request for Material")
+		rfm.requested_by = frappe.session.user
+		rfm.type = "Onboarding"
+		rfm.erf = doc.erf
+		rfm.company = doc.company or frappe.defaults.get_global_default("company")
+		rfm.target_warehouse = frappe.db.get_single_value("Stock Settings", "default_warehouse")
+		rfm.schedule_date = doc.date_of_joining
+		for tool in tools:
+			rfm.append("items", {
+				"requested_item_name": tool.item_name or tool.item,
+				"requested_description": tool.item_name or tool.item,
+				"qty": tool.quantity,
+				"uom": tool.uom or "Nos",
+				"schedule_date": doc.date_of_joining,
+			})
+		rfm.insert()
+		frappe.db.set_value("Onboard Employee", doc.name, "request_for_material", rfm.name)
+		rfm_name = rfm.name
+		frappe.msgprint(frappe._("Request for Material {0} raised for the tools on the ERF.").format(rfm.name), indicator="green")
+result["request_for_material"] = rfm_name or doc.request_for_material
+""",
 }
 
 
@@ -349,6 +383,51 @@ class TestCreateOnboardingRecordRules(FrappeTestCase):
 	def test_unknown_action_creates_nothing(self):
 		result = run("Create Onboarding Record", onboarding(), action="Something Else")
 		self.assertFalse(result["record_created"])
+
+
+class TestRaiseRFMFromOnboarding(FrappeTestCase):
+	TOOLS = [
+		frappe._dict(item="Laptop", item_name="Laptop", quantity=1, uom="Nos"),
+		frappe._dict(item="Phone", item_name=None, quantity=2, uom=None),
+	]
+
+	def raise_rfm(self, tools=None, **kw):
+		doc = onboarding(**kw)
+		rfm = MagicMock()
+		rfm.name = "RFM-TEST"
+		real_get_all = frappe.get_all
+
+		def get_all(doctype, *args, **kwargs):
+			return (tools or []) if doctype == "ERF Tool Request Item" else real_get_all(doctype, *args, **kwargs)
+
+		with patch("frappe.get_all", side_effect=get_all), patch("frappe.new_doc", return_value=rfm) as new_doc, \
+				patch("frappe.db.set_value") as set_value:
+			result = run("Raise RFM from Onboarding", doc)
+		return result, rfm, new_doc, set_value
+
+	def test_skipped_without_tools(self):
+		for kw in ({}, {"tools_needed_for_work": 1}, {"erf": "ERF-TEST"}, {"tools_needed_for_work": 1, "erf": "ERF-TEST", "request_for_material": "RFM-OLD"}):
+			result, _, new_doc, _ = self.raise_rfm(self.TOOLS, **kw)
+			new_doc.assert_not_called()
+		self.assertEqual(result["request_for_material"], "RFM-OLD")
+
+	def test_skipped_when_the_erf_lists_no_tools(self):
+		result, _, new_doc, _ = self.raise_rfm([], tools_needed_for_work=1, erf="ERF-TEST")
+		new_doc.assert_not_called()
+		self.assertIsNone(result["request_for_material"])
+
+	def test_one_row_per_tool_and_linked_back(self):
+		result, rfm, _, set_value = self.raise_rfm(self.TOOLS, tools_needed_for_work=1, erf="ERF-TEST", date_of_joining="2026-12-20")
+		self.assertEqual(rfm.type, "Onboarding")
+		self.assertEqual(rfm.erf, "ERF-TEST")
+		rows = [c.args[1] for c in rfm.append.call_args_list]
+		self.assertEqual([r["requested_item_name"] for r in rows], ["Laptop", "Phone"])
+		self.assertEqual([r["qty"] for r in rows], [1, 2])
+		self.assertEqual(rows[1]["uom"], "Nos")
+		self.assertEqual(rows[0]["schedule_date"], "2026-12-20")
+		rfm.insert.assert_called_once_with()
+		set_value.assert_called_once_with("Onboard Employee", "TEST-ONB", "request_for_material", "RFM-TEST")
+		self.assertEqual(result["request_for_material"], "RFM-TEST")
 
 
 class TestInsertHelpers(FrappeTestCase):
