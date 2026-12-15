@@ -3,11 +3,16 @@
 # For license information, please see license.txt
 
 from __future__ import unicode_literals
+import re
+
 import frappe
+from frappe import _
 from frappe.model.document import Document
 
 class CountryCallingCode(Document):
-	pass
+	def validate(self):
+		if not re.fullmatch(r"\+[0-9 ]+", self.country_code or ""):
+			frappe.throw(_("Country Code must start with + followed by digits."))
 
 def create_country_code():
 	list_of_country_code = [
