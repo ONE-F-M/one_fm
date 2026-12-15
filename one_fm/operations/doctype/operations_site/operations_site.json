@@ -6,46 +6,72 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
+  "workflow_state",
   "project",
-  "column_break_2",
+  "column_break_87539b",
   "status",
-  "section_break_4",
+  "section_break_be55e1",
   "site_name",
   "site_location",
   "dsot_approved",
-  "column_break_7",
+  "column_break_f757b2",
   "site_supervisor",
   "is_managed_by_helpdesk",
   "site_supervisor_name",
-  "multiple_location_details_section",
+  "operations_manager",
+  "section_break_3d9ad5",
   "operations_site_location",
-  "site_allowance_section",
+  "section_break_73ff13",
   "include_site_allowance",
   "allowance_amount",
-  "section_break_15",
+  "section_break_41155e",
   "transport_required",
-  "column_break_17",
+  "column_break_99428a",
   "rest_location",
-  "site_security_evaluation_section",
+  "section_break_5ad669",
   "entrance_and_exits",
   "reception",
   "number_of_floors",
-  "column_break_23",
+  "column_break_f1df82",
   "area",
   "neighbours",
   "camerascctvcontrol_room",
-  "poc_list_section",
+  "section_break_6c0e39",
   "contact_html",
   "poc",
   "changes_log"
  ],
  "fields": [
   {
-   "fieldname": "column_break_2",
+   "allow_on_submit": 1,
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Workflow State",
+   "no_copy": 1,
+   "options": "Workflow State"
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project"
+  },
+  {
+   "fieldname": "column_break_87539b",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "section_break_4",
+   "default": "Active",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Active\nInactive"
+  },
+  {
+   "fieldname": "section_break_be55e1",
    "fieldtype": "Section Break",
    "label": "Site Details"
   },
@@ -69,127 +95,12 @@
    "in_preview": 1,
    "in_standard_filter": 1,
    "label": "DSOT Approved",
-   "read_only_depends_on": "eval:!frappe.user.has_role('Projects Manager') && !frappe.user.has_role('Operations Manager')"
-  },
-  {
-   "fieldname": "column_break_7",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "project",
-   "fieldtype": "Link",
-   "label": "Project",
-   "options": "Project"
-  },
-  {
-   "fieldname": "section_break_15",
-   "fieldtype": "Section Break"
-  },
-  {
-   "fieldname": "transport_required",
-   "fieldtype": "Select",
-   "label": "Transport Required",
-   "options": "Yes\nNo"
-  },
-  {
-   "fieldname": "column_break_17",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "rest_location",
-   "fieldtype": "Select",
-   "label": "Rest Location",
-   "options": "Lockers\nRest Room\nBreak Room\nWater"
-  },
-  {
-   "collapsible": 1,
-   "fieldname": "site_security_evaluation_section",
-   "fieldtype": "Section Break",
-   "label": "Site Security Evaluation"
-  },
-  {
-   "fieldname": "entrance_and_exits",
-   "fieldtype": "Int",
-   "label": "Entrances & Exits"
-  },
-  {
-   "fieldname": "reception",
-   "fieldtype": "Data",
-   "label": "Reception"
-  },
-  {
-   "fieldname": "number_of_floors",
-   "fieldtype": "Int",
-   "label": "Number of Floors"
-  },
-  {
-   "fieldname": "column_break_23",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "area",
-   "fieldtype": "Data",
-   "label": "Area"
-  },
-  {
-   "fieldname": "neighbours",
-   "fieldtype": "Data",
-   "label": "Neighbours"
-  },
-  {
-   "fieldname": "camerascctvcontrol_room",
-   "fieldtype": "Data",
-   "label": "Cameras/CCTV/Control Room"
-  },
-  {
-   "fieldname": "poc_list_section",
-   "fieldtype": "Section Break",
-   "label": "POC List"
-  },
-  {
-   "fieldname": "poc",
-   "fieldtype": "Table",
-   "label": "POC",
-   "options": "POC"
-  },
-  {
-   "fieldname": "changes_log",
-   "fieldtype": "Table",
-   "hidden": 1,
-   "label": "Changes Log",
-   "options": "Operations Changes",
+   "read_only_depends_on": "eval:!frappe.user.has_role('Projects Manager') && !frappe.user.has_role('Operations Manager')",
    "read_only": 1
   },
   {
-   "fieldname": "contact_html",
-   "fieldtype": "HTML",
-   "label": "Contact Html"
-  },
-  {
-   "default": "0",
-   "fieldname": "include_site_allowance",
-   "fieldtype": "Check",
-   "label": "Include Site Allowance"
-  },
-  {
-   "depends_on": "eval:doc.include_site_allowance==\"1\";",
-   "fieldname": "allowance_amount",
-   "fieldtype": "Currency",
-   "label": "Allowance Amount"
-  },
-  {
-   "fieldname": "site_allowance_section",
-   "fieldtype": "Section Break",
-   "label": "Site Allowance"
-  },
-  {
-   "default": "Active",
-   "fieldname": "status",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Status",
-   "options": "Active\nInactive"
+   "fieldname": "column_break_f757b2",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "site_supervisor",
@@ -215,7 +126,14 @@
    "read_only": 1
   },
   {
-   "fieldname": "multiple_location_details_section",
+   "fieldname": "operations_manager",
+   "fieldtype": "Link",
+   "label": "Operations Manager",
+   "options": "User",
+   "is_system_generated": 1
+  },
+  {
+   "fieldname": "section_break_3d9ad5",
    "fieldtype": "Section Break",
    "label": "Multiple Location Details"
   },
@@ -224,6 +142,107 @@
    "fieldtype": "Table",
    "label": "Operations Site Location",
    "options": "Operations Site Location Items"
+  },
+  {
+   "fieldname": "section_break_73ff13",
+   "fieldtype": "Section Break",
+   "label": "Site Allowance"
+  },
+  {
+   "default": "0",
+   "fieldname": "include_site_allowance",
+   "fieldtype": "Check",
+   "label": "Include Site Allowance"
+  },
+  {
+   "depends_on": "eval:doc.include_site_allowance==\"1\";",
+   "fieldname": "allowance_amount",
+   "fieldtype": "Currency",
+   "label": "Allowance Amount"
+  },
+  {
+   "fieldname": "section_break_41155e",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "transport_required",
+   "fieldtype": "Select",
+   "label": "Transport Required",
+   "options": "Yes\nNo"
+  },
+  {
+   "fieldname": "column_break_99428a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rest_location",
+   "fieldtype": "Select",
+   "label": "Rest Location",
+   "options": "Lockers\nRest Room\nBreak Room\nWater"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_break_5ad669",
+   "fieldtype": "Section Break",
+   "label": "Site Security Evaluation"
+  },
+  {
+   "fieldname": "entrance_and_exits",
+   "fieldtype": "Int",
+   "label": "Entrances & Exits"
+  },
+  {
+   "fieldname": "reception",
+   "fieldtype": "Data",
+   "label": "Reception"
+  },
+  {
+   "fieldname": "number_of_floors",
+   "fieldtype": "Int",
+   "label": "Number of Floors"
+  },
+  {
+   "fieldname": "column_break_f1df82",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "area",
+   "fieldtype": "Data",
+   "label": "Area"
+  },
+  {
+   "fieldname": "neighbours",
+   "fieldtype": "Data",
+   "label": "Neighbours"
+  },
+  {
+   "fieldname": "camerascctvcontrol_room",
+   "fieldtype": "Data",
+   "label": "Cameras/CCTV/Control Room"
+  },
+  {
+   "fieldname": "section_break_6c0e39",
+   "fieldtype": "Section Break",
+   "label": "POC List"
+  },
+  {
+   "fieldname": "contact_html",
+   "fieldtype": "HTML",
+   "label": "Contact Html"
+  },
+  {
+   "fieldname": "poc",
+   "fieldtype": "Table",
+   "label": "POC",
+   "options": "POC"
+  },
+  {
+   "fieldname": "changes_log",
+   "fieldtype": "Table",
+   "hidden": 1,
+   "label": "Changes Log",
+   "options": "Operations Changes",
+   "read_only": 1
   }
  ],
  "links": [],
