@@ -7,6 +7,8 @@
  "engine": "InnoDB",
  "field_order": [
   "project",
+  "project_manager",
+  "project_manager_name",
   "column_break_2",
   "status",
   "section_break_4",
@@ -80,6 +82,24 @@
    "fieldtype": "Link",
    "label": "Project",
    "options": "Project"
+  },
+  {
+   "fetch_from": "project.project_manager",
+   "fieldname": "project_manager",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "in_standard_filter": 1,
+   "label": "Project Manager",
+   "options": "Employee",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "project_manager.employee_name",
+   "fieldname": "project_manager_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Project Manager Name",
+   "read_only": 1
   },
   {
    "fieldname": "section_break_15",
