@@ -19,6 +19,7 @@ from one_fm.custom.custom_field.customer import get_customer_custom_fields
 from one_fm.custom.custom_field.delivery_note_item import get_delivery_note_item_custom_fields
 from one_fm.custom.custom_field.department import get_department_custom_fields
 from one_fm.custom.custom_field.designation import get_designation_custom_fields
+from one_fm.custom.custom_field.appraisal import get_appraisal_custom_fields
 from one_fm.custom.custom_field.employee import get_employee_custom_fields
 from one_fm.custom.custom_field.employee_advance import get_employee_advance_custom_fields
 from one_fm.custom.custom_field.employee_checkin import get_employee_checkin_custom_fields
@@ -143,6 +144,7 @@ def get_custom_fields():
 	custom_fields.update(get_interview_round_custom_fields())
 	custom_fields.update(get_salary_slip_custom_fields())
 	custom_fields.update(get_designation_custom_fields())
+	custom_fields.update(get_appraisal_custom_fields())
 	custom_fields.update(get_help_article_custom_fields())
 	custom_fields.update(get_price_list_custom_fields())
 	custom_fields.update(get_stock_entry_custom_fields())
