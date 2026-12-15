@@ -69,14 +69,14 @@ def create_additional_repayment(parent_doc: str, date: str, repayment_account: s
             'posting_date': repayment_date,
             'payment_account': repayment_account,
             'applicant_type': 'Employee',
-            'is_additional_repayment': 1
+            'is_additional_repayment': 1,
+            'custom_source': 'Additional Repayment'
         })
         
         repayment_doc.flags.ignore_permissions = True
         repayment_doc.flags.ignore_mandatory = True
         
         repayment_doc.insert()
-        repayment_doc.submit()
         
         frappe.db.commit()
         

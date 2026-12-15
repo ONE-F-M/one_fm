@@ -138,6 +138,7 @@ doctype_js = {
     "Contact": "public/js/doctype_js/contact.js",
     "ToDo": "public/js/doctype_js/todo.js",
     "Loan": "public/js/doctype_js/loan.js",
+    "Loan Repayment": "public/js/doctype_js/loan_repayment.js",
     "Quality Feedback": "public/js/doctype_js/quality_feedback.js",
     "Quality Feedback Template": "public/js/doctype_js/quality_feedback_template.js",
     "Interview Round": "public/js/doctype_js/interview_round.js",
