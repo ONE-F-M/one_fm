@@ -763,3 +763,4 @@ one_fm.patches.v15_0.mark_deactivated_items #2026-12-14 Item Deactivation Lifecy
 one_fm.patches.v15_0.let_employees_cancel_own_leave #2026-12-13 Employee role may request a Leave Application cancel
 one_fm.patches.v15_0.index_leave_application_links #2026-12-13 index Leave Application links on Attendance and Shift Assignment
 one_fm.patches.v15_0.move_employee_uniform_workflow_to_processa #2026-12-14 the Employee Uniform Issue, Return and Cancellation maps run in Processa; the Frappe Workflow is removed
+one_fm.patches.v15_0.move_candidate_orientation_cancellation_to_processa #2026-12-15 Candidate Orientation Cancellation map cancels the record; Workflow off
