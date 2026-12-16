@@ -727,9 +727,6 @@ scheduler_events = {
 		"0 3 * * *": [ # WI-005236: 03:00, after the leave resumption job; clears rosters of Not Returned from Leave employees
 			'one_fm.overrides.employee.enqueue_clear_roster_for_non_returned_employees'
 		],
-		"30 4 * * *": [
-			'one_fm.operations.doctype.roster_client_day_off_checker.roster_client_day_off_checker.check_roster_client_day_off'
-		],
 		"15 6 * * *": [# Runs everyday at 6:15 am.
 			'one_fm.utils.send_gp_letter_attachment_reminder2',
 			'one_fm.utils.send_gp_letter_attachment_no_response',
