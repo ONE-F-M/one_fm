@@ -661,47 +661,236 @@ def leave_application_list(user):
 
 
 
-def leave_application_list_(user):
-	"""
-		Filter leave application list based on permision
-	"""
-	if frappe.session.user in ["Administrator"]:
-		return
+# ---------------------------------------------------------------------------
+# Employee record access (WI-005808)
+#
+# Visibility rules for Leave Application, Attendance Request and Shift Permission.
+# A user sees a record when: it is their own, it belongs to someone in their reporting
+# tree, on a site / Active shift / project they supervise, they are the named approver or
+# handler, the record is assigned to them, or they created it. Administrator, System Manager,
+# has_super_user_role and the Document Access Roles see everything.
+#
+# This lives here and not in a one_fm/permissions/ package because a package of that name
+# would shadow this module and break every one_fm.permissions.* hook path.
+# ---------------------------------------------------------------------------
 
-	if has_super_user_role(frappe.session.user):
-		return
+# Named approver / handler fields per doctype (rule 6). "employee" fields hold an Employee
+# id and are compared to the user's Employee; "user" fields hold a User id.
+EMPLOYEE_RECORD_APPROVER_FIELDS = {
+	"Leave Application": {"employee": [], "user": ["leave_approver", "reliever_user_id"]},
+	"Attendance Request": {"employee": ["approver"], "user": ["approver_user"]},
+	"Shift Permission": {"employee": ["shift_supervisor"], "user": ["approver_user_id"]},
+}
 
-	if not user: user = frappe.session.user
-	supervisors = []
-	
+
+def _employee_access_cache():
+	"""Per-request memo on frappe.local (not Redis) so hierarchy changes apply at once."""
+	cache = getattr(frappe.local, "employee_record_access_cache", None)
+	if cache is None:
+		cache = {}
+		frappe.local.employee_record_access_cache = cache
+	return cache
+
+
+def clear_employee_record_access_cache():
+	frappe.local.employee_record_access_cache = {}
+
+
+def _get_user_employee(user):
+	cache = _employee_access_cache()
+	key = ("employee", user)
+	if key not in cache:
+		cache[key] = frappe.db.get_value("Employee", {"user_id": user}, "name")
+	return cache[key]
+
+
+def get_reporting_subtree(employee):
+	"""
+		Return a list containing the given employee plus every direct and indirect
+		report, resolved by walking the `reports_to` field level by level.
+
+		This does not rely on the nested-set (lft/rgt) columns, which are not kept in
+		sync on this database. Cycles (e.g. an employee reporting to themselves) are
+		handled by only expanding employees we have not already seen.
+	"""
+	subtree = {employee}
+	frontier = [employee]
+
+	while frontier:
+		direct_reports = frappe.get_all(
+			"Employee",
+			filters={"reports_to": ["in", frontier]},
+			pluck="name",
+		)
+		frontier = [emp for emp in direct_reports if emp not in subtree]
+		subtree.update(frontier)
+
+	return list(subtree)
+
+
+def has_full_access(user=None):
+	"""True when the user is exempt from the employee record restriction."""
+	user = user or frappe.session.user
+
+	if user in ("Administrator", "administrator"):
+		return True
+
+	user_roles = frappe.get_roles(user)
+	if "System Manager" in user_roles:
+		return True
+
+	if has_super_user_role(user):
+		return True
+
+	document_access_roles = frappe.get_all(
+		"ONEFM Document Access Roles Detail",
+		filters={"parentfield": "document_access_roles"},
+		pluck="role",
+	)
+	return any(role in document_access_roles for role in user_roles)
+
+
+def get_visible_employees(user=None):
+	"""
+		Employees whose records the user may see (rules 1 to 5): themselves, their reporting
+		tree, staff on sites they supervise, staff on Active shifts they supervise and staff on
+		projects they manage. Empty when the user has no Employee.
+	"""
+	user = user or frappe.session.user
+	cache = _employee_access_cache()
+	key = ("visible", user)
+	if key in cache:
+		return cache[key]
+
+	employee = _get_user_employee(user)
+	if not employee:
+		cache[key] = []
+		return cache[key]
+
+	visible = set(get_reporting_subtree(employee))
+
+	sites = frappe.get_all("Operations Site", filters={"site_supervisor": employee}, pluck="name")
+	if sites:
+		visible.update(frappe.get_all("Employee", filters={"site": ["in", sites]}, pluck="name"))
+
+	shift_parents = frappe.get_all(
+		"Operations Shift Supervisor",
+		filters={"parenttype": "Operations Shift", "supervisor": employee},
+		parent_doctype="Operations Shift",
+		pluck="parent",
+	)
+	shifts = []
+	if shift_parents:
+		shifts = frappe.get_all(
+			"Operations Shift",
+			filters={"name": ["in", shift_parents], "status": "Active"},
+			pluck="name",
+		)
+	if shifts:
+		visible.update(frappe.get_all("Employee", filters={"shift": ["in", shifts]}, pluck="name"))
+
+	projects = frappe.get_all("Project", filters={"project_manager": employee}, pluck="name")
+	if projects:
+		visible.update(frappe.get_all("Employee", filters={"project": ["in", projects]}, pluck="name"))
+
+	cache[key] = sorted(visible)
+	return cache[key]
+
+
+def get_permission_query_conditions(user, doctype):
+	"""
+		SQL condition limiting a list query of `doctype` to the records the user may see.
+		Empty string means no restriction. Every value is escaped with frappe.db.escape.
+	"""
+	user = user or frappe.session.user
+	if has_full_access(user):
+		return ""
+
+	table = "`tab" + doctype + "`"
+	clauses = []
+
+	employee = _get_user_employee(user)
+	visible = get_visible_employees(user)
+	if visible:
+		clauses.append(
+			table + ".`employee` in (" + ", ".join(frappe.db.escape(emp) for emp in visible) + ")"
+		)
+
+	approver_fields = EMPLOYEE_RECORD_APPROVER_FIELDS.get(doctype, {})
+	if employee:
+		for fieldname in approver_fields.get("employee", []):
+			clauses.append(table + ".`" + fieldname + "` = " + frappe.db.escape(employee))
+	for fieldname in approver_fields.get("user", []):
+		clauses.append(table + ".`" + fieldname + "` = " + frappe.db.escape(user))
+
+	# Rule 7: the record is assigned to the user (_assign holds a JSON list of users)
+	clauses.append(table + ".`_assign` like " + frappe.db.escape('%"' + user + '"%'))
+
+	# Rule 8: the user created the record (keeps Shift Permission's if_owner access and
+	# records a supervisor entered on behalf of someone outside their tree)
+	clauses.append(table + ".`owner` = " + frappe.db.escape(user))
+
+	return "(" + " or ".join(clauses) + ")"
+
+
+def has_permission(doc, ptype=None, user=None):
+	"""
+		Document level counterpart of get_permission_query_conditions, so a restricted record
+		cannot be opened by URL. None defers to the framework (full access users and new docs).
+	"""
+	user = user or frappe.session.user
+	if has_full_access(user):
+		return None
+
+	if ptype == "create" or doc.is_new() or doc.get("__islocal"):
+		return None
+
+	# Rule 8: the user created the record
+	if doc.get("owner") == user:
+		return True
+
+	employee = _get_user_employee(user)
+	if doc.get("employee") and doc.get("employee") in get_visible_employees(user):
+		return True
+
+	approver_fields = EMPLOYEE_RECORD_APPROVER_FIELDS.get(doc.doctype, {})
+	if employee:
+		for fieldname in approver_fields.get("employee", []):
+			if doc.get(fieldname) == employee:
+				return True
+	for fieldname in approver_fields.get("user", []):
+		if doc.get(fieldname) == user:
+			return True
+
 	try:
-		supervisor = frappe.cache().get_value(frappe.session.user).employee
-		if frappe.get_single("ONEFM General Setting").extend_user_permissions:
-			supervisors=extend_user_permission(user)
-			if supervisors:
-				supervisors = [i for i in supervisors]
-		supervisors.append(supervisor)
-		roles = [i.role for i in frappe.db.sql("SELECT role FROM `tabONEFM Document Access Roles Detail` where parentfield = 'document_access_roles'", as_dict=1)]
-		has_roles = any([item in roles for item in frappe.get_roles(frappe.db.get_value('Employee', supervisor, 'user_id'))])
-		if has_roles:
-			return
-		return "(employee = '{supervisor}')".format(supervisor=supervisor) if len(supervisors) == 1\
-			else f"employee in {tuple(supervisors)}"
-	except AttributeError:
-		employee = frappe.get_value("Employee",{'user_id':frappe.session.user})
-		if employee:
-			if frappe.get_single("ONEFM General Setting").extend_user_permissions:
-				supervisors=extend_user_permission(user)
-				if supervisors:
-					supervisors = [i for i in supervisors]
-			supervisors.append(employee)
-			frappe.cache().set_value(frappe.session.user,frappe._dict({'employee':employee}))
-			roles = [i.role for i in frappe.db.sql("SELECT role FROM `tabONEFM Document Access Roles Detail` where parentfield = 'document_access_roles'    ", as_dict=1)]
-			has_roles = any([item in roles for item in frappe.get_roles(frappe.db.get_value('Employee', employee, 'user_id'))])
-			if has_roles:
-				return
-			return "(employee = '{employee}')".format(employee=employee) if len(supervisors) == 1\
-			else f"employee in {tuple(supervisors)}"
+		assigned = json.loads(doc.get("_assign") or "[]")
+	except (TypeError, ValueError):
+		assigned = []
+	return user in assigned
+
+
+def leave_application_query(user=None):
+	return get_permission_query_conditions(user, "Leave Application")
+
+
+def attendance_request_query(user=None):
+	return get_permission_query_conditions(user, "Attendance Request")
+
+
+def shift_permission_query(user=None):
+	return get_permission_query_conditions(user, "Shift Permission")
+
+
+def leave_application_has_permission(doc, ptype=None, user=None):
+	return has_permission(doc, ptype, user)
+
+
+def attendance_request_has_permission(doc, ptype=None, user=None):
+	return has_permission(doc, ptype, user)
+
+
+def shift_permission_has_permission(doc, ptype=None, user=None):
+	return has_permission(doc, ptype, user)
 
 
 
