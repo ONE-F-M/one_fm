@@ -42,16 +42,6 @@ frappe.ui.form.on("Employee Resignation Withdrawal", {
 				});
 		}
 
-		// Bring the standard workflow button to the front
-		setTimeout(() => {
-			if (frm.page.custom_buttons) {
-				let btn = frm.page.custom_buttons['Submit to Supervisor'];
-				if (btn) {
-					frm.page.change_custom_button_type('Submit to Supervisor', null, 'primary');
-				}
-			}
-		}, 200);
-
 		if (!frm.doc.__islocal && frm.doc.employee) {
 			frm.remove_custom_button(__('Employee Exit Tab'), __('Employee Profiles'));
 			frm.add_custom_button(__('Employee Exit Tab'), function() {
@@ -91,7 +81,11 @@ frappe.ui.form.on("Employee Resignation Withdrawal", {
 			frappe.db.get_value('Employee Resignation', frm.doc.employee_resignation, 'shift_working')
 			.then(r => {
 				let is_shift_worker = r.message ? cint(r.message.shift_working) : 0;
-				frm.set_value('is_corporate', is_shift_worker ? 0 : 1);
+				// Only on a new doc: setting it on every refresh dirties the form
+				// and hides the Processa buttons.
+				if (frm.is_new()) {
+					frm.set_value('is_corporate', is_shift_worker ? 0 : 1);
+				}
 				// Corporate hires have no Project Manager step -- their "Supervisor"
 				// is really their Line Manager, the sole final approver.
 				frm.set_df_property('supervisor', 'label', is_shift_worker ? __('Supervisor') : __('Line Manager'));
@@ -110,96 +104,5 @@ frappe.ui.form.on("Employee Resignation Withdrawal", {
 	        });
 	        frappe.validated = false;
 	    }
-	},
-
-	before_workflow_action: function(frm) {
-		if (!frm.doc.reason || !frm.doc.resignation_withdrawal_letter) {
-			frappe.msgprint({
-				title: __('Missing Elements'),
-				message: __('You must provide both a Reason and a Withdrawal Letter to formally proceed.'),
-				indicator: 'red'
-			});
-
-			// Absolute guarantee to unlock the Frappe UI freeze right after Promise rejection
-			setTimeout(() => {
-				frappe.dom.unfreeze();
-			}, 100);
-
-			return Promise.reject("Missing Elements");
-		}
-
-		// apply_workflow() reloads the document from the database before running
-		// the transition, so a reason that only exists on this form is thrown
-		// away and the server then refuses the rejection. Write the field on its
-		// own first, whether it was typed into the form or into the prompt below.
-		if (frm.selected_workflow_action === "Reject") {
-			if (frm.doc.reason_for_rejection) {
-				return persist_rejection_reason(frm, frm.doc.reason_for_rejection);
-			}
-
-			return new Promise((resolve, reject) => {
-				let submitted = false;
-				let dialog = new frappe.ui.Dialog({
-					title: __("Reject Withdrawal"),
-					fields: [{
-						fieldname: "reason_for_rejection",
-						fieldtype: "Small Text",
-						label: __("Reason for Rejection"),
-						reqd: 1
-					}],
-					primary_action_label: __("Reject"),
-					primary_action: (values) => {
-						submitted = true;
-						dialog.hide();
-						// Put the freeze back, so the framework's own unfreeze
-						// once the workflow call settles stays balanced.
-						frappe.dom.freeze();
-						persist_rejection_reason(frm, values.reason_for_rejection)
-							.then(resolve)
-							.catch(reject);
-					}
-				});
-				dialog.onhide = () => {
-					if (!submitted) {
-						// Already unfrozen below; nothing to release here.
-						reject("Rejection Cancelled");
-					}
-				};
-				// The workflow button freezes the page before calling us, and
-				// #freeze sits at z-index 1055 against the dialog's 1050 -- the
-				// prompt would render greyed out and swallow every click. Lift the
-				// freeze for as long as the dialog is open.
-				frappe.dom.unfreeze();
-				dialog.show();
-			});
-		}
 	}
 });
-
-// Store the Reason for Rejection by itself, then mirror it onto the open form so
-// the field reads back correctly once the transition completes. Resolves only on
-// a successful write -- letting a failed write through would land the approver on
-// the same "Please provide Reason for Rejection" error this exists to prevent.
-// Callers must hold the page freeze when they call this; the catch releases it.
-function persist_rejection_reason(frm, reason_for_rejection) {
-	return frappe
-		.xcall(
-			"one_fm.one_fm.doctype.employee_resignation_withdrawal.employee_resignation_withdrawal.set_rejection_reason",
-			{ name: frm.doc.name, reason_for_rejection: reason_for_rejection }
-		)
-		.then((result) => {
-			frm.doc.reason_for_rejection = reason_for_rejection;
-			// apply_workflow is handed this same doc and saves it without
-			// reloading, so it has to carry the timestamp the write just
-			// produced or the save is rejected as a conflict.
-			if (result && result.modified) {
-				frm.doc.modified = result.modified;
-			}
-		})
-		.catch((error) => {
-			// The framework only unfreezes once the workflow call itself settles,
-			// so a rejection here would otherwise leave the page locked.
-			frappe.dom.unfreeze();
-			throw error;
-		});
-}
