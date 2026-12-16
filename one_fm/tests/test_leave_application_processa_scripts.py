@@ -113,6 +113,10 @@ while day <= end:
 				"status": "Absent",
 			}).submit()
 	day = frappe.utils.add_days(day, 1)
+
+# Tell the employee in the mobile app that the leave was rejected.
+from one_fm.api.notification import create_mobile_notification_log
+create_mobile_notification_log("Leave Application Rejected | تم رفض طلب الإجازة", "Leave application {0} was rejected.".format(doc.name), frappe.db.get_value("Employee", doc.employee, "user_id"), doc)
 ''',
 	"Assign Accommodation Checkout": '''# Replaces the "Leave Application - Approved" Assignment Rule: ToDo for the GS employee of the
 # Annual Leave "Assigning GS Employee" Process Task while the employee is still checked in.
@@ -217,6 +221,10 @@ sendemail(sender=frappe.db.get_value("Email Account", {"default_outgoing": 1}, "
 	message=frappe.render_template("one_fm/templates/emails/leave_proposal_status.html", args),
 	subject="طلب الإجازة – اقتراح تعديل تواريخ الإجازة|Leave Application – Suggested Adjustment to Leave Dates",
 	delayed=False, is_scheduler_email=False, is_external_mail=True)
+
+# Tell the employee in the mobile app that new dates were proposed.
+from one_fm.api.notification import create_mobile_notification_log
+create_mobile_notification_log("New dates proposed for your leave | تم اقتراح تواريخ جديدة لإجازتك", "Leave application {0}: the approver proposed {1} to {2}.".format(doc.name, doc.custom_propose_from_date, doc.custom_propose_to_date), frappe.db.get_value("Employee", doc.employee, "user_id"), doc)
 ''',
 	"Notify Leave Approver": '''# Entering Pending Approver: details email to the employee, approval request to the leave approver.
 from one_fm.processor import sendemail
@@ -402,7 +410,8 @@ class TestLeaveScriptBehaviour(FrappeTestCase):
 
 		with patch("frappe.get_all", return_value=["ATT-1"]), \
 			patch("frappe.db.exists", side_effect=lambda dt, f: f["attendance_date"] == day_with_attendance), \
-			patch("frappe.db.set_value") as set_value, patch("frappe.get_doc") as get_doc:
+			patch("frappe.db.set_value") as set_value, patch("frappe.get_doc") as get_doc, \
+			patch("one_fm.api.notification.create_mobile_notification_log"):
 			run_script("Apply Rejected Leave Updates", doc)
 
 		set_value.assert_called_once_with("Attendance", "ATT-1", {"status": "Absent", "comment": "Leave Appication LA-1 Rejected"})
@@ -411,6 +420,45 @@ class TestLeaveScriptBehaviour(FrappeTestCase):
 		self.assertEqual(get_doc.call_args[0][0]["attendance_date"], frappe.utils.add_days(today, -1))
 		self.assertEqual(get_doc.call_args[0][0]["status"], "Absent")
 		get_doc.return_value.submit.assert_called_once()
+
+	def test_rejected_leave_notifies_employee(self):
+		today = frappe.utils.getdate()
+		# future dates: no Attendance is created, only the mobile notification
+		doc = FakeDoc(name="LA-1", employee="EMP-1", from_date=frappe.utils.add_days(today, 1), to_date=frappe.utils.add_days(today, 2))
+
+		def fake_get_value(doctype, name, field=None, *args, **kwargs):
+			return "emp@test" if (doctype == "Employee" and field == "user_id") else None
+
+		with patch("frappe.db.get_value", side_effect=fake_get_value), \
+			patch("frappe.get_doc") as get_doc, \
+			patch("one_fm.api.notification.create_mobile_notification_log") as notify:
+			run_script("Apply Rejected Leave Updates", doc)
+
+		get_doc.assert_not_called()
+		notify.assert_called_once()
+		self.assertEqual(notify.call_args[0][2], "emp@test")
+		self.assertIs(notify.call_args[0][3], doc)
+
+	def test_proposed_dates_notifies_employee(self):
+		doc = FakeDoc(
+			name="LA-1", employee="EMP-1", employee_name="Emp", leave_type="Annual Leave",
+			from_date="2026-12-01", to_date="2026-12-05", total_leave_days=5,
+			custom_propose_from_date="2026-12-08", custom_propose_to_date="2026-12-12",
+			custom_total_propose_leave_days=5, workflow_state="New Dates Proposed", posting_date="2026-11-20", doctype="Leave Application",
+		)
+
+		def fake_get_value(doctype, name, field=None, *args, **kwargs):
+			return "emp@test" if (doctype == "Employee" and field == "user_id") else None
+
+		with patch("frappe.db.get_value", side_effect=fake_get_value), \
+			patch("one_fm.processor.sendemail") as sendemail, patch("frappe.render_template"), \
+			patch("one_fm.api.notification.create_mobile_notification_log") as notify:
+			run_script("Notify Employee Of Proposed Dates", doc)
+
+		sendemail.assert_called_once()
+		notify.assert_called_once()
+		self.assertEqual(notify.call_args[0][2], "emp@test")
+		self.assertIs(notify.call_args[0][3], doc)
 
 	def test_approved_leave_updates(self):
 		today = frappe.utils.getdate()

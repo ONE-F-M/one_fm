@@ -285,7 +285,7 @@ def send_shift_permission_push(employee, title, body, shift_permission):
 	"""Background job: deliver one Shift Permission push that opens the request when tapped.
 	Failures are logged, not raised."""
 	try:
-		send_push_notification(employee, title, body, data={"url": f"/shift-permission/{shift_permission}"})
+		send_push_notification(employee, title, body, data={"url": f"/app/shift-permission/{shift_permission}"})
 	except Exception:
 		frappe.log_error(title="Shift Permission Push", message=frappe.get_traceback())
 

@@ -1,6 +1,7 @@
 frappe.ready(() => {
     const container = document.getElementById('quality-feedback-container');
     const docname = container.getAttribute('data-docname');
+    const magicLink = container.getAttribute('data-magic-link') || '';
     
     let selectedLanguage = 'en'; // Default to English
     let selectedLanguageName = 'English';
@@ -211,6 +212,7 @@ frappe.ready(() => {
             method: 'one_fm.templates.pages.quality_feedback.get_feedback_data',
             args: {
                 docname: docname,
+                magic_link: magicLink,
                 target_language: selectedLanguage
             },
             callback: (r) => {
@@ -805,7 +807,7 @@ frappe.ready(() => {
     function submitFeedbackData(formData, stopSubmitLoader, submitBtn, originalButtonText, responseDiv) {
         frappe.call({
             method: 'one_fm.templates.pages.quality_feedback.submit_feedback',
-            args: formData,
+            args: Object.assign({}, formData, { magic_link: magicLink }),
             callback: (r) => {
                 if (stopSubmitLoader) stopSubmitLoader();
                 

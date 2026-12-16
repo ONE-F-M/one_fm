@@ -42,6 +42,7 @@
   "second_name_arabic",
   "third_name_arabic",
   "last_name_arabic",
+  "centralized_number",
   "moi_reference_number",
   "column_break_18",
   "employee_id",
@@ -134,7 +135,8 @@
    "allow_on_submit": 1,
    "fieldname": "upload_appointment_form",
    "fieldtype": "Attach",
-   "label": "Upload Appointment Form"
+   "label": "Upload Appointment Form",
+   "mandatory_depends_on": "eval: doc.workflow_state && doc.workflow_state != \"Draft\""
   },
   {
    "fieldname": "supervisor_section",
@@ -297,6 +299,14 @@
    "read_only": 1
   },
   {
+   "fetch_from": "employee.one_fm_centralized_number",
+   "fieldname": "centralized_number",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Centralized Number",
+   "read_only": 1
+  },
+  {
    "fieldname": "moi_reference_number",
    "fieldtype": "Data",
    "label": "MOI Reference Number",
@@ -385,6 +395,7 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]",
    "options": "Bank Account"
   },
   {
@@ -439,7 +450,7 @@
  "grid_page_length": 50,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-11 12:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Medical Appointment",

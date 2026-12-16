@@ -2,6 +2,14 @@ def get_item_custom_fields():
     return {
         "Item": [
             {
+                "label": "Workflow State",
+                "fieldname": "workflow_state",
+                "fieldtype": "Link",
+                "options": "Workflow State",
+                "hidden": 1,
+                "no_copy": 1
+            },
+            {
                 "fieldname": "hub_sync_id",
                 "fieldtype": "Data",
                 "insert_after": "workflow_state",
@@ -277,6 +285,15 @@ def get_item_custom_fields():
                 "fieldtype": "Check",
                 "read_only": 1,
                 "hidden": 1
+            },
+            {
+                "label": "Deactivation Recorded",
+                "fieldname": "deactivation_recorded",
+                "insert_after": "change_request",
+                "fieldtype": "Check",
+                "read_only": 1,
+                "hidden": 1,
+                "no_copy": 1
             }
         ]
     }

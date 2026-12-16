@@ -277,6 +277,7 @@ doc_events = {
 		"on_update": [
 			"one_fm.grd.doctype.pam_license_details.pam_license_details.update_counts_from_employee",
 			"one_fm.grd.employee_sync.sync_to_sub_documents",
+			"one_fm.face_data_retention.enqueue_on_left",
 		]
 	},
 	"Visa Request": {
@@ -625,10 +626,21 @@ override_doctype_class = {
 }
 
 
+# Log Settings
+# ------------
+# Log Settings deletes rows of these doctypes older than N days, daily,
+# through the doctype's own clear_old_logs.
+default_log_clearing_doctypes = {
+	"Checkin Radius Log": 30,
+}
+
 # Scheduled Tasks
 # ---------------
 
 scheduler_events = {
+	"daily_long": [
+		"one_fm.face_data_retention.retry_pending",
+	],
 	"daily": [
 		'one_fm.utils.pam_salary_certificate_expiry_date',
 		'one_fm.utils.pam_authorized_signatory',
@@ -638,17 +650,12 @@ scheduler_events = {
 		'one_fm.one_fm.doctype.indemnity_allocation.indemnity_allocation.daily_indemnity_allocation_builder',
 		'one_fm.one_fm.doctype.indemnity_allocation.indemnity_allocation.allocate_daily_indemnity',
 		'one_fm.hiring.utils.notify_finance_job_offer_salary_advance',
-		'one_fm.uniform_management.doctype.employee_uniform.employee_uniform.notify_gsd_and_employee_before_uniform_expiry',
 		'one_fm.one_fm.depreciation_custom.post_depreciation_entries',
-		'one_fm.operations.doctype.contracts.contracts.auto_renew_contracts',
 		'one_fm.hiring.utils.update_leave_policy_assignments_expires_today',
 		'one_fm.tasks.execute.daily',
 		"one_fm.one_fm.doctype.candidate_country_process.candidate_country_process.refresh_open_ccp_live_plans",
 		"one_fm.one_fm.utils.attach_abbreviation_to_roles",
   		"one_fm.api.v2.zenquotes.set_cached_quote",
-		"one_fm.operations.doctype.contracts.contracts.send_contract_reminders",
-		"one_fm.operations.doctype.contracts.contracts.renew_contracts_by_termination_date",
-		"one_fm.operations.doctype.contracts.contracts.auto_deactivate_contracts",
         "one_fm.developer.doctype.bug_buster.bug_buster.roster_bug_buster",
         'one_fm.utils.send_pending_alm_checkout_notifications',
         'one_fm.utils.send_pending_alm_checkin_notifications',
@@ -657,10 +664,7 @@ scheduler_events = {
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_day_process_task',
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_last_day_process_task',
 		'one_fm.fleet_management.vehicle_branding_expiry.notify_vehicle_branding_expiry',
-		'one_fm.one_fm.doctype.employee_resignation.employee_resignation.hand_over_in_process_approvals',
-		# WI-002431: raise a cancellation for every visa that has reached its expiry.
-		'one_fm.visa_management.doctype.visa_cancellation_request.visa_cancellation_request.cancel_expired_visas',
-		# WI-005234: yesterday's relay-drop emails, recovered vs still failed.
+		# Yesterday's relay-drop emails, recovered vs still failed.
 		'one_fm.events.email_queue.report_relay_dropped_emails',
 	],
 	"hourly": [
@@ -722,9 +726,6 @@ scheduler_events = {
 		],
 		"0 3 * * *": [ # WI-005236: 03:00, after the leave resumption job; clears rosters of Not Returned from Leave employees
 			'one_fm.overrides.employee.enqueue_clear_roster_for_non_returned_employees'
-		],
-		"30 4 * * *": [
-			'one_fm.operations.doctype.roster_client_day_off_checker.roster_client_day_off_checker.check_roster_client_day_off'
 		],
 		"15 6 * * *": [# Runs everyday at 6:15 am.
 			'one_fm.utils.send_gp_letter_attachment_reminder2',
@@ -965,7 +966,6 @@ jenv = {
 after_migrate = [
     "one_fm.after_migrate.execute.replace_send_birthday_reminder",
     "one_fm.after_migrate.execute.replace_send_anniversary_reminder",
-    "one_fm.after_migrate.execute.disable_workflow_emails",
     "one_fm.after_migrate.execute.comment_process_expired_allocation_in_hrms",
     "one_fm.after_migrate.execute.replace_prompt_message_in_goal",
     "one_fm.after_migrate.execute.update_all_ticket_features",

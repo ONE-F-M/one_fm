@@ -1,11 +1,26 @@
 from __future__ import unicode_literals
-import frappe, json, os
+import frappe, json
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import get_url, getdate, today, formatdate
 from one_fm.one_fm.doctype.magic_link.magic_link import authorize_magic_link as authenticate_magic_link
-from one_fm.overrides.workflow import apply_workflow_ignore_permissions
-from one_fm.utils import expire_magic_link, translate_words
+from one_fm.utils import translate_words
+
+
+def check_magic_link(magic_link, docname):
+    """
+    The link must be a live Quality Feedback magic link for this very document.
+    """
+    if not magic_link:
+        frappe.throw(_("Magic Link is required to access this page."), frappe.PermissionError)
+
+    # authorize_magic_link refuses an unknown or expired link; it does not check what the link is for.
+    magic_link_name = authenticate_magic_link(magic_link, 'Quality Feedback', 'Quality Feedback')
+    reference = magic_link_name and frappe.db.get_value(
+        'Magic Link', magic_link_name, ['reference_doctype', 'reference_docname', 'link_for'], as_dict=True
+    )
+    if not reference or (reference.reference_doctype, reference.reference_docname, reference.link_for) != ('Quality Feedback', docname, 'Quality Feedback'):
+        frappe.throw(_("This link does not belong to this Quality Feedback."), frappe.PermissionError)
 
 def get_context(context):
     """
@@ -22,14 +37,17 @@ def get_context(context):
     # Authenticate Magic Link
     magic_link = authenticate_magic_link(provided_magic_link, 'Quality Feedback', 'Quality Feedback')
     if magic_link:
+        context.magic_link = provided_magic_link
         context.docname = frappe.db.get_value('Magic Link', magic_link, 'reference_docname')
 
 @frappe.whitelist(allow_guest=True)
-def get_feedback_data(docname, target_language='en'):
+def get_feedback_data(docname, magic_link, target_language='en'):
     """
     Get feedback data for rendering the form.
     Returns employee details, questions, and related information.
     """
+    check_magic_link(magic_link, docname)
+
     try:
         doc = frappe.get_doc('Quality Feedback', docname)
         
@@ -98,11 +116,13 @@ def get_feedback_data(docname, target_language='en'):
         return None
 
 @frappe.whitelist(allow_guest=True)
-def submit_feedback(docname, ratings=None, noticed_damage=None, damage_description=None, feedback_text=None, damage_attachment_url=None, damage_attachment_name=None):
+def submit_feedback(docname, magic_link, ratings=None, noticed_damage=None, damage_description=None, feedback_text=None, damage_attachment_url=None, damage_attachment_name=None):
     """
     Submit feedback for a given Quality Feedback document.
     Accepts ratings array, damage information, feedback text, and damage attachment.
     """
+    check_magic_link(magic_link, docname)
+
     try:
         doc = frappe.get_doc('Quality Feedback', docname)
         
@@ -185,69 +205,14 @@ def submit_feedback(docname, ratings=None, noticed_damage=None, damage_descripti
                     file_doc.attached_to_field = 'custom_damage_attachment'
                     file_doc.save(ignore_permissions=True)
         
-        if damage_attachment_url:
-            rename_damage_attachment(doc, damage_attachment_url)
-
         doc.save(ignore_permissions=True)
         frappe.db.commit()
-        apply_workflow_ignore_permissions(doc, "Submit")
-        expire_magic_link('Quality Feedback', docname, 'Quality Feedback')
-        
+
         return {'success': True, 'message': _('Feedback submitted successfully.')}
     except Exception as e:
         frappe.log_error(message=frappe.get_traceback(), title='Quality Feedback Submission Failed')
         return {'success': False, 'message': _('An error occurred while submitting feedback.')}
 
-
-def rename_damage_attachment(doc, damage_attachment_url):
-    if not damage_attachment_url:
-        return
-    
-    try:
-        file_doc_name = frappe.db.get_value('File', {'file_url': damage_attachment_url}, 'name')
-        if not file_doc_name:
-            return
-        
-        file_doc = frappe.get_doc('File', file_doc_name)
-        
-        employee_id = getattr(doc, "custom_employee", None)
-        template_name = getattr(doc, "template", None)
-        if not employee_id or not template_name:
-            frappe.log_error(title="Missing custom_employee or template in doc for file rename.", message="File Rename Failed")
-            return
-        clean_template = template_name.replace(' ', '_').replace('/', '_').replace('\\', '_')
-        
-        file_ext = os.path.splitext(file_doc.file_name)[1]
-        
-        counter = 1
-        new_file_name = f"{employee_id}_{clean_template}_{counter:03d}{file_ext}"
-        
-        while frappe.db.exists('File', {'file_name': new_file_name, 'name': ['!=', file_doc.name]}):
-            counter += 1
-            new_file_name = f"{employee_id}_{clean_template}_{counter:03d}{file_ext}"
-        
-        file_doc.file_name = new_file_name
-        file_doc.save(ignore_permissions=True)
-        
-    except Exception as e:
-        frappe.log_error(message=f"{frappe.get_traceback()}\nException: {str(e)}", title='File Rename Failed')
-
-
-
-@frappe.whitelist(allow_guest=True)
-def translate_text(text, target_language='en'):
-    """
-    Translate text using Google Translate.
-    """
-    try:
-        if not text or target_language == 'en':
-            return text
-        
-        translated = translate_words(text, target_language)
-        return translated
-    except Exception as e:
-        frappe.log_error(message=frappe.get_traceback(), title='Translation Failed')
-        return text  # Return original text if translation fails
 
 @frappe.whitelist(allow_guest=True)
 def get_all_languages():

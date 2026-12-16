@@ -75,6 +75,7 @@
   {
    "fieldname": "site_supervisor",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "label": "Site Supervisor",
    "options": "Employee",
    "read_only": 1
@@ -114,6 +115,7 @@
   {
    "fieldname": "project_manager",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "label": "Project Manager",
    "options": "Employee",
    "read_only": 1
@@ -157,6 +159,16 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Site Supervisor",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Project Manager",
    "write": 1
   }
  ],

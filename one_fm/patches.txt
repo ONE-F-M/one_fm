@@ -160,9 +160,7 @@ one_fm.patches.v15_0.update_rfm_from_pr
 one_fm.patches.v15_0.add_update_workflow #2026-01-05
 one_fm.patches.v15_0.update_hd_ticket_bug_buster_assignment
 one_fm.patches.v15_0.update_timesheet_records
-one_fm.patches.v15_0.update_item_workflow_state #2025-11-10
 one_fm.patches.v15_0.update_project_details
-one_fm.patches.v15_0.add_employee_uniform_workflow
 one_fm.patches.v15_0.update_rfp_records
 one_fm.patches.v15_0.update_purchase_order_property_setter
 one_fm.patches.v15_0.rename_moi_residency_jawazath
@@ -193,7 +191,6 @@ one_fm.patches.v15_0.add_assignment_rule_action_medical_appointment_pro # rerun
 one_fm.patches.v15_0.add_workflow_medical_appointment # rerun
 one_fm.patches.v15_0.create_medical_appointment_supervisor_notification
 #one_fm.patches.v15_0.update_employee_and_user_references
-one_fm.patches.v15_0.update_item_workflow #2025-11-25
 one_fm.patches.v15_0.mark_present_attendance_check
 one_fm.patches.v15_0.update_shift_request_doctype
 one_fm.patches.v15_0.update_rfp_assignment_rule_for_purchase_officer
@@ -295,7 +292,6 @@ one_fm.patches.v15_0.add_transit_warehouse_type #WI-000447
 one_fm.patches.v15_0.drop_empty_orphan_employee_columns #2026-09-26 WI-002745
 one_fm.patches.v15_0.drop_absence_case_workflow_state_custom_field #2026-10-05 WI-003076
 one_fm.patches.v15_0.drop_temporary_deployment_workflow_state_custom_field
-one_fm.patches.v15_0.remove_resignation_request_relieving_date_change
 one_fm.patches.v15_0.rename_attendance_amendment_to_attendance_approval
 one_fm.patches.v15_0.set_ccp_arriving_for_submitted_arrivals #2026-10-19
 one_fm.patches.v15_0.fill_ccp_created_visa_request_drafts #2026-10-20
@@ -345,12 +341,7 @@ one_fm.patches.v15_0.rename_accommodation_hierarchy #1-2
 one_fm.patches.v15_0.add_hd_ticket_doctype_related_fields #2
 one_fm.patches.v15_0.populate_site_transport_stop_location_name
 one_fm.patches.v15_0.delete_attendance_checks_mar18_2026 #2
-one_fm.patches.v15_0.add_assignment_rule_employee_resignation_withdrawal
 one_fm.patches.v15_0.add_process_task_employee_resignation_withdrawal_approval
-one_fm.patches.v15_0.add_workflow_employee_resignation
-one_fm.patches.v15_0.add_assignment_rule_employee_resignation_pending_supervisor
-one_fm.patches.v15_0.add_assignment_rule_employee_resignation_pending_operations_manager
-one_fm.patches.v15_0.add_workflow_resignation_withdrawal
 one_fm.patches.v15_0.update_client_event_workflow_state
 one_fm.patches.v15_0.add_contract_notification_recipients #1
 one_fm.patches.v15_0.populate_expected_arrival_time_at_site
@@ -435,7 +426,6 @@ one_fm.patches.v15_0.update_bank_account_workflow #2026-11-04 onboarding officer
 
 
 
-one_fm.patches.v15_0.resync_resignation_workflow_draft_state #2026-07-07
 one_fm.patches.v15_0.mark_draft_pmr_as_completed #2026-07-07
 one_fm.patches.v15_0.backfill_checkin_geolocation_from_device_id #2026-07-12
 one_fm.patches.v15_0.normalize_user_mobile_country_code #2026-07-13
@@ -523,10 +513,7 @@ one_fm.patches.v15_0.drop_resignation_step_remarks_table #2026-08-04
 one_fm.patches.v15_0.fix_resignation_t4_shift_category #2026-08-04
 one_fm.patches.v15_0.remove_stale_resignation_property_setters #2026-08-05
 one_fm.patches.v15_0.add_resignation_v2_assignment_rules #2026-08-05
-one_fm.patches.v15_0.rename_resignation_withdrawal_forward_to_approve #2026-08-05
-one_fm.patches.v15_0.update_resignation_date_adjustment_workflow_and_rules #2026-08-05
 one_fm.patches.v15_0.rename_cleaning_head_supervisor_to_janitorial #2026-08-05
-one_fm.patches.v15_0.add_draft_state_to_withdrawal_and_date_adjustment #2026-08-05
 one_fm.patches.v15_0.grant_hr_and_recruiter_full_resignation_access #2026-08-05
 one_fm.patches.v15_0.update_work_permit_previous_company_workflow #2026-08-07 WI-001974
 one_fm.patches.v15_0.update_work_permit_pam_rejection #2026-08-07 WI-001827
@@ -622,6 +609,7 @@ one_fm.patches.v15_0.add_employee_occupational_sector #2026-09-27b WI-002745
 one_fm.patches.v15_0.backfill_employee_occupational_sector #2026-09-27b WI-002745
 one_fm.patches.v15_0.seed_quota_types #2026-09-23 WI-002775
 one_fm.patches.v15_0.recount_pam_licences_by_file_link #2026-10-27 WI-003407 count Pending By MOI onward
+one_fm.patches.v15_0.retire_employee_resignation_withdrawal_workflow #2026-12-03
 one_fm.patches.v15_0.remove_client_interview_shortlist_assignment_rules #2026-10-05 WI-003086
 one_fm.patches.v15_0.remove_absence_case_hr_officer_assignment_rule #2026-10-05 WI-003076
 one_fm.patches.v15_0.remove_accommodation_leave_movement_assignment_rules #2026-10-05 WI-002762
@@ -755,6 +743,8 @@ one_fm.patches.v15_0.move_loan_disbursement_assignment_to_processa
 one_fm.patches.v15_0.move_loan_booking_assignment_to_processa
 one_fm.patches.v15_0.move_loan_application_lifecycle_to_processa
 one_fm.patches.v15_0.move_roster_client_day_off_checker_assignment_to_processa
+one_fm.patches.v15_0.retire_resignation_date_adjustment_workflow #2026-12-04
+one_fm.patches.v15_0.move_employee_resignation_lifecycle_to_processa
 one_fm.patches.v15_0.move_bank_account_lifecycle_to_processa
 one_fm.patches.v15_0.move_duty_commencement_lifecycle_to_processa
 one_fm.patches.v15_0.deactivate_employee_id_workflow_add_legal_user_perm
@@ -769,9 +759,26 @@ one_fm.patches.v15_0.delete_job_opening_client_script
 one_fm.patches.v15_0.move_roster_post_actions_to_processa
 one_fm.patches.v15_0.add_todo_allocated_to_date_index
 one_fm.patches.v15_0.remove_employee_daily_action_custom_fields
+one_fm.patches.v15_0.remove_contract_compliance_checker_generator #2026-12-09 the daily checker is generated by the Processa map Initiate Contract Compliance Checker Scheduler - v1
+one_fm.patches.v15_0.move_roster_day_off_checker_assignment_to_processa
+one_fm.patches.v15_0.move_post_scheduler_checker_assignment_to_processa
+one_fm.patches.v15_0.move_item_lifecycle_to_processa
+one_fm.patches.v15_0.move_contracts_lifecycle_to_processa
+one_fm.patches.v15_0.create_termination_workflow_states #2026-12-09 states the Termination process sets
+one_fm.patches.v15_0.move_arrival_and_deployment_to_processa #2026-12-10 Arrival and Deployment Lifecycle map moves the record; Workflow off, workflow_state defaults to Draft
+one_fm.patches.v15_0.set_pending_default_shift_checker_workflow_state #2026-12-10 WI-005356 old Pending checkers get Pending so a migration finds them
+one_fm.patches.v15_0.move_preparation_scheduler_to_processa #2026-12-12 the monthly Preparation batch is made by a Processa timer; the old Process Task and Scheduled Job Type are turned off
+one_fm.patches.v15_0.move_quality_feedback_lifecycle_to_processa #2026-12-12 Quality Feedback Lifecycle map; Workflow off, reminder job retired
+one_fm.patches.v15_0.move_asset_repair_lifecycle_to_processa #2026-12-12 Asset Maintenance Request map drives Asset Repair; Workflow and rules off, Employee creates
+one_fm.patches.v15_0.move_asset_movement_lifecycle_to_processa #2026-12-13 Asset Issue Lifecycle map drives Asset Movement; Workflow and assignment rule off
+one_fm.patches.v15_0.add_rl_payment_reconciliation_client_scripts #2026-12-13 RL Payment Reconciliation form scripts from BA
+one_fm.patches.v15_0.clear_item_change_requests #2026-12-13 Item Amendment Lifecycle map starts on change_request; old flags cleared
+one_fm.patches.v15_0.mark_deactivated_items #2026-12-14 Item Deactivation Lifecycle map starts on deactivation_recorded; already disabled Approved Items flagged
+one_fm.patches.v15_0.let_employees_cancel_own_leave #2026-12-13 Employee role may request a Leave Application cancel
+one_fm.patches.v15_0.index_leave_application_links #2026-12-13 index Leave Application links on Attendance and Shift Assignment
+one_fm.patches.v15_0.move_employee_uniform_workflow_to_processa #2026-12-14 the Employee Uniform Issue, Return and Cancellation maps run in Processa; the Frappe Workflow is removed
 one_fm.patches.v15_0.repair_missing_leave_attendance #2026-12-06 WI-005237 approved leaves over 20 days that never got Attendance
 one_fm.patches.v15_0.repair_hd_ticket_description_cid_images #2026-12-07 WI-005259 email inline images broken on the edit ticket page
 one_fm.patches.v15_0.reset_pmr_pr01270_to_in_process #2026-12-08 HD-1958022 WI-005331 unlink HR-EMP-04670/04671 from PR01270 and reopen it from Completed to In Process
 one_fm.patches.v15_0.set_missing_task_type_for_hd_1967698 #2026-12-09 WI-005332 raiser's ToDos blocked by Tasks with no type
-one_fm.patches.v15_0.set_pending_default_shift_checker_workflow_state #2026-12-10 WI-005356 old Pending checkers get Pending so a migration finds them
 one_fm.patches.v15_0.backfill_operations_site_project_manager #2026-12-15 WI-005674 HD-1973289 fill Operations Site project manager from its Project

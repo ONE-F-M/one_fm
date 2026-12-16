@@ -14,9 +14,6 @@ def create_assignment_rules():
 	create_assignment_rule(get_assignment_rule_json_file("career_history.json"))
 	create_assignment_rule(get_assignment_rule_json_file("hd_ticket_process_owner.json"))
 	create_assignment_rule(get_assignment_rule_json_file("hd_ticket_bug_buster.json"))
-	create_assignment_rule(get_assignment_rule_json_file("post_schedule_checker_project_manager.json"))
-	create_assignment_rule(get_assignment_rule_json_file("roster_day_off_checker_project_manager.json"))
-	create_assignment_rule(get_assignment_rule_json_file("roster_day_off_checker_site_supervisor.json"))
 	create_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval_project_manager.json"))
 	create_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval_reports_to.json"))
 	create_assignment_rule(get_assignment_rule_json_file("assigning_operations_manager_for_approval_client_event.json"))
@@ -55,7 +52,6 @@ def create_assignment_rules():
 	create_assignment_rule(get_assignment_rule_json_file("grd_operator_visa_request.json"))
 	create_assignment_rule(get_assignment_rule_json_file("recruiter_visa_request.json"))
 	create_assignment_rule(get_assignment_rule_json_file("grd_manager_visa_request.json"))
-	create_assignment_rule(get_assignment_rule_json_file("asset_movement_employee.json"))
 
 def delete_assignment_rules():
 	delete_assignment_rule(get_assignment_rule_json_file("shift_permission_approver.json"))
@@ -67,9 +63,6 @@ def delete_assignment_rules():
 	delete_assignment_rule(get_assignment_rule_json_file("career_history.json"))
 	delete_assignment_rule(get_assignment_rule_json_file("hd_ticket_process_owner.json"))
 	delete_assignment_rule(get_assignment_rule_json_file("hd_ticket_bug_buster.json"))
-	delete_assignment_rule(get_assignment_rule_json_file("post_schedule_checker_project_manager.json"))
-	delete_assignment_rule(get_assignment_rule_json_file("roster_day_off_checker_project_manager.json"))
-	delete_assignment_rule(get_assignment_rule_json_file("roster_day_off_checker_site_supervisor.json"))
 	delete_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval_project_manager.json"))
 	delete_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval_reports_to.json"))
 	delete_assignment_rule(get_assignment_rule_json_file("erf.json"))

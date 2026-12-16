@@ -259,7 +259,8 @@ def get_shift_assignment_custom_fields():
                 "label": "Leave Application",
                 "insert_after": "custom_is_annual_leave_reliever",
                 "options": "Leave Application",
-                "read_only": 1
+                "read_only": 1,
+                "search_index": 1
             },
         ]
     }

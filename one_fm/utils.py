@@ -1228,7 +1228,6 @@ def before_insert_item(doc, method):
     if not doc.item_code and doc.item_id:
         doc.item_code = get_item_code(doc.subitem_group, doc.item_group, doc.item_id)
 
-@frappe.whitelist()
 def validate_item(doc, method):
     final_description = doc.description
     if not doc.item_barcode:
@@ -1240,18 +1239,6 @@ def validate_item(doc, method):
         doc.is_stock_item = 0
 
     doc.description = final_description
-    doc.change_request = False
-    item_approval_workflow_notification(doc)
-
-def item_approval_workflow_notification(doc):
-	if doc.is_stock_item and not doc.variant_of and doc.workflow_state=='Pending Approval':
-		users = get_users_with_role('Purchase Officer')
-		filtered_users = []
-		for user in users:
-			if has_permission(doctype='Item', user=user):
-				filtered_users.append(user)
-		if filtered_users and len(filtered_users) > 0:
-			send_workflow_action_email(doc, filtered_users)
 
 def set_item_id(doc):
     next_item_id = "000000"
@@ -3323,17 +3310,6 @@ def get_users_with_role_permitted_to_doctype(role, doctype=False):
 		return filtered_users
 	return False
 
-@frappe.whitelist()
-def change_item_details(item, item_name=False, description=False):
-    if not item_name and  not description:
-        return
-    item_obj = frappe.get_doc('Item', item)
-    if item_name:
-        item_obj.db_set("item_name", item_name)
-    if description:
-        item_obj.db_set("description", description)
-    item_obj.db_set("change_request", True)
-
 
 def translate_words(word: str, target_language_code: str="ar") -> str:
     if word:
@@ -4402,7 +4378,7 @@ def get_experience_types():
 
 
 @frappe.whitelist()
-def send_push_notification(employee_id, title, body, data=None):   
+def send_push_notification(employee_id: str, title: str, body: str, data: dict | None = None):   
     try:
         api.initialize_firebase()
         employee_data = frappe.db.get_value("Employee", {"employee_id": employee_id}, ["fcm_token", "device_os"],as_dict=1)
@@ -4421,7 +4397,7 @@ def send_push_notification(employee_id, title, body, data=None):
                 for key, value in (data or {}).items()
             }
             if not fcm_data.get("url"):
-                fcm_data["url"] = "/notification"
+                fcm_data["url"] = "/app/notification"
             message = messaging.Message(
                 notification=messaging.Notification(
                     title=title,

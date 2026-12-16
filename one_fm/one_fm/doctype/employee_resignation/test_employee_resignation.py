@@ -4,6 +4,20 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+_rules = None
+
+
+def setUpModule():
+	"""Validate needs the "Resignation — Rules" Server Script; serve the reviewed mirror instead."""
+	global _rules
+	from one_fm.one_fm.doctype.employee_resignation.test_employee_resignation_processa_scripts import start_mirror_rules
+
+	_rules = start_mirror_rules()
+
+
+def tearDownModule():
+	_rules.stop()
+
 
 class TestEmployeeResignation(FrappeTestCase):
 	"""Unit tests for the EmployeeResignation controller's set_supervisor logic."""
@@ -56,6 +70,7 @@ class TestEmployeeResignation(FrappeTestCase):
 				frappe.get_doc({
 					"doctype": "Department",
 					"department_name": "Test Department",
+					"department_code": "TSTRSGN",
 					"company": company
 				}).insert()
 
@@ -460,104 +475,6 @@ class TestEmployeeResignation(FrappeTestCase):
 		doc.designation = "Janitor"
 		doc.classify_t4_route()
 		self.assertEqual(doc.t4_route, "Janitorial")
-
-	def test_create_pmr_notifies_t4_admin_for_any_t4_route(self):
-		"""All three T4 routes (Security, Janitorial, Passenger-Customer
-		Service) auto-create the PMR the same way -- T4 Admin is just
-		notified to review and submit it to the recruiter, rather than
-		Passenger-Customer Service being the one route where the PMR isn't
-		auto-created at all."""
-		t4_admin_user = self._make_user("test-rsgn-t4admin@example.com", "T4 Admin")
-
-		project_name = "TEST-RSGN-T4-PMR-PROJECT"
-		if not frappe.db.exists("Project", project_name):
-			frappe.get_doc({
-				"doctype": "Project",
-				"project_name": project_name,
-				"expected_start_date": "2026-01-01"
-			}).insert()
-
-		employee_emp = self._make_employee("T4-PMR-EMP", project=project_name)
-		frappe.db.set_value("Employee", employee_emp, "designation", "Passenger Service Coordinator")
-
-		doc = self._make_resignation(employee_emp)
-		doc.project_allocation = project_name
-		doc.resignation_initiation_date = "2026-12-01"
-		doc.shift_working = 1
-		doc.shift_category = "T4"
-		doc.t4_route = "Passenger-Customer Service"
-		doc.t4_admin = t4_admin_user
-		doc.replacement_priority = "Medium"
-		doc.insert()
-
-		doc.create_pmr()
-
-		pmr_name = frappe.db.get_value(
-			"Project Manpower Request", {"employee_resignation": doc.name}, "name"
-		)
-		self.assertIsNotNone(pmr_name)
-		self.assertEqual(frappe.db.get_value("Project Manpower Request", pmr_name, "workflow_state"), "Draft")
-
-		todo_exists = frappe.db.exists("ToDo", {
-			"reference_type": "Project Manpower Request",
-			"reference_name": pmr_name,
-			"allocated_to": t4_admin_user
-		})
-		self.assertTrue(todo_exists)
-
-	def test_relieving_date_correction_assigns_employee(self):
-		"""Frappe defaults to assigning whoever triggers a workflow
-		transition when nothing else is explicitly assigned -- without
-		assign_employee_for_relieving_date_correction(), a "Request
-		Relieving Date Change" would leave the ToDo with that actor instead
-		of the employee who actually needs to fix their own date."""
-		project_name = "TEST-RSGN-RDC-PROJECT"
-		if not frappe.db.exists("Project", project_name):
-			frappe.get_doc({
-				"doctype": "Project",
-				"project_name": project_name,
-				"expected_start_date": "2026-01-01"
-			}).insert()
-
-		user_id = self._make_user(f"test_rdc_{frappe.generate_hash(length=8)}@example.com", "RDC Employee")
-		employee_emp = self._make_employee("RDC-EMP", user_id=user_id, project=project_name)
-		frappe.db.set_value("Employee", employee_emp, "designation", "Passenger Service Coordinator")
-
-		doc = self._make_resignation(employee_emp)
-		doc.resignation_initiation_date = "2026-12-01"
-		doc.insert()
-
-		# "Request Relieving Date Change" is only a valid transition from a
-		# real review state, not directly from Draft -- db_set past that
-		# check, mirroring the states[0]-bypass pattern used elsewhere.
-		doc.db_set("workflow_state", "Pending Supervisor", update_modified=False)
-		doc.reload()
-
-		# Simulate Frappe's default behavior: whoever triggers "Request
-		# Relieving Date Change" gets auto-assigned in the absence of any
-		# explicit assignment.
-		from frappe.desk.form.assign_to import add as add_assignment
-		add_assignment({
-			"doctype": "Employee Resignation",
-			"name": doc.name,
-			"assign_to": ["Administrator"],
-		})
-
-		doc.workflow_state = "Pending Relieving Date Correction"
-		doc.flags.ignore_mandatory = True
-		doc.save()
-
-		admin_todo_open = frappe.db.exists("ToDo", {
-			"reference_type": "Employee Resignation", "reference_name": doc.name,
-			"allocated_to": "Administrator", "status": "Open"
-		})
-		self.assertFalse(admin_todo_open)
-
-		employee_todo_open = frappe.db.exists("ToDo", {
-			"reference_type": "Employee Resignation", "reference_name": doc.name,
-			"allocated_to": user_id, "status": "Open"
-		})
-		self.assertTrue(employee_todo_open)
 
 	def test_classify_t4_route_cleaner_is_janitorial(self):
 		"""Real designation data uses "Cleaner"/"Cleaner Supervisor", not

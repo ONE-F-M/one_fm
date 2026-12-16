@@ -265,7 +265,7 @@ class AttendanceRequestOverride(AttendanceRequest):
 def send_attendance_request_push(employee, title, body, attendance_request):
 	"""Background job: deliver one Attendance Request push. Failures are logged, not raised."""
 	try:
-		push_notification_to_employee(employee, title, body, f"/attendance-request/{attendance_request}")
+		push_notification_to_employee(employee, title, body, f"/app/attendance-request/{attendance_request}")
 	except Exception:
 		frappe.log_error(title="Attendance Request Push", message=frappe.get_traceback())
 

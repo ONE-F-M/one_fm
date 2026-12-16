@@ -6,11 +6,11 @@ from __future__ import unicode_literals
 import frappe
 import json
 from frappe.model.document import Document
-from frappe.utils import today, month_diff, add_days, getdate
+from frappe.utils import today
 from frappe import _
 from erpnext.stock.get_item_details import get_item_details
 from frappe.model.mapper import get_mapped_doc
-from one_fm.processor import sendemail
+from one_fm.one_fm import processa_rules
 
 
 class EmployeeUniform(Document):
@@ -26,45 +26,15 @@ class EmployeeUniform(Document):
                 self.employee = employee
 
     def on_submit(self):
+        # Returns are handled by the Processa map "Employee Uniform Return Lifecycle - v1"
+        if self.type == "Return":
+            return
         self.validate_handover_form()
         if self.type == "Issue":
             self.db_set('status', 'Issued')
             self.db_set('issued_on', today())
-
-        elif self.type == "Return":
-            self.db_set('status', 'Returned')
-            self.db_set('returned_on', today())
-            for item in self.uniforms:
-                if item.issued_item_link:
-                    returned = frappe.db.get_value(
-                        'Employee Uniform Item', item.issued_item_link, 'returned')
-                    frappe.db.set_value(
-                        'Employee Uniform Item', item.issued_item_link, 'returned', returned+item.quantity)
         self.onboard_employee_update()
         make_stock_entry(self)
-
-    def on_cancel(self):
-        # self.onboard_employee_update(True)
-        self.cancel_stock_entry()
-
-    def cancel_stock_entry(self):
-        '''
-                Method to cancel the stock entry linked to the Employee Uniform
-                args:
-                        self: the object of Employee Uniform
-        '''
-        # Check if there is a Stock Entry reference in the Employee Uniform
-        if self.stock_entry:
-            # Get the Draft/Submitted Stock Entry linked to the Employee Uniform
-            se_exists = frappe.db.exists(
-                "Stock Entry", {"name": self.stock_entry, "docstatus": ["<", 2]})
-            # Cancel the linked stock entry
-            frappe.get_doc("Stock Entry", se_exists).cancel()
-            # Unlink the Stock Entry reference from the Employee Uniform
-            frappe.db.set_value("Employee Uniform",
-                                self.name, "stock_entry", "")
-            frappe.msgprint(
-                _("Cancelled the Stock Entry {0} linked with this Employee Uniform".format(self.stock_entry)))
 
     def onboard_employee_update(self, on_cancel=False):
         if self.type == 'Issue':
@@ -89,7 +59,6 @@ class EmployeeUniform(Document):
         if not self.uniforms:
             frappe.throw(_("Uniforms required in Employee Uniform"))
         self.validate_issue()
-        self.validate_return()
         self.validate_items()
         self.calculate_amount_pay_back()
 
@@ -134,30 +103,12 @@ class EmployeeUniform(Document):
                             frappe.throw(_("According to Designation Profile - Uniforms for {3} you can issue only {0} {1} of {2} in total".format(
                                 uniform[0].quantity, uniform[0].uom, uniform[0].item_name, self.designation)))
 
-    def validate_return(self):
-        if self.type == 'Return':
-            if not self.reason_for_return:
-                frappe.throw(
-                    _("Reason for Return required in Employee Uniform"))
-            self.validate_item_return_before_expiry()
-
-    def validate_item_return_before_expiry(self):
-        if self.reason_for_return in ['Item Expired']:
-            for item in self.uniforms:
-                if item.expire_on > self.returned_on:
-                    frappe.throw(
-                        _("Row {0} - {1} will expire only on {2}".format(item.idx, item.item_name, item.expire_on)))
-
     def calculate_amount_pay_back(self):
+        if self.type != 'Issue':
+            return
         pay_back = 0
         for item in self.uniforms:
-            if self.type == 'Return' and self.reason_for_return in ['Item Damage', 'Employee Exit'] and item.expire_on > self.returned_on:
-                per_month_rate = (item.quantity * item.rate) / \
-                    month_diff(item.expire_on, item.issued_on)
-                pay_back += per_month_rate * \
-                    month_diff(item.expire_on, self.returned_on)
-            elif self.type == 'Issue':
-                pay_back += item.quantity * item.rate
+            pay_back += item.quantity * item.rate
         self.pay_back_to_company = pay_back
 
     @frappe.whitelist()
@@ -211,10 +162,7 @@ def make_stock_entry(employee_uniform):
     target_doc = None
 
     def update_item(obj, target, source_parent):
-        if employee_uniform.type == "Issue":
-            target.s_warehouse = employee_uniform.warehouse
-        else:
-            target.t_warehouse = employee_uniform.warehouse
+        target.s_warehouse = employee_uniform.warehouse
 
         if hasattr(obj, 'name'):
             target.linked_employee_uniform_item = obj.name
@@ -223,9 +171,7 @@ def make_stock_entry(employee_uniform):
             target.linked_rfm_reference = obj.linked_rfm_reference
 
     def set_missing_values(source, target):
-        target.purpose = 'Material Receipt'
-        if employee_uniform.type == "Issue":
-            target.purpose = 'Material Issue'
+        target.purpose = 'Material Issue'
 
         target.linked_employee_uniform = employee_uniform.name
 
@@ -401,75 +347,6 @@ def issued_items_not_returned(doctype, txt, searchfield, start, page_len, filter
                          )
 
 
-def notify_gsd_and_employee_before_uniform_expiry(is_scheduled_event=True):
-    """
-Args:
-    is_scheduled_event -> Boolean (Default True) If method is triggered from anywhere else than the scheduled event, Pass "False" to avoid email trigger check from "ONEFM General Setting"
-"""
-    query = """
-		select
-			i.item, i.item_name, (i.quantity - i.returned) as quantity, i.uom, i.expire_on, i.rate,
-			i.name as issued_item_link, u.issued_on, u.employee
-		from
-			`tabEmployee Uniform Item` i, `tabEmployee Uniform` u
-		where
-			i.parent=u.name and i.returned < i.quantity and u.type = 'Issue'
-			and u.docstatus = 1 and i.expire_on = %(expire_on)s
-	"""
-    expire_on = getdate(add_days(today(), 7))
-    item_list = frappe.db.sql(query, {'expire_on': expire_on}, as_dict=True)
-    recipients = {}
-    uniforms = {}
-    for item in item_list:
-        if item.employee:
-            employee_user = frappe.get_value(
-                'Employee', item.employee, 'user_id')
-            if employee_user in recipients:
-                recipients[employee_user].append(item)
-            else:
-                recipients[employee_user] = [item]
-
-    if recipients:
-        message_to_gsd = ""
-        for recipient in recipients:
-            message = "<p>Expiring Uniforms in seven days of employee {0}</p>".format(
-                recipients[recipient][0].employee)
-            message += """
-			<p>
-				<table class="table table-bordered table-hover">
-					<thead>
-						<tr>
-							<td><b>Item</b></td>
-							<td><b>Item Name</b></td>
-							<td><b>Quantity</b></td>
-							<td><b>Expires On</b></td>
-						</tr>
-					</thead>
-					<tbody>
-			"""
-            for uniform in recipients[recipient]:
-                message += "<tr><td>{0}</td><td>{1}</td><td>{2}</td><td>{3}</td></tr>".format(uniform.item, uniform.item_name,
-                                                                                              uniform.quantity, uniform.expire_on)
-
-            message += "</tbody></table></p><br/>"
-            message_to_gsd += message
-            sendemail(
-                recipients=[recipient],
-                subject=_('Expiring Uniforms in seven days'),
-                message=message,
-                header=['Expiring Uniforms in seven days', 'yellow'],
-                is_scheduler_email=is_scheduled_event
-            )
-        if message_to_gsd:
-            sendemail(
-                recipients=['georges@armor-services.com'],
-                subject=_('Expiring Uniforms in seven days'),
-                message=message_to_gsd,
-                header=['Expiring Uniforms in seven days', 'yellow'],
-                is_scheduler_email=is_scheduled_event
-            )
-
-
 @frappe.whitelist()
 def get_item_types(items):
     if not items:
@@ -488,59 +365,16 @@ def get_item_types(items):
 
 
 @frappe.whitelist()
-def create_quality_feedbacks(employee_uniform, selected_feedbacks):
+def create_quality_feedbacks(employee_uniform: str, selected_feedbacks: str | list | None = None):
     """
     Create Quality Feedback documents for each selected feedback row (item + template).
+    The rules live in the Server Script "Quality Feedback - Create Schedule"; the owner edits them there.
     selected_feedbacks: list of dicts with keys: item_code, item_name, quantity, version_no, quality_feedback_template, feedback_template_version, etc.
     """
-    employee_uniform_doc = frappe.get_doc("Employee Uniform", employee_uniform)
-    if not selected_feedbacks:
-        return
+    frappe.get_doc("Employee Uniform", employee_uniform).check_permission("write")
 
-    if isinstance(selected_feedbacks, str):
-        selected_feedbacks = json.loads(selected_feedbacks)
+    rules = processa_rules.site_rules("Quality Feedback - Create Schedule")
+    if rules is None:
+        frappe.throw(_("Server Script Quality Feedback - Create Schedule is missing. Import the Quality Feedback Lifecycle."))
 
-    for row in selected_feedbacks:
-        template = row.get("quality_feedback_template")
-        if not template:
-            continue
-        target_feedback_schedule = frappe.db.get_value(
-            "Quality Feedback Template", template, "custom_feedback_schedule")
-        if not target_feedback_schedule:
-            frappe.logger().warning(f"No feedback schedule found for template {template}.")
-            continue
-        feedback_schedules = frappe.get_all(
-            "Feedback Schedule Item",
-            filters={"parent": target_feedback_schedule},
-            pluck="name"
-        )
-        for schedule_stage in feedback_schedules:
-            # Uniqueness: one doc per item/template/schedule/employee
-            already_exists = frappe.db.exists(
-                "Quality Feedback",
-                {
-                    "template": template,
-                    "custom_feedback_schedule_stage": schedule_stage,
-                    "custom_employee": employee_uniform_doc.employee,
-                    "custom_item_code": row.get("item_code"),
-                }
-            )
-            if already_exists:
-                continue
-            schedule_stage_doc = frappe.get_doc(
-                "Feedback Schedule Item", schedule_stage)
-            feedback_doc = frappe.new_doc("Quality Feedback")
-            feedback_doc.template = template
-            feedback_doc.document_name = frappe.session.user
-            feedback_doc.custom_feedback_schedule_stage = schedule_stage
-            feedback_doc.custom_issued_on = employee_uniform_doc.issued_on
-            feedback_doc.custom_feedback_due_on = add_days(
-                employee_uniform_doc.issued_on or today(), schedule_stage_doc.days_after_issuance or 0)
-            feedback_doc.custom_employee = employee_uniform_doc.employee
-            feedback_doc.custom_item_code = row.get("item_code")
-            feedback_doc.custom_item_name = row.get("item_name")
-            feedback_doc.custom_quantity = row.get("quantity")
-            feedback_doc.custom_item_type = row.get("item_type")
-            feedback_doc.custom_version_no = row.get("version_no") or row.get("feedback_template_version")
-            feedback_doc.status = "Draft"
-            feedback_doc.insert(ignore_permissions=True)
+    return rules["create_quality_feedbacks"](employee_uniform, selected_feedbacks)

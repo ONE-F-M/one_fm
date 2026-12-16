@@ -261,11 +261,25 @@ class TestOperationsPost(FrappeTestCase):
         expected_name = f"Test Post-Male|{self.shift.name}"
         self.assertEqual(post.name, expected_name)
 
+    def _create_test_customer(self):
+        # Contracts.validate refuses a contract without Client and Project
+        name = frappe.db.get_value("Customer", {"customer_name": "_Test Ops Post Customer"})
+        if not name:
+            name = frappe.get_doc({
+                "doctype": "Customer",
+                "customer_name": "_Test Ops Post Customer",
+                "customer_name_in_arabic": "_Test Ops Post Customer",
+                "customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}, "name"),
+                "territory": frappe.db.get_value("Territory", {"is_group": 0}, "name"),
+            }).insert(ignore_permissions=True).name
+        return name
+
     def _create_test_contract(self):
         if frappe.db.exists("Contracts", {"project": self.project.name}):
             return frappe.get_doc("Contracts", {"project": self.project.name})
         contract = frappe.get_doc({
             "doctype": "Contracts",
+            "client": self._create_test_customer(),
             "project": self.project.name,
             "start_date": add_days(nowdate(), -5),
             "end_date": add_days(nowdate(), 5),

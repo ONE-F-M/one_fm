@@ -43,6 +43,48 @@ class TestContractComplianceChecker(FrappeTestCase):
 		execute()
 		self.assertFalse(frappe.db.exists("Assignment Rule", RULE_NAME))
 
+	def test_generator_schedule_records_are_removed(self):
+		from one_fm.patches.v15_0.remove_contract_compliance_checker_generator import METHOD, execute
+
+		self.assertEqual(
+			METHOD,
+			"one_fm.operations.doctype.contract_compliance_checker.contract_compliance_checker.generate_contract_compliance_checker",
+		)
+
+		# A site that has not run the patch yet still holds the Method and its Scheduled Job Type.
+		if not frappe.db.exists("Method", METHOD):
+			frappe.get_doc(
+				{
+					"doctype": "Method",
+					"method": METHOD,
+					"document_type": "Contract Compliance Checker",
+					"description": "probe",
+				}
+			).insert()
+		if not frappe.db.exists("Scheduled Job Type", {"method": METHOD}):
+			frappe.get_doc(
+				{
+					"doctype": "Scheduled Job Type",
+					"method": METHOD,
+					"frequency": "Cron",
+					"cron_format": "10 4 * * *",
+				}
+			).insert()
+		self.assertTrue(frappe.db.exists("Method", METHOD))
+		self.assertTrue(frappe.db.exists("Scheduled Job Type", {"method": METHOD}))
+
+		execute()
+
+		self.assertFalse(frappe.db.exists("Scheduled Job Type", {"method": METHOD}))
+		self.assertFalse(frappe.db.exists("Process Task", {"method": METHOD}))
+		self.assertFalse(frappe.db.exists("Method", METHOD))
+
+		# Second run, and a site that never had the records, must not raise.
+		execute()
+		self.assertFalse(frappe.db.exists("Scheduled Job Type", {"method": METHOD}))
+		self.assertFalse(frappe.db.exists("Process Task", {"method": METHOD}))
+		self.assertFalse(frappe.db.exists("Method", METHOD))
+
 	def test_determine_issue_type(self):
 		cases = {
 			"No operations roles created with sale item X in project P": "operations_role",

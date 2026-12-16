@@ -1,3 +1,4 @@
+import os
 from collections import Counter
 
 import frappe
@@ -21,3 +22,11 @@ class TestPatchesTxt(FrappeTestCase):
 
         duplicates = [line for line, count in Counter(lines).items() if count > 1]
         self.assertEqual(duplicates, [], f"Duplicate lines in patches.txt: {duplicates}")
+
+    def test_item_force_approve_patch_is_gone(self):
+        name = "one_fm.patches.v15_0.update_item_workflow_state"
+        patches = [line.split()[0] for line in get_patches_from_app("one_fm")]
+        self.assertEqual([p for p in patches if p.startswith(name)], [])
+
+        path = frappe.get_app_path("one_fm", "patches", "v15_0", "update_item_workflow_state.py")
+        self.assertFalse(os.path.exists(path))

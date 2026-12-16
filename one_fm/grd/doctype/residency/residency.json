@@ -446,6 +446,7 @@
    "fieldname": "bank_account",
    "fieldtype": "Link",
    "label": "Bank Account",
+   "link_filters": "[[\"Bank Account\",\"is_company_account\",\"=\",1]]",
    "options": "Bank Account"
   },
   {
@@ -554,6 +555,7 @@
    "fetch_from": "employee.one_fm_centralized_number",
    "fieldname": "centeralized_number",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Centeralized Number",
    "read_only": 1
   },
@@ -629,7 +631,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-05 12:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Residency",
@@ -681,7 +683,6 @@
  "sort_field": "date_of_application",
  "sort_order": "DESC",
  "states": [],
- "title_field": "one_fm_civil_id",
  "track_changes": 1,
  "track_seen": 1,
  "track_views": 1

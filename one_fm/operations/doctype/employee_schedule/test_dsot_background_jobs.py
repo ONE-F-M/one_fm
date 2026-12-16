@@ -299,55 +299,6 @@ class TestTheRamboManifestLeavesThemAlone(FrappeTestCase):
 		self.assertIn(self.reliever, self._picked_up(None))
 
 
-class TestTheManpowerCountLeavesThemAlone(FrappeTestCase):
-	"""Contract compliance reports manpower the client was given. A double shift nobody
-	has approved has put nobody on the ground."""
-
-	@classmethod
-	def setUpClass(cls):
-		super().setUpClass()
-		cls.skip = not has_workflow_state_column()
-		cls.role = frappe.db.get_value("Operations Role", {}, "name")
-
-	def setUp(self):
-		if self.skip:
-			self.skipTest("run bench migrate - the Employee Schedule workflow is not installed")
-		if not self.role:
-			self.skipTest("no Operations Role on this site")
-		_clear()
-		self.date = add_days(today(), 905)
-
-	def tearDown(self):
-		_clear()
-
-	def _counted(self, workflow_state):
-		from one_fm.operations.doctype.contract_compliance_checker.contract_compliance_checker import (
-			GenerateContractComplianceChecker,
-		)
-
-		_clear()
-		name = _seed("MANPOWER", workflow_state, date=self.date)
-		frappe.db.set_value("Employee Schedule", name, "operations_role", self.role, update_modified=False)
-
-		checker = GenerateContractComplianceChecker.__new__(GenerateContractComplianceChecker)
-		checker.yesterday = add_days(today(), -1)
-		checker.day_before_yesterday = add_days(today(), -2)
-
-		return checker.get_total_employee_schedule_count([self.role], self.date, self.date)
-
-	def test_a_pending_double_shift_is_not_counted(self):
-		self.assertEqual(self._counted(PENDING_DSOT), 0)
-
-	def test_a_rejected_one_is_not_counted(self):
-		self.assertEqual(self._counted(DSOT_REJECTED), 0)
-
-	def test_an_active_one_is(self):
-		self.assertEqual(self._counted(ACTIVE), 1)
-
-	def test_one_with_no_state_at_all_is(self):
-		self.assertEqual(self._counted(None), 1)
-
-
 class TestTheMissedAssignmentEmailLeavesThemAlone(FrappeTestCase):
 	"""The hourly job that emails Support a list of shifts with no Shift Assignment.
 

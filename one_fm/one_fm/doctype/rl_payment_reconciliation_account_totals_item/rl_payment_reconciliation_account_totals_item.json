@@ -1,0 +1,57 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-11-01 14:58:02.501524",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "paid_via",
+  "payment_count",
+  "account_total",
+  "review_status"
+ ],
+ "fields": [
+  {
+   "fieldname": "paid_via",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Paid Via"
+  },
+  {
+   "fieldname": "payment_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Number of Payments"
+  },
+  {
+   "fieldname": "account_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Total"
+  },
+  {
+   "default": "Pending Review",
+   "fieldname": "review_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Review Status",
+   "options": "Pending Review\nOK\nCheck Error",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-11-24 19:47:45.572544",
+ "modified_by": "Administrator",
+ "module": "One Fm",
+ "name": "RL Payment Reconciliation Account Totals Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -21,6 +21,7 @@
   "third_name_arabic",
   "last_name_arabic",
   "civil_id",
+  "centralized_number",
   "damj_is_applicable",
   "original_civil_id",
   "column_break_8",
@@ -301,6 +302,15 @@
    "read_only": 1
   },
   {
+   "depends_on": "eval:!doc.civil_id",
+   "fetch_from": "employee.one_fm_centralized_number",
+   "fieldname": "centralized_number",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Centralized Number",
+   "read_only": 1
+  },
+  {
    "fieldname": "column_break_3",
    "fieldtype": "Column Break"
   },
@@ -454,7 +464,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-08 18:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "PACI",
@@ -504,6 +514,5 @@
  "sort_field": "date_of_application",
  "sort_order": "DESC",
  "states": [],
- "title_field": "title",
  "track_changes": 1
 }
