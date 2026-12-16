@@ -1,0 +1,31 @@
+from frappe.tests.utils import FrappeTestCase
+
+from one_fm import hooks
+
+REMOVED_JOB = "one_fm.api.tasks.update_shift_type"
+
+
+def _methods(node):
+	"""Yield every dotted method listed anywhere under a scheduler_events value."""
+	if isinstance(node, dict):
+		for value in node.values():
+			yield from _methods(value)
+	elif isinstance(node, (list, tuple)):
+		for value in node:
+			yield from _methods(value)
+	else:
+		yield node
+
+
+class TestSchedulerEvents(FrappeTestCase):
+	def test_shift_type_sync_job_is_not_scheduled(self):
+		self.assertNotIn(REMOVED_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_quarter_hour_cron_key_is_gone(self):
+		self.assertNotIn("0/15 * * * *", hooks.scheduler_events["cron"])
+
+	def test_google_sheet_export_stays_on_its_own_key(self):
+		methods = list(_methods(hooks.scheduler_events["cron"]["*/15 * * * *"]))
+		self.assertIn(
+			"one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_daily", methods
+		)
