@@ -350,6 +350,10 @@ def create_gp_letter_request():
             gp_letter_doc.gp_letter_request_reference = doc.name
             gp_letter_doc.save(ignore_permissions = True)
 
+def get_leave_payment_breakdown(leave_type):
+    leave_type_doc = frappe.get_doc("Leave Type", leave_type)
+    return leave_type_doc.one_fm_leave_payment_breakdown if leave_type_doc.one_fm_leave_payment_breakdown else False
+
 def validate_sick_leave_date(doc, method):
     if doc.leave_type and doc.from_date:
         if not check_if_backdate_allowed(doc.leave_type, doc.from_date):
@@ -433,6 +437,23 @@ def validate_hajj_leave(doc, method):
     if doc.leave_type and frappe.db.get_value('Leave Type', doc.leave_type, 'one_fm_is_hajj_leave') == 1:
         if frappe.db.get_value('Employee', doc.employee, 'went_to_hajj') == 1:
             frappe.throw(_("You can't apply for hajj leave twice"))
+
+def get_salary_amount(employee):
+	salary_amount = 0
+	query = """
+		select
+			name, base
+		from
+			`tabSalary Structure Assignment`
+		where
+			employee='{0}' and docstatus=1
+		order by
+			from_date desc limit 1
+	"""
+	salary_structure_assignment = frappe.db.sql(query.format(employee), as_dict=True)
+	if salary_structure_assignment and len(salary_structure_assignment) > 0:
+		salary_amount = salary_structure_assignment[0].base
+	return salary_amount
 
 @frappe.whitelist()
 def hooked_leave_allocation_builder():

@@ -738,6 +738,14 @@ scheduler_events = {
 		"30 12 * * *": [
             "one_fm.overrides.job_applicant.notify_hr_manager_about_local_transfer"
 		],
+		"00 01 24 * *": [
+			'one_fm.api.tasks.generate_site_allowance',
+			'one_fm.api.tasks.generate_ot_additional_salary',
+			'one_fm.api.tasks.generate_sick_leave_deduction'
+		],
+		"00 02 24 * *": [
+			'one_fm.api.tasks.generate_payroll'
+		],
 		"05 23 1-31 * *": [ #“At 23:05 on every day-of-month from 1 through 31.”
 			'one_fm.tasks.one_fm.daily.roster_projection_view_task',
 		],
