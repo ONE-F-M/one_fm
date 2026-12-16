@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -341,3 +342,87 @@ class TestEmployeeRecordAccess(FrappeTestCase):
 			with self.subTest(user=user):
 				self.assertTrue(expected <= unrestricted)
 				self.assertEqual(restricted, unrestricted)
+
+	# -- system lookups that must ignore who triggered them ------------------------------
+
+	def pending_shift_permission_outside_scope(self, key, date):
+		"""A Pending Shift Permission for an employee user "b" cannot see, plus proof of that.
+		User "b" gets Shift Supervisor, the realistic case: a supervisor role without full access,
+		marking attendance for someone outside their own staff."""
+		doctype = "Shift Permission"
+		frappe.get_doc("User", email("b")).add_roles("Shift Supervisor")
+		name = create_record(doctype, key, self.stranger, date=date, workflow_state="Pending")
+		self.addCleanup(frappe.db.delete, doctype, {"name": name})
+		clear_employee_record_access_cache()
+		frappe.set_user(email("b"))
+		hidden = name not in frappe.get_list(doctype, filters={"name": name}, pluck="name")
+		frappe.set_user("Administrator")
+		self.assertTrue(hidden, "user b must not see this record, or the test proves nothing")
+		return name
+
+	def test_mark_attendance_finds_pending_shift_permission_for_any_user(self):
+		"""The Attendance list "Mark Attendance" dialog runs mark_bulk_attendance as the clicking
+		user. Its pending Shift Permission lookup must not be narrowed by the visibility rules, or
+		the employee is marked Absent despite a Shift Permission."""
+		from one_fm.overrides import attendance
+
+		date = "2031-01-15"
+		name = self.pending_shift_permission_outside_scope("mark_attendance", date)
+
+		class StopAfterLookup(Exception):
+			pass
+
+		approved = []
+
+		def fake_approve(doc):
+			approved.append(doc.name)
+			raise StopAfterLookup
+
+		real_get_value = frappe.db.get_value
+
+		def get_value(doctype, *args, **kwargs):
+			if doctype == "Shift Assignment":
+				return frappe._dict(name="WI5808-SA")
+			return real_get_value(doctype, *args, **kwargs)
+
+		frappe.set_user(email("b"))
+		try:
+			with patch.object(attendance, "approve_shift_permission", side_effect=fake_approve), \
+				patch.object(frappe.db, "get_value", side_effect=get_value):
+				with self.assertRaises(StopAfterLookup):
+					attendance.mark_for_shift_assignment(self.stranger, date)
+		finally:
+			frappe.set_user("Administrator")
+
+		self.assertEqual(approved, [name])
+
+	def test_attendance_check_excludes_shift_permission_for_any_user(self):
+		"""get_absentees_on_date must exclude every employee with a Shift Permission that day,
+		whoever runs it."""
+		from one_fm.one_fm.doctype.attendance_check import attendance_check
+
+		date = "2031-01-16"
+		self.pending_shift_permission_outside_scope("attendance_check", date)
+
+		def no_day_offs(doctype, *args, **kwargs):
+			self.assertEqual(doctype, "Employee Schedule")
+			return []
+
+		captured = {}
+		real_get_all = frappe.get_all
+
+		def get_all(doctype, *args, **kwargs):
+			if doctype == "Attendance":
+				captured["excluded"] = kwargs["filters"]["employee"][1]
+				return []
+			return real_get_all(doctype, *args, **kwargs)
+
+		frappe.set_user(email("b"))
+		try:
+			with patch.object(frappe.db, "get_list", side_effect=no_day_offs), \
+				patch.object(attendance_check.frappe, "get_all", side_effect=get_all):
+				attendance_check.get_absentees_on_date(date)
+		finally:
+			frappe.set_user("Administrator")
+
+		self.assertIn(self.stranger, captured["excluded"])

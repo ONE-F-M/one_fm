@@ -773,7 +773,8 @@ def create_attendance_check(attendance_date=None):
             insert_attendance_check_records(attendance_not_marked_shift_employees, attendance_date)
 
 def get_absentees_on_date(attendance_date):
-    shift_permission_employees = frappe.db.get_list('Shift Permission', filters={'date': attendance_date}, pluck='employee')
+    # get_all, not get_list: every Shift Permission of the day must count, whoever runs this (WI-005808)
+    shift_permission_employees = frappe.get_all('Shift Permission', filters={'date': attendance_date}, pluck='employee')
     day_off_employees = frappe.db.get_list('Employee Schedule', filters={'date': attendance_date, 'employee_availability': ['in', ['Client Day Off', 'Day Off']]}, pluck='employee')
     excluded_employees = shift_permission_employees + day_off_employees
 
