@@ -1,0 +1,165 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-11-01 14:57:59.943165",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "preparation_list",
+  "employee_name",
+  "payment_type",
+  "fee_component",
+  "amount",
+  "amount_source",
+  "paid_via",
+  "payment_method",
+  "row_payment_date",
+  "date_source",
+  "payment_reference",
+  "payment_entry",
+  "source_record",
+  "payment_invoice",
+  "allocation_check",
+  "review_status",
+  "payment_source_key",
+  "attachment_urls"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "preparation_list",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Preparation List #"
+  },
+  {
+   "columns": 2,
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Employee Name"
+  },
+  {
+   "columns": 2,
+   "fieldname": "payment_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "What For",
+   "options": "Work Permit\nPACI\nMedical Insurance\nResidency\nMedical Appointment\nPCC Attestation"
+  },
+  {
+   "description": "Only for PCC Attestation fees that are paid separately.",
+   "fieldname": "fee_component",
+   "fieldtype": "Select",
+   "label": "Fee Component",
+   "options": "\nEmbassy\nMOFA\nTranslation"
+  },
+  {
+   "columns": 1,
+   "description": "Paid amount on this employee's payment line, not the full Payment Entry amount.",
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Amount"
+  },
+  {
+   "description": "Payment allocation, or the matching employee fee from Preparation. Preparation costs do not establish the bank account or payment method.",
+   "fieldname": "amount_source",
+   "fieldtype": "Data",
+   "label": "Amount Source",
+   "read_only": 1
+  },
+  {
+   "columns": 2,
+   "description": "Bank account; Cash only if the recorded payment method is Cash; otherwise Payment details missing.",
+   "fieldname": "paid_via",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Paid Via"
+  },
+  {
+   "fieldname": "payment_method",
+   "fieldtype": "Data",
+   "label": "Payment Method"
+  },
+  {
+   "fieldname": "row_payment_date",
+   "fieldtype": "Date",
+   "label": "Payment Date"
+  },
+  {
+   "fieldname": "date_source",
+   "fieldtype": "Select",
+   "label": "Date Source",
+   "options": "Own payment date\nPayment Entry posting date (fallback)"
+  },
+  {
+   "fieldname": "payment_reference",
+   "fieldtype": "Data",
+   "label": "Payment Reference"
+  },
+  {
+   "fieldname": "payment_entry",
+   "fieldtype": "Link",
+   "label": "Payment Entry",
+   "options": "Payment Entry"
+  },
+  {
+   "description": "The Work Permit, PACI, Medical Insurance, Residency, Medical Appointment or PCC Attestation record this payment belongs to.",
+   "fieldname": "source_record",
+   "fieldtype": "Data",
+   "label": "Source Record"
+  },
+  {
+   "fieldname": "payment_invoice",
+   "fieldtype": "Attach",
+   "label": "Payment Invoice / Receipt"
+  },
+  {
+   "default": "Not checked",
+   "fieldname": "allocation_check",
+   "fieldtype": "Select",
+   "label": "Allocation Check",
+   "options": "OK\nAllocations exceed Payment Entry amount\nNot checked"
+  },
+  {
+   "columns": 1,
+   "default": "Pending Review",
+   "fieldname": "review_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Review Status",
+   "options": "Pending Review\nOK\nCheck Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_source_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "in_global_search": 1,
+   "label": "Payment Source Key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attachment_urls",
+   "fieldtype": "Long Text",
+   "label": "Attachments",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-11-25 11:43:01.716575",
+ "modified_by": "Administrator",
+ "module": "One Fm",
+ "name": "RL Payment Reconciliation Payments Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

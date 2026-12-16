@@ -121,8 +121,13 @@
   }
  ],
  "is_submittable": 1,
- "links": [],
- "modified": "2026-11-08 18:00:00.000000",
+ "links": [
+  {
+   "link_doctype": "Residency Payment Request",
+   "link_fieldname": "reference_docname"
+  }
+ ],
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Preparation",

@@ -10,7 +10,11 @@
   "employee_id",
   "full_name",
   "civil_id",
+  "centralized_number",
   "relieving_date",
+  "date_of_joining",
+  "pam_file",
+  "pam_file_number",
   "nationality",
   "residency_expiry_date",
   "renewal_or_extend",
@@ -30,7 +34,9 @@
   "column_break_vixp",
   "ref_name",
   "column_break_wbqs",
-  "ref_doctype_status"
+  "ref_doctype_status",
+  "reference_records_section",
+  "onboard_employee"
  ],
  "fields": [
   {
@@ -60,6 +66,14 @@
    "fieldname": "civil_id",
    "fieldtype": "Data",
    "label": "Civil Id"
+  },
+  {
+   "depends_on": "eval:!doc.civil_id && [\"Overseas\",\"Overseas (Government)\"].includes(doc.renewal_or_extend)",
+   "fetch_from": "employee.one_fm_centralized_number",
+   "fieldname": "centralized_number",
+   "fieldtype": "Data",
+   "label": "Centralized Number",
+   "read_only": 1
   },
   {
    "fetch_from": "employee.residency_expiry_date",
@@ -204,12 +218,50 @@
    "in_list_view": 1,
    "label": "Current Stage",
    "read_only": 1
+  },
+  {
+   "fetch_from": "employee.date_of_joining",
+   "fieldname": "date_of_joining",
+   "fieldtype": "Date",
+   "label": "Date of Joining",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:parent.category==\"Onboarding\"",
+   "fetch_from": "employee.pam_file",
+   "fieldname": "pam_file",
+   "fieldtype": "Link",
+   "label": "PAM File",
+   "options": "PAM License Details",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:parent.category==\"Onboarding\"",
+   "fetch_from": "employee.pam_file_number",
+   "fieldname": "pam_file_number",
+   "fieldtype": "Data",
+   "label": "PAM File Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_records_section",
+   "fieldtype": "Section Break",
+   "label": "Reference Records"
+  },
+  {
+   "depends_on": "eval:parent.category==\"Onboarding\"",
+   "fieldname": "onboard_employee",
+   "fieldtype": "Link",
+   "label": "Onboard Employee",
+   "options": "Onboard Employee",
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "grid_page_length": 50,
  "istable": 1,
  "links": [],
- "modified": "2026-10-17 10:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Preparation Record",

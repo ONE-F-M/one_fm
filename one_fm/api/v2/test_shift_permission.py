@@ -388,7 +388,7 @@ class TestShiftPermissionAPI(FrappeTestCase):
 	def test_push_opens_the_request(self):
 		with patch.object(controller, "send_push_notification") as send:
 			controller.send_shift_permission_push(self.fx.employee, "t", "b", "SP-0001")
-		self.assertEqual(send.call_args.kwargs["data"], {"url": "/shift-permission/SP-0001"})
+		self.assertEqual(send.call_args.kwargs["data"], {"url": "/app/shift-permission/SP-0001"})
 
 
 # AC-1

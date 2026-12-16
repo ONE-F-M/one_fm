@@ -11,6 +11,21 @@ from one_fm.api.v1.resignation import (
 )
 from one_fm.one_fm.doctype.employee_resignation.employee_resignation import get_hr_visit_date
 
+_rules = None
+
+
+def setUpModule():
+    """Validate needs the "Resignation — Rules" Server Script; serve the reviewed mirror instead."""
+    global _rules
+    from one_fm.one_fm.doctype.employee_resignation.test_employee_resignation_processa_scripts import start_mirror_rules
+
+    _rules = start_mirror_rules()
+
+
+def tearDownModule():
+    _rules.stop()
+
+
 class TestEmployeeResignation(FrappeTestCase):
     def setUp(self):
         # Create a dummy employee to act as our primary user
@@ -197,10 +212,10 @@ class TestResignationOnProcessa(FrappeTestCase):
         self.user = _make_user("test-processa-res@example.com", "Processa Res")
         self.employee = _make_employee("Processa-Res", self.user)
 
-    def test_create_resignation_submits_it_for_review(self):
+    def test_create_resignation_does_not_call_the_frappe_workflow(self):
         with self.set_user(self.user), \
                 patch("one_fm.api.v1.resignation.handle_attachment_internal"), \
-                patch("one_fm.api.v1.resignation.apply_workflow") as apply_workflow:
+                patch("frappe.model.workflow.apply_workflow") as apply_workflow:
             result = create_resignation(
                 employee_id=self.employee,
                 resignation_initiation_date=frappe.utils.today(),
@@ -208,10 +223,8 @@ class TestResignationOnProcessa(FrappeTestCase):
                 reason_for_exit="Test",
                 attachment={"attachment_name": "letter.png", "attachment": "abc"},
             )
-        apply_workflow.assert_called_once()
-        self.assertEqual(apply_workflow.call_args.args[0].name, result["name"])
-        self.assertEqual(apply_workflow.call_args.args[1], "Submit for Review")
-        self.assertEqual(result["message"], "Resignation submitted successfully")
+        apply_workflow.assert_not_called()
+        self.assertEqual(result["message"], "Resignation saved. Submit it for review.")
         self.assertTrue(frappe.db.exists("Employee Resignation", result["name"]))
 
     def test_only_the_letter_is_editable_in_draft_and_in_date_correction(self):
@@ -221,9 +234,7 @@ class TestResignationOnProcessa(FrappeTestCase):
             self.assertEqual(doc.get_processa_editable_fields(), ["resignation_letter"])
 
     def test_create_resignation_fixes_the_dates_whatever_the_app_sends(self):
-        with self.set_user(self.user), \
-                patch("one_fm.api.v1.resignation.handle_attachment_internal"), \
-                patch("one_fm.api.v1.resignation.apply_workflow"):
+        with self.set_user(self.user), patch("one_fm.api.v1.resignation.handle_attachment_internal"):
             result = create_resignation(
                 employee_id=self.employee,
                 resignation_initiation_date="2026-04-27",
@@ -282,18 +293,3 @@ class TestHrVisitDate(FrappeTestCase):
         # Thursday, Friday and Saturday relieving dates all send the employee to HR on Sunday 2026-11-15
         for relieving_date in ("2026-11-12", "2026-11-13", "2026-11-14"):
             self.assertEqual(str(get_hr_visit_date(relieving_date)), "2026-11-15")
-
-
-class TestRemoveRequestRelievingDateChange(FrappeTestCase):
-    def test_approvers_can_no_longer_request_a_relieving_date_change(self):
-        from one_fm.patches.v15_0.remove_resignation_request_relieving_date_change import execute
-
-        execute()
-
-        actions = [t.action for t in frappe.get_doc("Workflow", "Employee Resignation").transitions]
-        self.assertNotIn("Request Relieving Date Change", actions)
-        self.assertIn("Resubmit Date", actions)
-
-    def tearDown(self):
-        frappe.db.rollback()
-

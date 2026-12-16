@@ -34,6 +34,7 @@
   "is_auto_renewal",
   "contract_date",
   "section_break_26",
+  "return_reason",
   "column_break_0dnf",
   "column_break_obib",
   "price_list",
@@ -213,6 +214,12 @@
    "fieldtype": "Section Break"
   },
   {
+   "depends_on": "eval:doc.workflow_state && doc.workflow_state.indexOf('Submit to') === 0",
+   "fieldname": "return_reason",
+   "fieldtype": "Small Text",
+   "label": "Return Reason"
+  },
+  {
    "fieldname": "column_break_0dnf",
    "fieldtype": "Column Break"
   },
@@ -362,7 +369,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-12 00:00:00.000000",
+ "modified": "2026-12-10 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Operations",
  "name": "Contracts",
