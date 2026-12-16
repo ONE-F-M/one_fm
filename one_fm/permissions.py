@@ -667,7 +667,7 @@ def leave_application_list(user):
 # Visibility rules for Leave Application, Attendance Request and Shift Permission.
 # A user sees a record when: it is their own, it belongs to someone in their reporting
 # tree, on a site / Active shift / project they supervise, they are the named approver or
-# handler, or the record is assigned to them. Administrator, System Manager,
+# handler, the record is assigned to them, or they created it. Administrator, System Manager,
 # has_super_user_role and the Document Access Roles see everything.
 #
 # This lives here and not in a one_fm/permissions/ package because a package of that name
@@ -826,6 +826,10 @@ def get_permission_query_conditions(user, doctype):
 	# Rule 7: the record is assigned to the user (_assign holds a JSON list of users)
 	clauses.append(table + ".`_assign` like " + frappe.db.escape('%"' + user + '"%'))
 
+	# Rule 8: the user created the record (keeps Shift Permission's if_owner access and
+	# records a supervisor entered on behalf of someone outside their tree)
+	clauses.append(table + ".`owner` = " + frappe.db.escape(user))
+
 	return "(" + " or ".join(clauses) + ")"
 
 
@@ -840,6 +844,10 @@ def has_permission(doc, ptype=None, user=None):
 
 	if ptype == "create" or doc.is_new() or doc.get("__islocal"):
 		return None
+
+	# Rule 8: the user created the record
+	if doc.get("owner") == user:
+		return True
 
 	employee = _get_user_employee(user)
 	if doc.get("employee") and doc.get("employee") in get_visible_employees(user):

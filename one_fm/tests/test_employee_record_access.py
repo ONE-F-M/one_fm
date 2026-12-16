@@ -215,8 +215,26 @@ class TestEmployeeRecordAccess(FrappeTestCase):
 			with self.subTest(doctype=doctype):
 				self.assertEqual(visible_names(email("assignee"), doctype), self.names(doctype, "assigned"))
 
+	def test_creator_sees_the_record(self):
+		"""Rule 8: whoever created a record keeps seeing it, even when it belongs to an
+		employee they do not supervise (a supervisor entering it on someone's behalf, or a
+		user with no Employee at all)."""
+		for doctype in DOCTYPES:
+			for creator in ("a", "no_employee"):
+				with self.subTest(doctype=doctype, creator=creator):
+					clear_employee_record_access_cache()
+					name = create_record(doctype, "owned_" + creator, self.stranger)
+					self.addCleanup(frappe.db.delete, doctype, {"name": name})
+					frappe.db.set_value(doctype, name, "owner", email(creator), update_modified=False)
+
+					self.assertIn(name, visible_names(email(creator), doctype))
+					self.assertNotIn(name, visible_names(email("b"), doctype))
+					doc = frappe.get_doc(doctype, name)
+					self.assertTrue(has_permission(doc, "read", email(creator)))
+					self.assertFalse(has_permission(doc, "read", email("b")))
+
 	def test_user_without_employee_sees_only_assigned_or_named(self):
-		"""No Employee: no employee clause, so nothing unless named or assigned."""
+		"""No Employee: no employee clause, so nothing unless named, assigned or created by them."""
 		for doctype in DOCTYPES:
 			with self.subTest(doctype=doctype):
 				self.assertEqual(visible_names(email("no_employee"), doctype), set())
