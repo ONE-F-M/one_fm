@@ -87,21 +87,29 @@ def get_current_penalty_location(location, penalty_occurence_time):
 	else:
 		return ''
 
-@frappe.whitelist()
-def get_permission_query_conditions(user):
-	user_roles = frappe.get_roles(user)
-	if user == "Administrator" or "Legal Manager" in user_roles:
-		return ""
-	elif "Penalty Issuer" in user_roles:
-		employee = frappe.get_value("Employee", {"user_id": user}, ["name"])
-		condition = '`tabPenalty Issuance`.`issuing_employee`="{employee}"'.format(employee = employee)
-		return condition
+# Roles that see every Penalty Issuance. Legal User is the read-only viewer role, so it must
+# outrank Penalty Issuer: a supervisor holding both would otherwise see only his own penalties.
+PENALTY_VIEW_ALL_ROLES = ("Legal Manager", "Legal User")
 
-def has_permission():
-	user_roles = frappe.get_roles(frappe.session.user)
-	if frappe.session.user == "Administrator" or "Legal Manager" in user_roles or "Penalty Issuer" in user_roles:
-		print("True")
-		# dont allow non Administrator user to view / edit Administrator user
+
+def get_permission_query_conditions(user=None):
+	user = user or frappe.session.user
+	user_roles = frappe.get_roles(user)
+	if user == "Administrator" or any(role in user_roles for role in PENALTY_VIEW_ALL_ROLES):
+		return ""
+	if "Penalty Issuer" in user_roles:
+		employee = frappe.db.get_value("Employee", {"user_id": user}, "name")
+		return "`tabPenalty Issuance`.`issuing_employee` = {employee}".format(
+			employee=frappe.db.escape(employee or "")
+		)
+
+
+def has_permission(doc=None, ptype=None, user=None, debug=False):
+	user = user or frappe.session.user
+	user_roles = frappe.get_roles(user)
+	if user == "Administrator" or "Penalty Issuer" in user_roles or any(
+		role in user_roles for role in PENALTY_VIEW_ALL_ROLES
+	):
 		return True
 	if "Penalty Recipient" in user_roles:
 		return False

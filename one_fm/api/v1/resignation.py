@@ -2,6 +2,7 @@ import frappe
 import json
 from frappe import _
 from frappe.utils.file_manager import save_file
+from frappe.model.workflow import apply_workflow
 from one_fm.api.mobile_utils import get_param, get_all_params
 from one_fm.api.v1.utils import check_own_employee, handle_attachment_internal
 from one_fm.one_fm.doctype.employee_resignation.employee_resignation import get_hr_visit_date
@@ -91,7 +92,6 @@ def create_resignation(
         doc.employment_type = emp.get("employment_type")
         doc.project_allocation = emp.get("project")
         doc.designation = emp.get("designation")
-        # The Frappe workflow is inactive; the process map's "Set State: Draft" step sets workflow_state
         doc.insert()
 
         # Step 2: Attach the letter (must happen after insert so the doc has a name)
@@ -107,7 +107,9 @@ def create_resignation(
             }
             handle_attachment_internal(doc, doc, att_data, "resignation_letter")
 
-        return {"status": "success", "message": _("Resignation saved. Submit it for review."), "name": doc.name}
+        doc.reload()
+        apply_workflow(doc, "Submit for Review")
+        return {"status": "success", "message": _("Resignation submitted successfully"), "name": doc.name}
 
     except Exception as e:
         frappe.log_error("Create Resignation Error", f"Exception: {str(e)}\n\nTraceback:\n{frappe.get_traceback()}")
@@ -208,8 +210,9 @@ def extend_resignation(
 
             handle_attachment_internal(ext, ext, att_data, "extension_letter")
 
-        # The process map opened a Draft task for the owner on insert; completing it moves the request on.
-        submit_for_review("Employee Resignation Date Adjustment", ext.name)
+        # Advance from Draft to Pending Supervisor now that the letter is attached
+        ext.reload()
+        apply_workflow(ext, "Submit for Review")
 
         return {
             "status": "success",
@@ -299,8 +302,9 @@ def withdraw_resignation(
 
             handle_attachment_internal(withdrawal, withdrawal, att_data, "resignation_withdrawal_letter")
 
-        # The process map opened a Draft task for the owner on insert; completing it moves the withdrawal on.
-        submit_for_review("Employee Resignation Withdrawal", withdrawal.name)
+        # Advance from Draft to Pending Supervisor now that the letter is attached
+        withdrawal.reload()
+        apply_workflow(withdrawal, "Submit for Review")
 
         # Notify offboarding officer
         try:
@@ -321,45 +325,6 @@ def withdraw_resignation(
     except Exception as e:
         frappe.log_error("Withdrawal Error", frappe.get_traceback())
         frappe.throw(str(e), frappe.ValidationError)
-
-
-def submit_for_review(doctype: str, name: str):
-    """Complete the owner's waiting "Submit for Review" task of the record's process map.
-
-    The map's Check Submit gate sends the task back with a comment when the record needs fixing;
-    that comment is thrown so the mobile app shows it.
-    """
-    task = get_waiting_task(doctype, name, "Submit for Review")
-    if not task:
-        frappe.throw(_("{0} {1} was saved as a draft but could not be submitted for review.").format(_(doctype), name))
-    complete_waiting_task(task, "Submit for Review")
-    if get_waiting_task(doctype, name, "Submit for Review"):
-        reason = frappe.db.get_value(
-            "Comment",
-            {"reference_doctype": doctype, "reference_name": name, "comment_type": "Comment"},
-            "content",
-            order_by="creation desc",
-        )
-        frappe.throw(frappe.utils.strip_html((reason or _("{0} {1} could not be submitted for review.").format(_(doctype), name)).replace("<br>", "\n")))
-
-
-def get_waiting_task(doctype: str, name: str, action: str):
-    """The Processa task of the record the session user can action with `action`, or None."""
-    from processa.api.instances import get_active_bpmn_tasks
-
-    return next(
-        (
-            task for task in get_active_bpmn_tasks(doctype, name)
-            if task.get("can_action") and any(d.get("action") == action for d in task.get("task_actions_detail") or [])
-        ),
-        None,
-    )
-
-
-def complete_waiting_task(task: dict, action: str):
-    from processa.api.instances import complete_task
-
-    return complete_task(task["instance_name"], task["task_id"], frappe.as_json({"action": action}))
 
 
 @frappe.whitelist()

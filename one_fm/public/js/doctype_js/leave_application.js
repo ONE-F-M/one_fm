@@ -29,7 +29,15 @@ frappe.ui.form.on("Leave Application", {
               frappe.call({
                 doc: frm.doc,
                 method: 'update_attendance',
+                freeze: true,
+                freeze_message: __('Updating Attendance...'),
                 callback: function(r) {
+                  // On a server error Frappe shows its default error dialog and
+                  // does not reach here; guard anyway so we never reload over it.
+                  if (r && r.exc) {
+                    return;
+                  }
+                  // The server already shows a success alert; just refresh the form.
                   frm.reload_doc();
                 }
               });
