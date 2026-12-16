@@ -15,7 +15,6 @@ frappe.ui.form.on('Onboard Employee', {
 	},
 	refresh: function(frm) {
 		show_hide_fields(frm)
-		set_progress_html(frm);
 		if (frm.doc.employee) {
 			frm.add_custom_button(__('Employee'), function() {
 				frappe.set_route("Form", "Employee", frm.doc.employee);
@@ -228,71 +227,6 @@ var show_hide_fields = function(frm){
 		
 	}
 }
-
-var set_progress_html = function(frm) {
-	var $wrapper = frm.fields_dict['progress_html'].$wrapper;
-	var selected = 'btn-primary';
-
-	var work_contract = 'work_contract';
-	var field_html = `<div class="row"><div class="col-sm-12">`
-	field_html += get_progress_details(frm, 'Orientation', frm.doc.candidate_orientation_progress || 0, frm.doc.candidate_orientation_docstatus || 0);
-	field_html += get_progress_details(frm, 'Work Contract', frm.doc.work_contract_progress || 0, frm.doc.work_contract_docstatus || 0);
-	field_html += get_progress_details(frm, 'Duty Commencement', frm.doc.duty_commencement_progress || 0, frm.doc.duty_commencement_docstatus || 0);
-	field_html += get_progress_details(frm, 'Bank Account', frm.doc.bank_account_progress || 0, frm.doc.bank_account_docstatus || 0);
-	field_html += get_progress_details(frm, 'Accommodation', 0, 0);
-	field_html += get_progress_details(frm, 'Transportation', 0, 0);
-	field_html += get_progress_details(frm, 'Assets for Work', 0, 0);
-	field_html += get_progress_details(frm, 'Employee ID', frm.doc.employee_id_progress || 0, frm.doc.employee_id_docstatus || 0);
-	field_html += get_progress_details(frm, 'Transfer Paper', 0, 0);
-	field_html += `</div>`
-	var progress = 35
-	var progress_bgc = 'blue';
-	field_html += `<hr/><div class="row">
-		<div class="col-sm-12">
-			<div class="col-sm-2 small">Onboarding</div>
-			<div class="col-sm-10">
-				<div class="progress level" style="margin: 3px;">
-					<div class="progress-bar progress-bar-success" role="progressbar"
-						aria-valuenow=${progress}
-						aria-valuemin="0" aria-valuemax="100" style="width: ${progress}%; background-color: ${progress_bgc};">
-					</div>
-				</div>
-			</div>
-		</div>
-	</div>`;
-	$wrapper
-		.html(field_html);
-	// $wrapper.on('click', '.work_contract', function() {
-	// 	if(frm.doc.docstatus == 0){
-	// 		var $btn = $(this);
-	// 		$wrapper.find('.work_contract').removeClass('btn-primary');
-	// 		$btn.addClass('btn-primary');
-	// 		console.log($btn.attr('data'));
-	// 	}
-	// });
-};
-
-var get_progress_details = function(frm, doctype, progress, docstatus) {
-	var progress_bgc = '00FF00';
-	progress_bgc = 'blue';
-	if(docstatus == 1){
-		progress_bgc = '00FF00';
-	}
-	if (docstatus == 2){
-		progress_bgc = 'red';
-	}
-	return `<div class="col-sm-6"><div class="col-sm-5 small">
-		${doctype}
-	</div>
-	<div class="col-sm-7">
-		<div class="progress level" style="margin: 3px;">
-			<div class="progress-bar progress-bar-success" role="progressbar"
-				aria-valuenow=${progress}
-				aria-valuemin="0" aria-valuemax="100" style="width: ${progress}%; background-color: ${progress_bgc};">
-			</div>
-		</div>
-	</div></div>`
-};
 
 var set_shift_working_btn = function(frm) {
 	yes_no_html_buttons(frm, frm.doc.shift_working, 'shift_working_html', 'shift_working', 'Will The Employee Work In Shifts?');

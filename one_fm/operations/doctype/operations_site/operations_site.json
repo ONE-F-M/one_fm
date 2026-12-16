@@ -7,11 +7,14 @@
  "engine": "InnoDB",
  "field_order": [
   "project",
+  "project_manager",
+  "project_manager_name",
   "column_break_2",
   "status",
   "section_break_4",
   "site_name",
   "site_location",
+  "dsot_approved",
   "column_break_7",
   "site_supervisor",
   "is_managed_by_helpdesk",
@@ -61,6 +64,16 @@
    "options": "Location"
   },
   {
+   "default": "0",
+   "fieldname": "dsot_approved",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_preview": 1,
+   "in_standard_filter": 1,
+   "label": "DSOT Approved",
+   "read_only_depends_on": "eval:!frappe.user.has_role('Projects Manager') && !frappe.user.has_role('Operations Manager')"
+  },
+  {
    "fieldname": "column_break_7",
    "fieldtype": "Column Break"
   },
@@ -69,6 +82,24 @@
    "fieldtype": "Link",
    "label": "Project",
    "options": "Project"
+  },
+  {
+   "fetch_from": "project.project_manager",
+   "fieldname": "project_manager",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "in_standard_filter": 1,
+   "label": "Project Manager",
+   "options": "Employee",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "project_manager.employee_name",
+   "fieldname": "project_manager_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Project Manager Name",
+   "read_only": 1
   },
   {
    "fieldname": "section_break_15",
@@ -216,7 +247,7 @@
   }
  ],
  "links": [],
- "modified": "2026-05-14 18:38:11.393030",
+ "modified": "2026-12-15 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Operations",
  "name": "Operations Site",

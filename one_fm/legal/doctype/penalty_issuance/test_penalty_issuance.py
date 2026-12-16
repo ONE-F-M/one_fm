@@ -50,6 +50,10 @@ class TestPenaltyIssuance(FrappeTestCase):
 		):
 			self.assertNotIn(method, vars(PenaltyIssuance))
 
+	def test_the_process_can_move_a_submitted_issuance_between_states(self):
+		field = frappe.get_meta("Penalty Issuance").get_field("workflow_state")
+		self.assertEqual(field.allow_on_submit, 1)
+
 	def test_an_issuance_the_process_refused_is_reported(self):
 		try:
 			issuance = make_penalty_issuance().insert(ignore_permissions=True)
