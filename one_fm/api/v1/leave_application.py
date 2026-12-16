@@ -9,7 +9,6 @@ import collections
 from frappe.utils import cint, cstr, getdate, add_months, add_days, strip_html
 from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on, get_leave_allocation_records, get_leave_details
 
-from one_fm.api.api import upload_file
 from one_fm.api.tasks import get_action_user,get_notification_user
 from one_fm.api.v1.utils import check_own_employee, get_own_employee, log_access_mismatch, not_own_employee_response, response, validate_date
 from one_fm.utils import check_if_backdate_allowed, get_approver, get_approver_user
@@ -460,13 +459,22 @@ def new_leave_application(employee: str, from_date: str,to_date: str,leave_type:
     leave.custom_reliever_ = reliever
     leave.resumption_date = resumption_date
     leave.leave_approver_name = frappe.db.get_value("User", leave_approver, 'full_name')
-    leave.save(ignore_permissions=True)
-    frappe.db.commit()
+    # The lifecycle process saves the leave on insert, so the proof document must be on it before the first save.
+    # A "new-" attached_to_name is relinked to the saved leave by LeaveApplicationOverride.update_attachment_name.
     if attachments:
-        _file = upload_file(leave, "", attachments['attachment_hashed_name'], "", attachments['attachment_file'], is_private=True)
+        _file = frappe.get_doc({
+            "doctype": "File",
+            "attached_to_doctype": leave.doctype,
+            "attached_to_name": "new-leave-application-" + frappe.generate_hash(length=10),
+            "file_name": attachments['attachment_hashed_name'],
+            "is_private": 1,
+            "content": attachments['attachment_file'],
+        })
+        _file.save()
         leave.append('proof_documents', {'description':attachments['attachment_name'], 
             "attachments":_file.file_url})
-    leave.save()
+    leave.save(ignore_permissions=True)
+    frappe.db.commit()
     # The Leave Application Lifecycle process opened a Draft task on insert;
     # completing it with Submit for Review moves the leave on to the reliever/approver.
     task = get_waiting_leave_task(leave.name, "Submit for Review")
