@@ -265,6 +265,7 @@
    "fieldtype": "Section Break"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "workflow_state",
    "fieldtype": "Link",
    "hidden": 1,
@@ -274,7 +275,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Legal",
  "name": "Penalty Issuance",
