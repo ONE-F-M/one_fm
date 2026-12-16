@@ -738,9 +738,6 @@ scheduler_events = {
 		"15 0 * * *": [ # create shift assignment
 			'one_fm.api.tasks.assign_am_shift'
 		],
-		"45 1 * * *": [ # validate shift assignment
-			'one_fm.api.tasks.validate_am_shift_assignment'
-		],
 		"15 13 * * *":[ # Attendance Check
 			'one_fm.one_fm.doctype.attendance_check.attendance_check.attendance_check_pending_approval_check'
 		],
