@@ -696,10 +696,6 @@ scheduler_events = {
 			# refusal. On this schedule because it only counts working days anyway.
 			'one_fm.grd.doctype.work_permit.work_permit.auto_reject_unanswered_previous_company'
 		],
-		"0/15 * * * *": [ #At every 15th minute from 0 through 59.”
-			# 'one_fm.api.tasks.process_attendance',
-			"one_fm.api.tasks.update_shift_type"
-		],
 		"0/5 * * * *": [
 			"one_fm.api.tasks.run_checkin_reminder",
 			# "one_fm.api.tasks.checkin_checkout_supervisor_reminder",
