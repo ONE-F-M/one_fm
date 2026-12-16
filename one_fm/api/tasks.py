@@ -727,34 +727,6 @@ def fetch_non_shift(date, s_type):
 	return roster
 
 
-def assign_am_shift():
-	date = cstr(getdate())
-	end_previous_shifts("AM")
-	employment_type = ["Full-time", "Part-time", "Intern", "Subcontractor"]
-	roster = frappe.db.sql("""
-			SELECT * from `tabEmployee Schedule` ES
-			WHERE
-			ES.date = '{date}'
-			AND ES.employee_availability IN ("Working", "On-the-job Training")
-			AND ES.is_replaced = 0
-			AND ES.roster_type = "Basic"
-			AND ES.shift_type IN(
-				SELECT name from `tabShift Type` st
-				WHERE st.start_time >= '01:00:00'
-				AND  st.start_time < '13:00:00')
-			AND ES.employee IN(
-				SELECT name from `tabEmployee`
-				WHERE status = "Active"
-    			AND employment_type IN {employment_type})
-	""".format(date=cstr(date), employment_type=tuple(employment_type)), as_dict=1)
-
-	non_shift = fetch_non_shift(date, "AM")
-	if non_shift:
-		roster.extend(non_shift)
-
-	create_shift_assignment(roster, date, 'AM')
-	create_client_event_shift_assignment(date)
-
 def assign_pm_shift():
 	date = cstr(getdate())
 	end_previous_shifts("PM")

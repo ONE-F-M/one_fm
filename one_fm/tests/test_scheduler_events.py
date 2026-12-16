@@ -21,6 +21,9 @@ class TestSchedulerEvents(FrappeTestCase):
 	def test_shift_type_sync_job_is_not_scheduled(self):
 		self.assertNotIn(REMOVED_JOB, list(_methods(hooks.scheduler_events)))
 
+	def test_am_shift_assignment_job_is_not_scheduled(self):
+		self.assertNotIn("one_fm.api.tasks.assign_am_shift", list(_methods(hooks.scheduler_events)))
+
 	def test_quarter_hour_cron_key_is_gone(self):
 		self.assertNotIn("0/15 * * * *", hooks.scheduler_events["cron"])
 
