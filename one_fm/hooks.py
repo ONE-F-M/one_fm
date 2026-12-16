@@ -747,9 +747,6 @@ scheduler_events = {
         "0 6 * * *": [ # update currency exchange rates daily at 6 am
 			"one_fm.tasks.one_fm.currency_exchange.update_currency_exchange_rates"
 		],
-		"45 13 * * *": [ # validate shift assignmet
-			'one_fm.api.tasks.validate_pm_shift_assignment'
-		],
 		"45 12 * * *": [ # mark all attendance for previous day at 12:45 pm today
 			'one_fm.overrides.attendance.mark_all_attendance'
 		],
