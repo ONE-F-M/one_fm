@@ -234,7 +234,6 @@ var allow_only_attendance_manager = (frm) => {
 				},
 				callback: (r) => {
 					if (!r.message){
-						frm.page.clear_actions_menu();
 						frm.set_df_property('attendance_status', 'read_only', 1)
 						frm.set_df_property('justification', 'read_only', 1)
 						frm.set_df_property('comment', 'read_only', 1)
