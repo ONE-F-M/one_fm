@@ -1006,64 +1006,6 @@ def missing_shift_assignment_support_email(roster, is_scheduler_email=False):
 	msg = frappe.render_template('one_fm/templates/emails/missing_shift_assignment.html', context={"rosters": roster})
 	sendemail(sender=sender, recipients= recipient, content=msg, subject="Missed Shift Assignments List", delayed=False, is_scheduler_email=is_scheduler_email)
 
-def overtime_shift_assignment():
-	"""
-	This method is to generate Shift Assignment for Employee Scheduling
-	with roster type 'Over_Time'. It first looks up for Shift Assignment
-	of the employee for the day if he has any. Change the Status to "Inactive"
-	and proceeds with creating New shift Assignments with Roster Type OverTime.
-	"""
-	date = cstr(getdate())
-	now_time = add_to_date(now_datetime(), hours=1).strftime("%H:%M:00")
-	# WI-002283: a second overtime shift for somebody already working that day waits for
-	# a decision, and must not be given a Shift Assignment while it does. Rejected ones -
-	# refused outright, or left unanswered until the shift had ended - never get one.
-	roster = frappe.get_all(
-		"Employee Schedule",
-		{
-			"date": date,
-			"employee_availability": "Working",
-			"roster_type": "Over-Time",
-			"is_replaced": 0,
-			"workflow_state": ["not in", ["Pending DSOT Approval", "Rejected"]],
-		},
-		["*"],
-	)
-	shift_request = frappe.db.sql(f"""SELECT sr.*, 'Shift Request' as doctype FROM `tabShift Request` sr
-								WHERE '{date}' between  sr.from_date and sr.to_date
-								AND sr.roster_type = 'Over-Time'
-								AND sr.workflow_state = 'Approved'""", as_dict=1)
-	if shift_request:
-		roster.extend(shift_request)
-	frappe.enqueue(process_overtime_shift, roster=roster, date=date, time=now_time, is_async=True, queue='long')
-
-def process_overtime_shift(roster, date, time):
-	for schedule in roster:
-		#Check for employee's shift assignment of the day, if he has any.
-		try:
-			if frappe.db.exists('Employee', {'employee':schedule.employee, 'status':'Active', "employment_type": ["IN", ["Full-time", "Part-time", "Intern", "Subcontractor"]]}):
-				shift_assignment = frappe.db.sql(f"""SELECT name, shift_type, end_datetime, roster_type from `tabShift Assignment` WHERE employee = '{schedule.employee}' AND date(end_datetime) = '{date}'""", as_dict=1)
-				if shift_assignment:
-					shift_end_time = frappe.get_value("Shift Type",shift_assignment[0].shift_type, "end_time")
-					#check if the given shift has ended
-					# Set status inactive before creating new shift
-					if str(shift_end_time) == str(time):
-						frappe.set_value("Shift Assignment", shift_assignment[0].name,'end_date', date)
-						frappe.set_value("Shift Assignment", shift_assignment[0].name,'status', "Inactive")
-				# Always create the Over-Time Shift Assignment for the scheduled OT.
-				# Previously this was nested under the `str(shift_end_time) == str(time)`
-				# match, which never fired for employees whose basic shift ends at a
-				# single-digit hour (e.g. a 06:00 night shift -> str(timedelta) == '6:00:00'
-				# while the cron builds '06:00:00'), and otherwise only fired in the one
-				# 5-min tick where the times happened to line up. As a result ~39% of OT
-				# schedules never got a Shift Assignment, so their OT attendance was never
-				# marked. Creation is idempotent (existence guard inside the helper plus the
-				# overlapping-shift validation), so running it every tick is safe.
-				create_overtime_shift_assignment(schedule, date)
-		except Exception as e:
-			frappe.log_error(title="Error Creating Overtime Shift Assignment", message=frappe.get_traceback())
-			continue
-
 def create_overtime_shift_assignment(schedule, date):
 		try:
 			# Idempotency guard: the scheduler runs every 5 minutes, so skip if an
