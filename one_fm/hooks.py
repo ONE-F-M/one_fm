@@ -666,7 +666,6 @@ scheduler_events = {
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",
 		'one_fm.utils.send_gp_letter_attachment_reminder3',
 		'one_fm.utils.send_gp_letter_reminder',
-        "one_fm.overrides.attendance.run_attendance_marking_hourly",
 		"one_fm.api.tasks.validate_shift_assignment",
 		'one_fm.overrides.employee_checkin.auto_generate_checkin',
 		# Email rejected candidates once 48 hours have passed since their rejection.
