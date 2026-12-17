@@ -14,6 +14,7 @@ RULE_NAME = "Action Attendance Check - Approver"
 ACTION_MARKER = "TEST-AC-LC-ACTION"
 OTHER_DOCTYPE = "Note"
 STATES = ("Draft", "Approved")
+WEEK_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
 class TestMoveAttendanceCheckLifecycleToProcessa(FrappeTestCase):
