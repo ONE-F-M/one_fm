@@ -64,6 +64,7 @@ class TestMoveAttendanceCheckLifecycleToProcessa(FrappeTestCase):
 				"rule": "Round Robin",
 				"description": "Attendance Check approver",
 				"users": [{"user": "Administrator"}],
+				"assignment_days": [{"day": day} for day in WEEK_DAYS],
 			}
 		).insert()
 
