@@ -735,20 +735,11 @@ scheduler_events = {
 		"05 23 1-31 * *": [ #“At 23:05 on every day-of-month from 1 through 31.”
 			'one_fm.tasks.one_fm.daily.roster_projection_view_task',
 		],
-		"45 1 * * *": [ # validate shift assignment
-			'one_fm.api.tasks.validate_am_shift_assignment'
-		],
 		"15 13 * * *":[ # Attendance Check
 			'one_fm.one_fm.doctype.attendance_check.attendance_check.attendance_check_pending_approval_check'
 		],
         "0 6 * * *": [ # update currency exchange rates daily at 6 am
 			"one_fm.tasks.one_fm.currency_exchange.update_currency_exchange_rates"
-		],
-		"15 12 * * *": [ # create shift assignment
-			'one_fm.api.tasks.assign_pm_shift'
-		],
-		"45 13 * * *": [ # validate shift assignmet
-			'one_fm.api.tasks.validate_pm_shift_assignment'
 		],
 		"45 12 * * *": [ # mark all attendance for previous day at 12:45 pm today
 			'one_fm.overrides.attendance.mark_all_attendance'
