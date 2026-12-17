@@ -11,6 +11,8 @@ from one_fm.setup import workflow as workflow_setup
 
 PATCH_NAME = "one_fm.patches.v15_0.move_attendance_check_lifecycle_to_processa"
 RULE_NAME = "Action Attendance Check - Approver"
+EXTRA_RULE_NAME = "Action Attendance Check - Attendance Manager"
+CHECK_MARKER = "TEST-AC-LC-CHECK"
 ACTION_MARKER = "TEST-AC-LC-ACTION"
 OTHER_DOCTYPE = "Note"
 STATES = ("Draft", "Approved")
@@ -19,12 +21,21 @@ WEEK_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
 
 class TestMoveAttendanceCheckLifecycleToProcessa(FrappeTestCase):
 	def setUp(self):
+		# Helpdesk refuses to delete any Assignment Rule while no HD Ticket rule exists.
+		if frappe.db.exists("DocType", "HD Ticket"):
+			if not frappe.db.exists("Assignment Rule", {"document_type": "HD Ticket"}):
+				self.create_assignment_rule("TEST-AC-LC HD Ticket", "HD Ticket", disabled=1)
 		self.addCleanup(self.cleanup)
 		self.cleanup()
 
 	def cleanup(self):
 		frappe.delete_doc("Workflow", "Attendance Check", ignore_missing=True, force=True)
-		frappe.delete_doc("Assignment Rule", RULE_NAME, ignore_missing=True, force=True)
+		for rule in frappe.get_all(
+			"Assignment Rule", filters={"document_type": "Attendance Check"}, pluck="name"
+		):
+			frappe.delete_doc("Assignment Rule", rule, force=True)
+		frappe.db.delete("ToDo", {"reference_name": ["like", f"{CHECK_MARKER}%"]})
+		frappe.db.delete("Attendance Check", {"name": ["like", f"{CHECK_MARKER}%"]})
 		names = frappe.get_all(
 			"Workflow Action", filters={"reference_name": ["like", f"{ACTION_MARKER}%"]}, pluck="name"
 		)
@@ -55,19 +66,37 @@ class TestMoveAttendanceCheckLifecycleToProcessa(FrappeTestCase):
 			}
 		).insert()
 
-	def create_assignment_rule(self):
+	def create_assignment_rule(self, name=RULE_NAME, document_type="Attendance Check", disabled=0):
 		frappe.get_doc(
 			{
 				"doctype": "Assignment Rule",
-				"name": RULE_NAME,
-				"document_type": "Attendance Check",
+				"name": name,
+				"document_type": document_type,
 				"assign_condition": "docstatus == 0",
 				"rule": "Round Robin",
 				"description": "Attendance Check approver",
+				"disabled": disabled,
 				"users": [{"user": "Administrator"}],
 				"assignment_days": [{"day": day} for day in WEEK_DAYS],
 			}
 		).insert()
+
+	def create_check_with_todo(self, suffix, docstatus):
+		check = frappe.get_doc(
+			{"doctype": "Attendance Check", "name": f"{CHECK_MARKER}-{suffix}", "docstatus": docstatus}
+		)
+		check.db_insert()
+		todo = frappe.get_doc(
+			{
+				"doctype": "ToDo",
+				"allocated_to": "Administrator",
+				"reference_type": "Attendance Check",
+				"reference_name": check.name,
+				"assignment_rule": RULE_NAME,
+				"description": "Approve the Attendance Check",
+			}
+		).insert()
+		return todo.name
 
 	def create_action(self, reference_doctype, suffix):
 		action = frappe.get_doc(
@@ -101,6 +130,28 @@ class TestMoveAttendanceCheckLifecycleToProcessa(FrappeTestCase):
 		execute()
 		self.assertFalse(frappe.db.exists("Assignment Rule", RULE_NAME))
 		self.assertEqual(frappe.db.count("Assignment Rule", {"document_type": "Attendance Check"}), 0)
+
+	def test_patch_removes_every_attendance_check_rule(self):
+		self.create_assignment_rule()
+		self.create_assignment_rule(EXTRA_RULE_NAME)
+
+		execute()
+		self.assertEqual(frappe.db.count("Assignment Rule", {"document_type": "Attendance Check"}), 0)
+
+	def test_patch_closes_rule_todos_of_finished_checks_only(self):
+		self.create_assignment_rule()
+		submitted_todo = self.create_check_with_todo("SUBMITTED", 1)
+		pending_todo = self.create_check_with_todo("PENDING", 0)
+
+		execute()
+
+		self.assertEqual(frappe.db.get_value("ToDo", submitted_todo, "status"), "Closed")
+		self.assertEqual(frappe.db.get_value("ToDo", pending_todo, "status"), "Open")
+		self.assertIsNone(frappe.db.get_value("ToDo", pending_todo, "assignment_rule"))
+		todo = frappe.get_doc("ToDo", pending_todo)
+		todo.status = "Closed"
+		todo.save()
+		self.assertEqual(frappe.db.get_value("ToDo", pending_todo, "status"), "Closed")
 
 	def test_patch_removes_attendance_check_workflow_actions_only(self):
 		check_action = self.create_action("Attendance Check", "AC")
