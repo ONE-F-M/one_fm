@@ -1086,47 +1086,6 @@ def missing_shift_assignment_support_email(roster, is_scheduler_email=False):
 	msg = frappe.render_template('one_fm/templates/emails/missing_shift_assignment.html', context={"rosters": roster})
 	sendemail(sender=sender, recipients= recipient, content=msg, subject="Missed Shift Assignments List", delayed=False, is_scheduler_email=is_scheduler_email)
 
-def validate_pm_shift_assignment():
-	date = cstr(getdate())
-	end_previous_shifts("PM")
-	roster = frappe.db.sql("""
-			SELECT * from `tabEmployee Schedule` ES
-			WHERE
-			ES.date = '{date}'
-			AND ES.employee_availability = "Working"
-			AND ES.roster_type = "Basic"
-			AND ES.is_replaced = 0
-			AND ES.shift_type IN(
-				SELECT name from `tabShift Type` st
-				WHERE st.start_time < '01:00:00' OR st.start_time >= '13:00:00'
-				)
-			AND ES.employee
-			NOT IN (Select employee from `tabShift Assignment` tSA
-			WHERE
-				tSA.employee = ES.employee
-				AND tSA.start_date='{date}'
-				AND tSA.roster_type = "Basic"
-				AND tSA.shift_type IN(
-					SELECT name from `tabShift Type` st
-					WHERE st.start_time < '01:00:00' OR st.start_time >= '13:00:00'))
-			AND ES.employee
-			NOT IN (Select employee from `tabEmployee` E
-			WHERE
-				E.name = ES.employee
-				AND E.status IN ("Left", "Vacation", "Court Case"))
-	""".format(date=cstr(date)), as_dict=1)
-	non_shift = fetch_non_shift(date, "PM")
-	if non_shift:
-		roster.extend(non_shift)
-
-	# remove approved leaves for today
-	todays_leaves = get_today_leaves(str(date))
-	roster = [i for i in roster if not i.employee in todays_leaves]
-
-	if len(roster)>0:
-		missing_shift_assignment_support_email(roster)
-		frappe.enqueue(create_shift_assignment, roster = roster, date = date, time='PM', is_async=True, queue='long')
-
 def overtime_shift_assignment():
 	"""
 	This method is to generate Shift Assignment for Employee Scheduling
