@@ -766,3 +766,4 @@ one_fm.patches.v15_0.move_employee_uniform_workflow_to_processa #2026-12-14 the 
 one_fm.patches.v15_0.move_candidate_orientation_cancellation_to_processa #2026-12-15 Candidate Orientation Cancellation map cancels the record; Workflow off
 one_fm.patches.v15_0.add_appraisal_processa_fields #2026-12-14 Appraisal Lifecycle map fields and the Reviewed workflow state
 one_fm.patches.v15_0.remove_absence_case_detection_job #2026-12-16 the absence check runs as the Processa map Absence Case Detection Scheduler
+one_fm.patches.v15_0.move_attendance_check_lifecycle_to_processa #2026-12-16 Attendance Check Lifecycle map drives the record; Workflow and assignment rule off
