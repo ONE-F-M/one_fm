@@ -8,6 +8,7 @@ PM_VALIDATION_JOB = "one_fm.api.tasks.validate_pm_shift_assignment"
 AM_VALIDATION_JOB = "one_fm.api.tasks.validate_am_shift_assignment"
 AM_SHIFT_JOB = "one_fm.api.tasks.assign_am_shift"
 ATTENDANCE_PENALTY_JOB = "one_fm.api.tasks.issue_penalties"
+OVERTIME_SHIFT_JOB = "one_fm.api.tasks.overtime_shift_assignment"
 
 
 def _methods(node):
@@ -40,6 +41,9 @@ class TestSchedulerEvents(FrappeTestCase):
 
 	def test_attendance_penalty_job_is_not_scheduled(self):
 		self.assertNotIn(ATTENDANCE_PENALTY_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_overtime_shift_assignment_job_is_not_scheduled(self):
+		self.assertNotIn(OVERTIME_SHIFT_JOB, list(_methods(hooks.scheduler_events)))
 
 	def test_quarter_hour_cron_key_is_gone(self):
 		self.assertNotIn("0/15 * * * *", hooks.scheduler_events["cron"])
