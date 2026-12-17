@@ -1616,12 +1616,6 @@ class AttendanceMarking():
             frappe.log_error(message=frappe.get_traceback(), title=f"Hourly Attendance Marking - {str(e)}")
 
 
-def run_attendance_marking_hourly():
-    """Marks Attendances for Hourly Employees based on Employee Checkin."""
-    attendance_marking = AttendanceMarking()
-    attendance_marking.get_datetime()
-    frappe.enqueue(attendance_marking.mark_shift_attendance, queue="long", timeout=4000)
-
 def mark_day_off_for_yesterday():
     """Marks Attendances for Hourly Employees based on Employee Checkin."""
     start_date = add_days(getdate(), -1)
