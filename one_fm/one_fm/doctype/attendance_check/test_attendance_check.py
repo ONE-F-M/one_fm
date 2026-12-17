@@ -3,10 +3,11 @@
 
 # import frappe
 from frappe.tests.utils import FrappeTestCase
-from unittest.mock import MagicMock, patch as upatch
+from unittest.mock import MagicMock, call, patch as upatch
 import frappe
 
 from one_fm.one_fm.doctype.attendance_check.attendance_check import (
+    AttendanceCheck,
     insert_attendance_check_records,
     create_attendance_check,
     get_absentees_on_date,
@@ -329,7 +330,6 @@ class TestAttendanceCheckMockDB(FrappeTestCase):
     def test_insert_attendance_check_absent_creates_attendance_record(self):       
         ac = MagicMock(attendance_status="Absent", workflow_state="Approved", name="AC001")
         ac.save.return_value = None
-        ac.on_submit.return_value = None
         frappe.get_last_doc.return_value = ac
         attendance = MagicMock(status="Absent", working_hours=0, reference_doctype="Attendance Check", reference_docname=ac.name)
         frappe.get_doc.return_value = attendance
@@ -343,12 +343,44 @@ class TestAttendanceCheckMockDB(FrappeTestCase):
         ac.attendance_status = "Absent"
         ac.workflow_state = "Approved"
         ac.save()
-        ac.on_submit()
         attendance = frappe.get_doc("Attendance", self.attendance.name)
         self.assertEqual(attendance.status, "Absent")
         self.assertEqual(attendance.working_hours, 0)
         self.assertEqual(attendance.reference_doctype, "Attendance Check")
         self.assertEqual(attendance.reference_docname, ac.name)
+
+    def test_before_insert_only_validates_duplicate(self):
+        doc = MagicMock()
+        AttendanceCheck.before_insert(doc)
+        self.assertEqual(doc.method_calls, [call.validate_duplicate()])
+
+    def test_lifecycle_methods_are_removed_from_controller(self):
+        removed = (
+            "get_shift_assignment", "get_shift_site", "get_checkins_details", "get_attendance_request",
+            "get_shift_permission", "get_approver_user", "set_attedance_check_approver",
+            "fetch_and_set_site_supervisor", "after_insert", "validate", "get_active_grace_action",
+            "is_grace_period_active", "apply_grace_period_autofill", "validate_is_replaced_shift_assignment",
+            "validate_justification", "set_action", "on_submit", "create_attendance_check_action",
+            "check_on_leave_record", "get_draft_leave_records", "get_approved_leave_records",
+            "validate_day_off", "get_shift_request",
+        )
+        for name in removed:
+            self.assertNotIn(name, vars(AttendanceCheck))
+
+    def test_validate_duplicate_blocks_second_check(self):
+        frappe.db.get_value.return_value = frappe._dict(name="HR-AC-EMP001_2025-08-20_Basic", workflow_state="Draft")
+        doc = MagicMock(doctype="Attendance Check", employee="EMP001", date="2025-08-20", roster_type="Basic")
+        with upatch("frappe.throw", MagicMock(side_effect=frappe.ValidationError)) as mock_throw:
+            with self.assertRaises(frappe.ValidationError):
+                AttendanceCheck.validate_duplicate(doc)
+        self.assertIn("Attendance Check already exist for EMP001", mock_throw.call_args[0][0])
+
+    def test_validate_duplicate_allows_first_check(self):
+        frappe.db.get_value.return_value = None
+        doc = MagicMock(doctype="Attendance Check", employee="EMP001", date="2025-08-20", roster_type="Basic")
+        with upatch("frappe.throw", MagicMock()) as mock_throw:
+            AttendanceCheck.validate_duplicate(doc)
+        mock_throw.assert_not_called()
 
     def test_get_absentees_on_date(self):
         with upatch("frappe.db.get_list", MagicMock(return_value=["EMP001"])):
