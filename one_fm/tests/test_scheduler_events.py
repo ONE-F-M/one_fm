@@ -6,6 +6,7 @@ REMOVED_JOB = "one_fm.api.tasks.update_shift_type"
 PM_SHIFT_JOB = "one_fm.api.tasks.assign_pm_shift"
 PM_VALIDATION_JOB = "one_fm.api.tasks.validate_pm_shift_assignment"
 AM_VALIDATION_JOB = "one_fm.api.tasks.validate_am_shift_assignment"
+AM_SHIFT_JOB = "one_fm.api.tasks.assign_am_shift"
 ATTENDANCE_PENALTY_JOB = "one_fm.api.tasks.issue_penalties"
 
 
@@ -33,6 +34,9 @@ class TestSchedulerEvents(FrappeTestCase):
 
 	def test_am_shift_assignment_validation_job_is_not_scheduled(self):
 		self.assertNotIn(AM_VALIDATION_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_am_shift_assignment_job_is_not_scheduled(self):
+		self.assertNotIn(AM_SHIFT_JOB, list(_methods(hooks.scheduler_events)))
 
 	def test_attendance_penalty_job_is_not_scheduled(self):
 		self.assertNotIn(ATTENDANCE_PENALTY_JOB, list(_methods(hooks.scheduler_events)))

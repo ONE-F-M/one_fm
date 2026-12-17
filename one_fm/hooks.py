@@ -732,9 +732,6 @@ scheduler_events = {
 		"05 23 1-31 * *": [ #“At 23:05 on every day-of-month from 1 through 31.”
 			'one_fm.tasks.one_fm.daily.roster_projection_view_task',
 		],
-		"15 0 * * *": [ # create shift assignment
-			'one_fm.api.tasks.assign_am_shift'
-		],
 		"15 13 * * *":[ # Attendance Check
 			'one_fm.one_fm.doctype.attendance_check.attendance_check.attendance_check_pending_approval_check'
 		],
