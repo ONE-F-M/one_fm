@@ -4,8 +4,7 @@ from datetime import datetime, timedelta
 
 from frappe.model.document import Document
 from one_fm.processor import sendemail
-import frappe,json
-from frappe.desk.form.assign_to import add as add_assignment
+import frappe
 from frappe.utils import add_days, today, now, getdate
 from one_fm.utils import (
     production_domain,
