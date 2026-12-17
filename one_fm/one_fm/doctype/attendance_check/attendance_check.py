@@ -197,7 +197,7 @@ def _create_attendance_check_action_doc(attendance_check):
             return
 
         # Skip if the employee already has an open (not Closed) Attendance Check
-        # Action \u2014 a new one may only start once the previous lifecycle is Closed.
+        # Action - a new one may only start once the previous lifecycle is Closed.
         from one_fm.one_fm.doctype.attendance_check_action.attendance_check_action import (
             get_open_action_for_employee,
         )
