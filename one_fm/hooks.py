@@ -706,9 +706,6 @@ scheduler_events = {
 			#"one_fm.api.tasks.automatic_checkout",
 			"one_fm.one_fm.doctype.password_reset_token.password_reset_token.revoke_password_tokens",
 		],
-		"37 23 * * *": [  #“At 23:37.”
-			'one_fm.api.tasks.issue_penalties'
-		],
 		"30 10 * * *": [
 			'one_fm.utils.create_gp_letter_request'
 		],
