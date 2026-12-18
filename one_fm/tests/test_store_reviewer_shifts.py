@@ -53,11 +53,15 @@ def _make_shift_type(start, end):
 	return shift_type.name
 
 
-def _set_reviewer(employee, shift_types):
+def _set_slots(shift_types):
 	settings = frappe.get_single("Operation Settings")
-	settings.store_reviewer = employee
 	settings.set("store_reviewer_shift_types", [{"shift_type": name} for name in shift_types])
 	settings.save()
+
+
+def _set_reviewer(employee, shift_types):
+	frappe.db.set_value("Employee", employee, "is_store_reviewer", 1)
+	_set_slots(shift_types)
 
 
 def _assignments(employee):
@@ -132,15 +136,35 @@ class TestStoreReviewerShifts(FrappeTestCase):
 		self.assertEqual([a.shift_type for a in _assignments(self.employee)], [self.morning, self.late])
 
 	def test_does_nothing_without_a_reviewer(self):
-		_set_reviewer(None, [self.morning])
+		_set_slots([self.morning])
 
 		fill_store_reviewer_shifts()
 
 		self.assertEqual(_assignments(self.employee), [])
 
-	def test_an_inactive_reviewer_fails_loudly(self):
-		inactive = _make_employee(status="Left")
-		_set_reviewer(inactive, [self.morning])
+	def test_every_flagged_employee_gets_every_slot(self):
+		second = _make_employee()
+		_set_reviewer(self.employee, [self.morning, self.late])
+		frappe.db.set_value("Employee", second, "is_store_reviewer", 1)
 
-		with self.assertRaises(frappe.ValidationError):
-			fill_store_reviewer_shifts()
+		fill_store_reviewer_shifts()
+
+		for employee in (self.employee, second):
+			self.assertEqual([a.shift_type for a in _assignments(employee)], [self.morning, self.late])
+
+	def test_an_unflagged_employee_gets_nothing(self):
+		flagged = _make_employee()
+		_set_reviewer(flagged, [self.morning, self.late])
+
+		fill_store_reviewer_shifts()
+
+		self.assertEqual(len(_assignments(flagged)), 2)
+		self.assertEqual(_assignments(self.employee), [])
+
+	def test_a_flagged_employee_who_has_left_gets_nothing_and_the_job_does_not_fail(self):
+		left = _make_employee(status="Left")
+		_set_reviewer(left, [self.morning])
+
+		fill_store_reviewer_shifts()
+
+		self.assertEqual(_assignments(left), [])

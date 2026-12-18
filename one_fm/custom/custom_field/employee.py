@@ -18,6 +18,13 @@ def get_employee_custom_fields():
 				"label": "Is Rambo Reliever",
 			},
 			{
+				"description": "Google Play and App Store reviewers sign in as this employee. Its shifts are filled every hour.",
+				"fieldname": "is_store_reviewer",
+				"fieldtype": "Check",
+				"insert_after": "custom_is_rambo_reliever",
+				"label": "Store Reviewer",
+			},
+			{
 				"fieldname": "custom_enable_face_recognition",
 				"fieldtype": "Check",
 				"insert_after": "checkin_location",
