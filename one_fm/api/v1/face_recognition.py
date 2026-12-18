@@ -55,14 +55,14 @@ def enroll(employee_id: str = None, filename: str = None, video: str = None, vid
 
         if not check_own_employee(employee_id):
             return not_own_employee_response()
-        employee_name = frappe.db.get_value("Employee", {"employee_id": employee_id}, "name")
-        if not employee_name:
+        employee = frappe.db.get_value("Employee", {"employee_id": employee_id}, ["name", "custom_enable_face_recognition"], as_dict=1)
+        if not employee:
             return response(_("Employee Not Found"), 404, None,
                             _("No employee record found for Employee ID {0}. Please contact the IT Helpdesk.").format(employee_id))
 
         # check Face Recognition Endpoint
 
-        if endpoint_state:
+        if endpoint_state and employee.custom_enable_face_recognition:
             if not face_recog_base_url:
                 frappe.log_error(
                     title=f"Mobile API: face_recognition.enroll | {employee_id}",
@@ -78,7 +78,7 @@ def enroll(employee_id: str = None, filename: str = None, video: str = None, vid
         if not status:
             return response(_("Enrollment Failed"), 400, None, message)
 
-        doc = frappe.get_doc("Employee", employee_name)
+        doc = frappe.get_doc("Employee", employee.name)
 
         # Set a context flag to indicate an API update (It will affect in 'Employee' validate method)
         frappe.flags.allow_enrollment_update = True
