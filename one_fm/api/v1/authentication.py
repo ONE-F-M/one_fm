@@ -422,6 +422,9 @@ def update_own_password(current_password: str, new_password: str):
 			return response(_("Forbidden"), 403, None,
 				_("Please sign in to change your password."))
 
+		if frappe.db.exists("Employee", {"user_id": user, "is_store_reviewer": 1}):
+			return response(_("Not Allowed"), 403, None, _("Password change is turned off for this account."))
+
 		if not current_password:
 			return response(_("Missing Password"), 400, None,
 				_("Please enter your current password."), error_code="WRONG_CURRENT_PASSWORD")
