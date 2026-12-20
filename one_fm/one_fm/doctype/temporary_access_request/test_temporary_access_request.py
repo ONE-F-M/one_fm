@@ -338,6 +338,69 @@ class TestTemporaryAccessRequest(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("DocShare", {"user": REQUESTER, "share_name": self.brand}))
 		self.assertEqual(sync_temporary_access()["granted"], 1)  # the next locked run grants it
 
+	def test_rename_refreshes_the_grant_map_at_once(self):
+		# rename_doc ends with frappe.clear_cache(), which also drops the grant map.
+		tar = self.grant_all()
+		with self.set_user(REQUESTER):
+			self.assertEqual(get_granting_tar(frappe.get_doc("Brand", self.brand)), tar.name)
+
+		new_name = frappe.rename_doc("Brand", self.brand, "_Test TAR Brand Renamed", force=True)
+		with self.set_user(REQUESTER):
+			getdoc("Brand", new_name)  # the share followed the rename
+			self.assertEqual(get_granting_tar(frappe.get_doc("Brand", new_name)), tar.name)
+
+	def test_share_changed_outside_the_sync_is_picked_up_after_the_cache_ttl(self):
+		import time
+
+		from one_fm.one_fm.doctype.temporary_access_request import access
+
+		tar = self.grant_all()
+		with self.set_user(REQUESTER):
+			self.assertEqual(get_granting_tar(frappe.get_doc("Brand", self.brand)), tar.name)
+
+		# A patch or script moves the share with a direct write: no sync, no cache clear.
+		share = frappe.db.get_value("DocShare", {"user": REQUESTER, "share_name": self.brand})
+		frappe.db.set_value("DocShare", share, "share_name", self.other_brand, update_modified=False)
+		moved = frappe.get_doc("Brand", self.other_brand)
+
+		with self.set_user(REQUESTER):
+			self.assertIsNone(get_granting_tar(moved), "cached map is still the old one")
+			later = time.time() + 5 * 60 + 1
+			with patch.object(access.time, "time", return_value=later):
+				self.assertEqual(get_granting_tar(moved), tar.name)
+				self.assertRaises(frappe.PermissionError, moved.run_method, "before_print", None)
+
+	def test_hooks_read_redis_once_per_request_and_rebuild_once_per_ttl(self):
+		import time
+
+		from one_fm.one_fm.doctype.temporary_access_request import access
+
+		self.grant_all()
+		brand = frappe.get_doc("Brand", self.brand)
+		clear_grant_cache()
+		map_key = frappe.cache.make_key(access.CACHE_KEY)
+
+		def map_reads(redis_get):
+			return sum(1 for c in redis_get.call_args_list if c.args and c.args[0] == map_key)
+
+		with (
+			self.set_user(OTHER),
+			patch.object(frappe.cache, "get", wraps=frappe.cache.get) as redis_get,
+			patch.object(access, "_build_grant_map", wraps=access._build_grant_map) as build,
+		):
+			for _ in range(50):
+				access.log_read_through_tar(brand)
+				access.deny_print_through_tar(brand)
+			self.assertEqual(map_reads(redis_get), 1)
+			self.assertEqual(build.call_count, 1)
+
+			with patch.object(access.time, "time", return_value=time.time() + 5 * 60 + 1):
+				for _ in range(50):
+					access.log_read_through_tar(brand)
+					access.deny_print_through_tar(brand)
+			self.assertEqual(map_reads(redis_get), 1, "stale map refreshed in place")
+			self.assertEqual(build.call_count, 2, "one rebuild after the TTL, not one per call")
+
 	def test_listed_document_can_still_be_deleted(self):
 		make_tar(self.requester_employee, [("Brand", self.other_brand)], submit=False)
 		frappe.delete_doc("Brand", self.other_brand)

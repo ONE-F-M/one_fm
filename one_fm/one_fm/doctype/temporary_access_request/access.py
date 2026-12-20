@@ -14,6 +14,8 @@ Temporary Access Request Item.granted_docshare. A DocShare a person created by h
 updated or deleted.
 """
 
+import time
+
 import frappe
 from frappe import _
 from frappe.core.doctype.access_log.access_log import make_access_log
@@ -24,6 +26,7 @@ TAR_DOCTYPE = "Temporary Access Request"
 ITEM_DOCTYPE = "Temporary Access Request Item"
 ITEM_FIELD = "temporary_access_request_item"
 CACHE_KEY = "temporary_access_request_grants"
+CACHE_TTL = 300  # seconds before the grant map is rebuilt even if no sync cleared it
 
 
 def get_live_grants(users: list | None = None) -> list[dict]:
@@ -269,10 +272,15 @@ def _set_item_docshare(item: str, docshare: str | None):
 
 
 def get_grant_map() -> dict:
-	"""{user: {"<doctype>::<name>": "<TAR name>"}} for every DocShare this module currently holds."""
-	grant_map = frappe.cache.get_value(CACHE_KEY)
-	if grant_map is not None:
-		return grant_map
+	"""{user: {"<doctype>::<name>": "<TAR name>"}} for every DocShare this module currently holds.
+
+	Cleared whenever a sync changes a share, and rebuilt at least every CACHE_TTL seconds, so a
+	change no sync sees (such as renaming a shared document) is picked up within that time. The age
+	is kept inside the cached value rather than as a Redis expiry, so the value stays in Frappe's
+	per-request cache and a page that runs these hooks many times still reads Redis once."""
+	cached = frappe.cache.get_value(CACHE_KEY)
+	if isinstance(cached, dict) and time.time() - cached.get("built_at", 0) < CACHE_TTL:
+		return cached["grants"]
 
 	try:
 		grant_map = _build_grant_map()
@@ -284,7 +292,7 @@ def get_grant_map() -> dict:
 			return {}
 		raise
 
-	frappe.cache.set_value(CACHE_KEY, grant_map)
+	frappe.cache.set_value(CACHE_KEY, {"built_at": time.time(), "grants": grant_map})
 	return grant_map
 
 
