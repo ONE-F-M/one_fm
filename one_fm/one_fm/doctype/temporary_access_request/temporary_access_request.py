@@ -49,4 +49,6 @@ class TemporaryAccessRequest(Document):
 			return
 		users = frappe.get_all("DocShare", filters={"name": ["in", docshares]}, pluck="user", distinct=True)
 		if users:
-			sync_temporary_access(users)
+			# Runs inside the user's delete: no lock, no commit. It only revokes, so it cannot race
+			# into a duplicate share.
+			sync_temporary_access(users, serialize=False)

@@ -97,15 +97,57 @@ def get_recorded_grants(users: list | None = None) -> list[dict]:
 	return query.run(as_dict=True)
 
 
-def sync_temporary_access(users: list | None = None) -> dict:
+SYNC_LOCK = "temporary_access_request_sync"
+SYNC_LOCK_TIMEOUT = 300  # seconds the lock lives if a worker dies holding it
+SYNC_LOCK_WAIT = 60  # seconds a sync waits for another one to finish
+
+
+def sync_temporary_access(users: list | None = None, serialize: bool = True) -> dict:
 	"""Create and remove the DocShares so they match the live TARs. Safe to run any number of times.
 
-	With users, only those users are reconciled; without, everyone is. Returns counts for logging and tests."""
+	With users, only those users are reconciled; without, everyone is. Returns counts for logging and tests.
+
+	The TAR event job and the 5-minute cron can run at the same moment. Run unserialized, both would
+	see no share, both would insert one, and only one would be recorded, so the other would never be
+	revoked. With serialize (the default) each run holds a site-wide Redis lock and commits before
+	releasing it, so the next run sees the shares this one created. If the lock cannot be taken in
+	time, the run is skipped: the next cron run reconciles everything anyway.
+
+	serialize=False is for TAR on_trash only: it runs inside the user's delete, must not commit it,
+	and so only revokes (a revoke cannot create a duplicate). Any grant waits for the next locked run."""
 	if isinstance(users, str):
 		users = frappe.parse_json(users) if users.startswith("[") else [users]
 
+	if not serialize:
+		return _sync(users, revoke_only=True)
+
+	lock = frappe.cache.lock(
+		frappe.cache.make_key(SYNC_LOCK), timeout=SYNC_LOCK_TIMEOUT, blocking_timeout=SYNC_LOCK_WAIT
+	)
+	if not lock.acquire():
+		return {"granted": 0, "revoked": 0, "skipped": True}
+	try:
+		result = _sync(users)
+		if not frappe.flags.in_test:
+			frappe.db.commit()  # make the shares visible before the next run may start
+		return result
+	finally:
+		try:
+			lock.release()
+		except Exception:
+			pass  # expired while running; nothing left to release
+
+
+def _sync(users: list | None, revoke_only: bool = False) -> dict:
+	try:
+		live_grants = get_live_grants(users)
+	except Exception as e:
+		if frappe.db.is_table_missing(e):
+			return {"granted": 0, "revoked": 0}  # site not migrated yet
+		raise
+
 	desired = {}
-	for row in get_live_grants(users):
+	for row in live_grants:
 		desired.setdefault((row.user, row.document_type, row.document_name), []).append(row)
 
 	recorded = {}
@@ -125,6 +167,8 @@ def sync_temporary_access(users: list | None = None) -> dict:
 		revoked += 1
 
 	for key, rows in desired.items():
+		if revoke_only:
+			break
 		if key in recorded:
 			# Already shared by this module. Record it on any other live TAR that covers the same
 			# document, so the share survives until the last of them ends.
@@ -224,7 +268,22 @@ def _set_item_docshare(item: str, docshare: str | None):
 
 def get_grant_map() -> dict:
 	"""{user: {"<doctype>::<name>": "<TAR name>"}} for every DocShare this module currently holds."""
-	return frappe.cache.get_value(CACHE_KEY, generator=_build_grant_map)
+	grant_map = frappe.cache.get_value(CACHE_KEY)
+	if grant_map is not None:
+		return grant_map
+
+	try:
+		grant_map = _build_grant_map()
+	except Exception as e:
+		# The "*" hooks call this on every form load and print. If the TAR tables do not exist yet
+		# (code deployed before migrate finished), behave as if nobody has a grant instead of failing
+		# every page. Not cached, so it starts working as soon as the tables exist.
+		if frappe.db.is_table_missing(e):
+			return {}
+		raise
+
+	frappe.cache.set_value(CACHE_KEY, grant_map)
+	return grant_map
 
 
 def _build_grant_map() -> dict:

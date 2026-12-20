@@ -288,6 +288,40 @@ class TestTemporaryAccessRequest(FrappeTestCase):
 		with self.set_user(OTHER):
 			self.assertIsNone(get_granting_tar(frappe.get_doc("Brand", self.brand)))
 
+	def test_missing_tables_do_not_break_form_load_or_print(self):
+		import pymysql
+		from pymysql.constants import ER
+
+		from one_fm.one_fm.doctype.temporary_access_request import access
+
+		missing = pymysql.err.ProgrammingError(ER.NO_SUCH_TABLE, "Table 'tabTemporary Access Request Item' doesn't exist")
+		brand = frappe.get_doc("Brand", self.brand)
+		with patch.object(access, "_build_grant_map", side_effect=missing), self.set_user(REQUESTER):
+			self.assertIsNone(get_granting_tar(brand))
+			access.log_read_through_tar(brand)
+			access.deny_print_through_tar(brand)
+		self.assertIsNone(frappe.cache.get_value(access.CACHE_KEY), "a failed build must not be cached")
+
+		with patch.object(access, "get_live_grants", side_effect=missing):
+			self.assertEqual(sync_temporary_access(), {"granted": 0, "revoked": 0})
+
+	def test_concurrent_sync_waits_for_the_lock(self):
+		from one_fm.one_fm.doctype.temporary_access_request import access
+
+		make_tar(self.requester_employee, [("Brand", self.brand)])
+		held = frappe.cache.lock(frappe.cache.make_key(access.SYNC_LOCK), timeout=30)
+		self.assertTrue(held.acquire(blocking=False))
+		try:
+			with patch.object(access, "SYNC_LOCK_WAIT", 0.2):
+				self.assertTrue(sync_temporary_access().get("skipped"))
+			self.assertFalse(frappe.db.exists("DocShare", {"user": REQUESTER, "share_name": self.brand}))
+		finally:
+			held.release()
+
+		self.assertEqual(sync_temporary_access()["granted"], 1)
+		self.assertEqual(sync_temporary_access()["granted"], 0)
+		self.assertEqual(frappe.db.count("DocShare", {"user": REQUESTER, "share_name": self.brand}), 1)
+
 	def test_listed_document_can_still_be_deleted(self):
 		make_tar(self.requester_employee, [("Brand", self.other_brand)], submit=False)
 		frappe.delete_doc("Brand", self.other_brand)
