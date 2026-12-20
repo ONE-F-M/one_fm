@@ -1,0 +1,294 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.desk.form.load import getdoc
+from frappe.desk.listview import get_group_by_count
+from frappe.desk.reportview import get as reportview_get
+from frappe.desk.reportview import get_count as reportview_get_count
+from frappe.desk.search import search_link
+from frappe.permissions import can_export, has_permission
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, today
+
+from one_fm.one_fm.doctype.temporary_access_request.access import (
+	clear_grant_cache,
+	get_granting_tar,
+	sync_temporary_access,
+)
+
+REQUESTER = "tar.requester@example.com"
+APPROVER = "tar.approver@example.com"
+OTHER = "tar.other@example.com"
+
+
+def make_user(email: str) -> str:
+	if not frappe.db.exists("User", email):
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": email.split("@")[0],
+				"user_type": "System User",
+				"send_welcome_email": 0,
+			}
+		).insert(ignore_permissions=True)
+	return email
+
+
+def link_employee(employee: str, user: str):
+	# Link first, then add roles: HRMS strips "Employee" from a user no Employee points at.
+	frappe.db.set_value("Employee", employee, "user_id", user, update_modified=False)
+	frappe.get_doc("User", user).add_roles("Employee")
+
+
+def make_brand(name: str) -> str:
+	if not frappe.db.exists("Brand", name):
+		frappe.get_doc({"doctype": "Brand", "brand": name}).insert(ignore_permissions=True)
+	return name
+
+
+def make_tar(employee: str, items: list, valid_till: str | None = None, submit: bool = True, status: str = "Approved"):
+	tar = frappe.get_doc(
+		{
+			"doctype": "Temporary Access Request",
+			"employee": employee,
+			"valid_till": valid_till or add_days(today(), 10),
+			"reason": "Test",
+			"temporary_access_request_item": [{"document_type": dt, "document_name": dn} for dt, dn in items],
+		}
+	).insert(ignore_permissions=True)
+	if submit:
+		tar.submit()
+		# The BPMN map writes status this way, so no document event fires.
+		frappe.db.set_value("Temporary Access Request", tar.name, "status", status, update_modified=False)
+	return tar
+
+
+class TestTemporaryAccessRequest(FrappeTestCase):
+	# FrappeTestCase rolls back only once, after the whole class. Fixtures are made once here and
+	# every test runs inside a savepoint that tearDown rolls back.
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enqueue_patch = patch("frappe.enqueue")
+		cls.enqueue_patch.start()
+		cls.addClassCleanup(cls.enqueue_patch.stop)
+
+		employees = frappe.get_all(
+			"Employee", filters={"status": "Active"}, pluck="name", order_by="creation desc", limit=3
+		)
+		assert len(employees) == 3, "needs three active employees on the test site"
+		cls.requester_employee, cls.approver_employee, cls.other_employee = employees
+
+		for user in (REQUESTER, APPROVER, OTHER):
+			make_user(user)
+		link_employee(cls.requester_employee, REQUESTER)
+		link_employee(cls.approver_employee, APPROVER)
+		link_employee(cls.other_employee, OTHER)
+		frappe.db.set_value("Employee", cls.requester_employee, "reports_to", cls.approver_employee)
+
+		# Brand: the Employee role has no read on it at all.
+		cls.brand = make_brand("_Test TAR Brand Granted")
+		cls.other_brand = make_brand("_Test TAR Brand Hidden")
+
+		# Department: readable through the role, but a User Permission hides the target.
+		departments = frappe.get_all("Department", filters={"is_group": 0}, pluck="name", limit=2)
+		assert len(departments) == 2, "needs two departments on the test site"
+		cls.department, cls.allowed_department = departments
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": REQUESTER,
+				"allow": "Department",
+				"for_value": cls.allowed_department,
+				"apply_to_all_doctypes": 1,
+			}
+		).insert(ignore_permissions=True)
+		frappe.clear_cache(user=REQUESTER)
+
+	def setUp(self):
+		frappe.db.savepoint("tar_test")
+		self.enqueue = frappe.enqueue
+		self.enqueue.reset_mock()
+		clear_grant_cache()
+		with self.set_user(REQUESTER):
+			self.assertFalse(has_permission("Brand", "read", self.brand, raise_exception=False))
+			self.assertFalse(has_permission("Department", "read", self.department, raise_exception=False))
+
+	def tearDown(self):
+		frappe.db.rollback(save_point="tar_test")
+		clear_grant_cache()
+		frappe.set_user("Administrator")
+
+	def grant_all(self):
+		tar = make_tar(self.requester_employee, [("Brand", self.brand), ("Department", self.department)])
+		sync_temporary_access()
+		return tar
+
+	def assert_reads(self, user: str, doctype: str, docname: str, expected: bool):
+		with self.set_user(user):
+			if expected:
+				getdoc(doctype, docname)
+			else:
+				self.assertRaises(frappe.PermissionError, getdoc, doctype, docname)
+
+	def report_names(self, doctype: str) -> list:
+		frappe.local.form_dict = frappe._dict(
+			doctype=doctype, fields=frappe.as_json([f"`tab{doctype}`.`name`"]), filters="[]", page_length=500
+		)
+		result = reportview_get()
+		return [row[0] for row in result.get("values", [])] if result else []
+
+	def report_count(self, doctype: str) -> int:
+		frappe.local.form_dict = frappe._dict(doctype=doctype, filters="[]")
+		return reportview_get_count()
+
+	def test_read_select_report_on_granted_documents(self):
+		self.grant_all()
+
+		for doctype, docname in (("Brand", self.brand), ("Department", self.department)):
+			self.assert_reads(REQUESTER, doctype, docname, True)
+			with self.set_user(REQUESTER):
+				values = [r["value"] for r in search_link(doctype, docname)]
+				self.assertIn(docname, values, f"{doctype} not selectable")
+
+		with self.set_user(REQUESTER):
+			self.assertEqual(self.report_names("Brand"), [self.brand])
+			self.assertEqual(self.report_count("Brand"), 1)
+			self.assertIn(self.department, self.report_names("Department"))
+			brand_counts = get_group_by_count("Brand", "[]", "owner")
+			self.assertEqual(sum(row["count"] for row in brand_counts), 1)
+
+	def test_other_documents_stay_hidden(self):
+		self.grant_all()
+		self.assert_reads(REQUESTER, "Brand", self.other_brand, False)
+		with self.set_user(REQUESTER):
+			self.assertNotIn(self.other_brand, self.report_names("Brand"))
+			self.assertNotIn(self.other_brand, [r["value"] for r in search_link("Brand", "_Test TAR Brand")])
+
+	def test_no_other_rights(self):
+		self.grant_all()
+		with self.set_user(REQUESTER):
+			for ptype in ("write", "create", "submit", "cancel", "delete", "share", "import"):
+				self.assertFalse(has_permission("Brand", ptype, self.brand, raise_exception=False), ptype)
+			self.assertFalse(can_export("Brand"))
+			brand = frappe.get_doc("Brand", self.brand)
+			self.assertRaises(frappe.PermissionError, brand.run_method, "before_print", None)
+
+	def test_print_unchanged_for_users_without_a_grant(self):
+		self.grant_all()
+		brand = frappe.get_doc("Brand", self.brand)
+		with self.set_user(OTHER):
+			brand.run_method("before_print", None)
+
+	def test_states_that_grant_nothing(self):
+		make_tar(self.requester_employee, [("Brand", self.brand)], submit=False)
+		make_tar(self.requester_employee, [("Brand", self.brand)], status="Pending")
+		make_tar(self.requester_employee, [("Brand", self.brand)], status="Rejected")
+		make_tar(self.requester_employee, [("Brand", self.brand)], status="Expired")
+		cancelled = make_tar(self.requester_employee, [("Brand", self.brand)])
+		cancelled.reload()
+		cancelled.cancel()
+		sync_temporary_access()
+		self.assert_reads(REQUESTER, "Brand", self.brand, False)
+
+	def test_access_stops_after_valid_till(self):
+		tar = self.grant_all()
+		self.assert_reads(REQUESTER, "Brand", self.brand, True)
+		frappe.db.set_value("Temporary Access Request", tar.name, "valid_till", add_days(today(), -1))
+		result = sync_temporary_access()
+		self.assertEqual(result["revoked"], 2)
+		self.assert_reads(REQUESTER, "Brand", self.brand, False)
+		self.assertFalse(frappe.db.exists("DocShare", {"user": REQUESTER, "share_doctype": "Brand"}))
+
+	def test_cancel_and_delete_revoke(self):
+		tar = self.grant_all()
+		tar.reload()
+		tar.cancel()
+		self.enqueue.assert_called()
+		tar.reload()
+		frappe.delete_doc("Temporary Access Request", tar.name)
+		self.assert_reads(REQUESTER, "Brand", self.brand, False)
+
+	def test_approver_and_others_get_nothing(self):
+		self.grant_all()
+		self.assert_reads(APPROVER, "Brand", self.brand, False)
+		self.assert_reads(OTHER, "Brand", self.brand, False)
+
+	def test_manual_share_is_never_changed(self):
+		manual = frappe.get_doc(
+			{
+				"doctype": "DocShare",
+				"user": REQUESTER,
+				"share_doctype": "Brand",
+				"share_name": self.brand,
+				"read": 1,
+				"write": 1,
+			}
+		)
+		manual.flags.ignore_share_permission = True
+		manual.insert(ignore_permissions=True)
+
+		tar = self.grant_all()
+		self.assertEqual(frappe.db.count("DocShare", {"user": REQUESTER, "share_name": self.brand}), 1)
+		frappe.db.set_value("Temporary Access Request", tar.name, "valid_till", add_days(today(), -1))
+		sync_temporary_access()
+
+		manual.reload()
+		self.assertEqual((manual.read, manual.write), (1, 1))
+
+	def test_overlapping_requests(self):
+		first = make_tar(self.requester_employee, [("Brand", self.brand)])
+		second = make_tar(self.requester_employee, [("Brand", self.brand)])
+		sync_temporary_access()
+		self.assertEqual(frappe.db.count("DocShare", {"user": REQUESTER, "share_doctype": "Brand"}), 1)
+
+		frappe.db.set_value("Temporary Access Request", first.name, "valid_till", add_days(today(), -1))
+		sync_temporary_access()
+		self.assert_reads(REQUESTER, "Brand", self.brand, True)
+
+		frappe.db.set_value("Temporary Access Request", second.name, "valid_till", add_days(today(), -1))
+		sync_temporary_access()
+		self.assert_reads(REQUESTER, "Brand", self.brand, False)
+
+	def test_later_request_keeps_track_of_the_share_after_the_first_is_deleted(self):
+		first = make_tar(self.requester_employee, [("Brand", self.brand)])
+		sync_temporary_access()
+		second = make_tar(self.requester_employee, [("Brand", self.brand)])
+		sync_temporary_access()
+
+		first.reload()
+		first.cancel()
+		first.reload()
+		frappe.delete_doc("Temporary Access Request", first.name)
+		self.assert_reads(REQUESTER, "Brand", self.brand, True)
+
+		frappe.db.set_value("Temporary Access Request", second.name, "valid_till", add_days(today(), -1))
+		sync_temporary_access()
+		self.assert_reads(REQUESTER, "Brand", self.brand, False)
+
+	def test_approver_submit_like_the_map(self):
+		tar = make_tar(self.requester_employee, [("Brand", self.brand)], submit=False)
+		self.assertEqual(tar.approver, APPROVER)
+		with self.set_user(APPROVER):
+			doc = frappe.get_doc("Temporary Access Request", tar.name)
+			doc.workflow_state = "Approved"
+			doc.submit()
+		self.assertEqual(frappe.db.get_value("Temporary Access Request", tar.name, "docstatus"), 1)
+
+	def test_read_is_logged_only_when_access_comes_from_the_tar(self):
+		tar = self.grant_all()
+		filters = {"user": REQUESTER, "reference_document": self.brand, "method": "Temporary Access Request"}
+		with self.set_user(REQUESTER):
+			self.assertEqual(get_granting_tar(frappe.get_doc("Brand", self.brand)), tar.name)
+			getdoc("Brand", self.brand)
+		self.assertTrue(frappe.db.exists("Access Log", {**filters, "filters": tar.name}))
+
+		with self.set_user(OTHER):
+			self.assertIsNone(get_granting_tar(frappe.get_doc("Brand", self.brand)))
+
+	def test_listed_document_can_still_be_deleted(self):
+		make_tar(self.requester_employee, [("Brand", self.other_brand)], submit=False)
+		frappe.delete_doc("Brand", self.other_brand)
+		self.assertFalse(frappe.db.exists("Brand", self.other_brand))
