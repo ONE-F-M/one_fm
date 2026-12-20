@@ -783,3 +783,4 @@ one_fm.patches.v15_0.repair_hd_ticket_description_cid_images #2026-12-07 WI-0052
 one_fm.patches.v15_0.reset_pmr_pr01270_to_in_process #2026-12-08 HD-1958022 WI-005331 unlink HR-EMP-04670/04671 from PR01270 and reopen it from Completed to In Process
 one_fm.patches.v15_0.set_missing_task_type_for_hd_1967698 #2026-12-09 WI-005332 raiser's ToDos blocked by Tasks with no type
 one_fm.patches.v15_0.backfill_operations_site_project_manager #2026-12-15 WI-005674 HD-1973289 fill Operations Site project manager from its Project
+one_fm.patches.v15_0.repair_approved_attendance_checks_left_absent #2026-12-20 WI-005889 HD-1989383 mark Present the four HR-EMP-02573 checks approved Present whose Attendance stayed Absent
