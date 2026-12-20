@@ -1,21 +1,11 @@
 import frappe
 
+# Only the checks named in HD Ticket 1989383; the raiser confirmed the employee was on duty on these dates
 ATTENDANCE_CHECKS = (
-	"HR-AC-HR-EMP-00012_2026-10-12_Basic",
-	"HR-AC-HR-EMP-00016_2026-10-18_Basic",
-	"HR-AC-HR-EMP-04598_2026-11-02_Basic",
-	"HR-AC-HR-EMP-04597_2026-11-02_Basic",
-	"HR-AC-HR-EMP-04563_2026-11-04_Basic",
-	"HR-AC-HR-EMP-04370_2026-11-10_Basic",
-	"HR-AC-HR-EMP-00543_2026-11-10_Basic",
-	"HR-AC-HR-EMP-04659_2026-11-12_Basic",
-	"HR-AC-HR-EMP-02707_2026-11-21_Basic",
-	"HR-AC-HR-EMP-03124_2026-11-28_Basic",
-	"HR-AC-HR-EMP-00543_2026-11-30_Basic",
-	"HR-AC-HR-EMP-00044_2026-12-04_Over-Time",
-	"HR-AC-HR-EMP-02846_2026-12-04_Basic",
-	"HR-AC-HR-EMP-00016_2026-12-10_Basic",
-	"HR-AC-HR-EMP-02633_2026-12-11_Basic",
+	"HR-AC-HR-EMP-02573_2026-11-27_Basic",
+	"HR-AC-HR-EMP-02573_2026-11-29_Basic",
+	"HR-AC-HR-EMP-02573_2026-12-13_Basic",
+	"HR-AC-HR-EMP-02573_2026-12-15_Basic",
 )
 
 
