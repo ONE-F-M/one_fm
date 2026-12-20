@@ -12,6 +12,7 @@ OVERTIME_SHIFT_JOB = "one_fm.api.tasks.overtime_shift_assignment"
 HOURLY_ATTENDANCE_MARKING_JOB = "one_fm.overrides.attendance.run_attendance_marking_hourly"
 AUTO_GENERATE_CHECKIN_JOB = "one_fm.overrides.employee_checkin.auto_generate_checkin"
 DAY_OFF_MARKING_JOB = "one_fm.overrides.attendance.mark_day_off_for_yesterday"
+CHECKIN_REMINDER_JOB = "one_fm.api.tasks.run_checkin_reminder"
 
 
 def _methods(node):
@@ -56,6 +57,9 @@ class TestSchedulerEvents(FrappeTestCase):
 
 	def test_day_off_marking_job_is_not_scheduled(self):
 		self.assertNotIn(DAY_OFF_MARKING_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_checkin_reminder_job_is_not_scheduled(self):
+		self.assertNotIn(CHECKIN_REMINDER_JOB, list(_methods(hooks.scheduler_events)))
 
 	def test_quarter_hour_cron_key_is_gone(self):
 		self.assertNotIn("0/15 * * * *", hooks.scheduler_events["cron"])
