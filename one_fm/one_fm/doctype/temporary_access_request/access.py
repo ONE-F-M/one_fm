@@ -129,7 +129,9 @@ def sync_temporary_access(users: list | None = None, serialize: bool = True) -> 
 	try:
 		result = _sync(users)
 		if not frappe.flags.in_test:
-			frappe.db.commit()  # make the shares visible before the next run may start
+			# Required: the shares must be committed before the lock is released, or the next run
+			# (cron or TAR event job) would not see them and would insert a duplicate DocShare.
+			frappe.db.commit()  # nosemgrep
 		return result
 	finally:
 		try:
