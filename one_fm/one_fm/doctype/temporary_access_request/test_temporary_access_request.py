@@ -322,6 +322,22 @@ class TestTemporaryAccessRequest(FrappeTestCase):
 		self.assertEqual(sync_temporary_access()["granted"], 0)
 		self.assertEqual(frappe.db.count("DocShare", {"user": REQUESTER, "share_name": self.brand}), 1)
 
+	def test_deleting_a_request_never_grants_outside_the_lock(self):
+		# A live TAR still waiting for its first sync must not be granted by another TAR's delete,
+		# which runs unlocked inside the user's transaction.
+		synced = make_tar(self.requester_employee, [("Brand", self.other_brand)])
+		sync_temporary_access()
+		make_tar(self.requester_employee, [("Brand", self.brand)])  # live, not synced yet
+
+		synced.reload()
+		synced.cancel()
+		synced.reload()
+		frappe.delete_doc("Temporary Access Request", synced.name)
+
+		self.assertFalse(frappe.db.exists("DocShare", {"user": REQUESTER, "share_name": self.other_brand}))
+		self.assertFalse(frappe.db.exists("DocShare", {"user": REQUESTER, "share_name": self.brand}))
+		self.assertEqual(sync_temporary_access()["granted"], 1)  # the next locked run grants it
+
 	def test_listed_document_can_still_be_deleted(self):
 		make_tar(self.requester_employee, [("Brand", self.other_brand)], submit=False)
 		frappe.delete_doc("Brand", self.other_brand)
