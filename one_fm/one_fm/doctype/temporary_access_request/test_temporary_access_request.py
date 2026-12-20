@@ -401,6 +401,68 @@ class TestTemporaryAccessRequest(FrappeTestCase):
 			self.assertEqual(map_reads(redis_get), 1, "stale map refreshed in place")
 			self.assertEqual(build.call_count, 2, "one rebuild after the TTL, not one per call")
 
+	def new_request_as_requester(self, **fields):
+		import frappe.client
+
+		doc = {
+			"doctype": "Temporary Access Request",
+			"employee": self.requester_employee,
+			"valid_till": add_days(today(), 10),
+			"reason": "Test",
+			"temporary_access_request_item": [{"document_type": "Brand", "document_name": self.brand}],
+			**fields,
+		}
+		with self.set_user(REQUESTER):
+			return frappe.client.insert(doc)["name"]
+
+	def test_requester_cannot_approve_their_own_request(self):
+		import frappe.client
+
+		name = self.new_request_as_requester(status="Approved")
+		self.assertEqual(frappe.db.get_value("Temporary Access Request", name, "status"), "Pending")
+
+		with self.set_user(REQUESTER):
+			frappe.client.submit(frappe.get_doc("Temporary Access Request", name).as_dict())
+			frappe.client.set_value("Temporary Access Request", name, "status", "Approved")
+		self.assertEqual(frappe.db.get_value("Temporary Access Request", name, ["docstatus", "status"]), (1, "Pending"))
+
+		sync_temporary_access()
+		self.assert_reads(REQUESTER, "Brand", self.brand, False)
+
+		# The map's write still works, and a later save keeps it.
+		frappe.db.set_value("Temporary Access Request", name, "status", "Approved", update_modified=False)
+		frappe.get_doc("Temporary Access Request", name).save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Temporary Access Request", name, "status"), "Approved")
+
+	def test_requester_cannot_choose_the_approver(self):
+		import frappe.client
+
+		name = self.new_request_as_requester(approver=REQUESTER)
+		self.assertEqual(frappe.db.get_value("Temporary Access Request", name, "approver"), APPROVER)
+		with self.set_user(REQUESTER):
+			frappe.client.set_value("Temporary Access Request", name, "approver", REQUESTER)
+		self.assertEqual(frappe.db.get_value("Temporary Access Request", name, "approver"), APPROVER)
+
+	def test_valid_till_limit_is_enforced_on_the_server(self):
+		import frappe.client
+
+		self.assertRaises(frappe.ValidationError, self.new_request_as_requester, valid_till=add_days(today(), 31))
+		self.assertRaises(frappe.ValidationError, self.new_request_as_requester, valid_till=add_days(today(), -1))
+		name = self.new_request_as_requester(valid_till=add_days(today(), 30))
+		with self.set_user(REQUESTER):
+			self.assertRaises(
+				frappe.ValidationError,
+				frappe.client.set_value,
+				"Temporary Access Request",
+				name,
+				"valid_till",
+				"2099-12-31",
+			)
+
+		# A draft whose date has since passed can still be saved unchanged, as the map does.
+		frappe.db.set_value("Temporary Access Request", name, "valid_till", add_days(today(), -1))
+		frappe.get_doc("Temporary Access Request", name).save(ignore_permissions=True)
+
 	def test_listed_document_can_still_be_deleted(self):
 		make_tar(self.requester_employee, [("Brand", self.other_brand)], submit=False)
 		frappe.delete_doc("Brand", self.other_brand)

@@ -20,7 +20,7 @@ import frappe
 from frappe import _
 from frappe.core.doctype.access_log.access_log import make_access_log
 from frappe.permissions import has_permission
-from frappe.utils import getdate, today
+from frappe.utils import escape_html, getdate, today
 
 TAR_DOCTYPE = "Temporary Access Request"
 ITEM_DOCTYPE = "Temporary Access Request Item"
@@ -334,7 +334,7 @@ def deny_print_through_tar(doc, method=None, *args, **kwargs):
 		return
 	frappe.throw(
 		_("Your Temporary Access Request allows you to view {0} {1}, not to print it.").format(
-			_(doc.doctype), frappe.bold(doc.name)
+			_(doc.doctype), frappe.bold(escape_html(doc.name))
 		),
 		frappe.PermissionError,
 	)
