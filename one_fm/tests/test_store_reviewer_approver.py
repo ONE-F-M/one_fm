@@ -6,7 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 from one_fm.api.v1.authentication import update_own_password
 from one_fm.utils import get_approver
 
-NEW_PASSWORD = "Xk9#mPq2!vLz7@wR"
+NEW_PASSWORD = frappe.generate_hash(length=12) + "Aa1!"
 
 
 def _make_user():

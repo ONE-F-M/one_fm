@@ -2823,7 +2823,7 @@ def get_project_manager_user(employee):
     return None
 
 @frappe.whitelist()
-def get_approver(employee, skip_shift_supervisor=False, date=False):
+def get_approver(employee: str, skip_shift_supervisor: bool = False, date: str | bool = False):
     '''
         Method to get the line manager employee of an employee with the priority
         args:
