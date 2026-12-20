@@ -695,7 +695,6 @@ scheduler_events = {
 			'one_fm.grd.doctype.work_permit.work_permit.auto_reject_unanswered_previous_company'
 		],
 		"0/5 * * * *": [
-			"one_fm.api.tasks.run_checkin_reminder",
 			# "one_fm.api.tasks.checkin_checkout_supervisor_reminder",
 			# "one_fm.api.tasks.checkin_checkout_initial_reminder",
 			# "one_fm.api.tasks.checkin_checkout_final_reminder",
