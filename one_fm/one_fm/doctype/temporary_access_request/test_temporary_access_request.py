@@ -463,6 +463,36 @@ class TestTemporaryAccessRequest(FrappeTestCase):
 		frappe.db.set_value("Temporary Access Request", name, "valid_till", add_days(today(), -1))
 		frappe.get_doc("Temporary Access Request", name).save(ignore_permissions=True)
 
+	def test_request_is_locked_while_pending_approval(self):
+		import frappe.client
+
+		name = self.new_request_as_requester()
+		# The map moves Draft to Pending Approval with a save; that save must pass.
+		doc = frappe.get_doc("Temporary Access Request", name)
+		doc.workflow_state = "Pending Approval"
+		doc.save(ignore_permissions=True)
+
+		with self.set_user(REQUESTER):
+			self.assertRaises(
+				frappe.ValidationError,
+				frappe.client.set_value,
+				"Temporary Access Request",
+				name,
+				"valid_till",
+				add_days(today(), 20),
+			)
+			doc = frappe.get_doc("Temporary Access Request", name)
+			doc.append("temporary_access_request_item", {"document_type": "Brand", "document_name": self.other_brand})
+			self.assertRaises(frappe.ValidationError, doc.save)
+
+		with self.set_user(APPROVER):
+			frappe.client.set_value("Temporary Access Request", name, "rejection_note", "Not needed")
+
+		# After a rejection the requester can revise again.
+		frappe.db.set_value("Temporary Access Request", name, "workflow_state", "Request Rejected")
+		with self.set_user(REQUESTER):
+			frappe.client.set_value("Temporary Access Request", name, "valid_till", add_days(today(), 20))
+
 	def test_listed_document_can_still_be_deleted(self):
 		make_tar(self.requester_employee, [("Brand", self.other_brand)], submit=False)
 		frappe.delete_doc("Brand", self.other_brand)

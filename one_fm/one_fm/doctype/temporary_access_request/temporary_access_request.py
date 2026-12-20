@@ -20,6 +20,7 @@ class TemporaryAccessRequest(Document):
 
 	def validate(self):
 		self.keep_status()
+		self.lock_request_under_approval()
 		self.set_approver()
 		self.validate_valid_till()
 
@@ -30,6 +31,29 @@ class TemporaryAccessRequest(Document):
 		"""A save (form, mobile or REST) can never change status; a new TAR always starts Pending."""
 		stored = frappe.db.get_value(self.doctype, self.name, "status") if not self.is_new() else None
 		self.status = stored or "Pending"
+
+	def lock_request_under_approval(self):
+		"""While the approver decides, the requester must not change what is being approved. The
+		map lets the Employee role edit in Pending Approval (so the approver can write a rejection
+		note), so the fields that decide the grant are locked here. Revising after a rejection
+		happens in another state and is not affected."""
+		if self.is_new() or self.docstatus != 0:
+			return
+		before = self.get_doc_before_save()
+		if not before or before.workflow_state != "Pending Approval":
+			return
+
+		def items(doc):
+			return sorted((d.document_type, d.document_name) for d in doc.temporary_access_request_item)
+
+		if (
+			before.employee != self.employee
+			or getdate(before.valid_till) != getdate(self.valid_till)
+			or items(before) != items(self)
+		):
+			frappe.throw(
+				_("Employee, Valid Till and the documents cannot be changed while the request is pending approval.")
+			)
 
 	def set_approver(self):
 		"""Same rule as the BA form script: the employee's own user when they hold "Super User",
