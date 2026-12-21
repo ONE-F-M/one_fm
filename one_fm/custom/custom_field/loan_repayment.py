@@ -15,7 +15,7 @@ def get_loan_repayment_custom_fields():
 				"fieldname": "custom_source",
 				"insert_after": "against_loan",
 				"fieldtype": "Select",
-				"options": "\nManual\nAdditional Repayment",
+				"options": "\nAdditional Repayment",
 				"hidden": 1,
 				"read_only": 1,
 				"no_copy": 1,

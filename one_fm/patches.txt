@@ -768,4 +768,4 @@ one_fm.patches.v15_0.add_appraisal_processa_fields #2026-12-14 Appraisal Lifecyc
 one_fm.patches.v15_0.remove_absence_case_detection_job #2026-12-16 the absence check runs as the Processa map Absence Case Detection Scheduler
 one_fm.patches.v15_0.move_attendance_check_lifecycle_to_processa #2026-12-16 Attendance Check Lifecycle map drives the record; Workflow and assignment rule off
 one_fm.patches.v15_0.move_store_reviewer_to_employee #2026-12-19 the store reviewer is marked on the Employee; the old Operation Settings value is moved
-one_fm.patches.v15_0.add_loan_repayment_source #2026-12-15 the Loan Repayment Lifecycle map reads the source of a repayment and sets its state
+one_fm.patches.v15_0.add_loan_repayment_source #2026-12-21 the Loan Repayment Lifecycle map submits an Additional Repayment by its source and sets its state

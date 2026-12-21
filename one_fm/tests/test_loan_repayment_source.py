@@ -31,7 +31,7 @@ class TestLoanRepaymentSource(FrappeTestCase):
 		self.assertEqual(fields["workflow_state"]["options"], "Workflow State")
 		self.assertEqual(fields["workflow_state"]["allow_on_submit"], 1)
 		self.assertEqual(fields["custom_source"]["fieldtype"], "Select")
-		self.assertEqual(fields["custom_source"]["options"], "\nManual\nAdditional Repayment")
+		self.assertEqual(fields["custom_source"]["options"], "\nAdditional Repayment")
 		self.assertEqual(fields["custom_source"]["hidden"], 1)
 		self.assertNotIn("default", fields["custom_source"])
 
@@ -47,8 +47,8 @@ class TestLoanRepaymentSource(FrappeTestCase):
 		patches = [line.split()[0] for line in get_patches_from_app("one_fm")]
 		self.assertIn("one_fm.patches.v15_0.add_loan_repayment_source", patches)
 
-	def test_the_form_script_is_loaded_for_loan_repayment(self):
-		self.assertEqual(hooks.doctype_js["Loan Repayment"], "public/js/doctype_js/loan_repayment.js")
+	def test_no_form_script_marks_a_repayment_made_by_hand(self):
+		self.assertNotIn("Loan Repayment", hooks.doctype_js)
 
 	def test_the_additional_repayment_is_left_as_a_marked_draft(self):
 		repayment = MagicMock()
