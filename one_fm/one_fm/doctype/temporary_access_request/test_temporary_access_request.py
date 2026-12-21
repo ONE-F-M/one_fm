@@ -1,3 +1,4 @@
+import unittest
 from unittest.mock import patch
 
 import frappe
@@ -47,6 +48,67 @@ def make_brand(name: str) -> str:
 	return name
 
 
+def get_or_make_employees(count: int) -> list[str]:
+	"""Active Employees for the test, created only when the site has fewer than count.
+
+	New ones are inserted as bare rows (db_insert) on purpose. The TAR code only reads an
+	Employee's user_id, reports_to and status, while a full insert runs the one_fm Employee
+	override: its after_insert creates a user, an employee ID and more, and its validate fails on
+	sites without the legacy one_fm_fourth_name_in_arabic field. The rows are rolled back with
+	the rest of the test data."""
+	employees = frappe.get_all(
+		"Employee", filters={"status": "Active"}, pluck="name", order_by="creation desc", limit=count
+	)
+	for i in range(len(employees), count):
+		name = f"_T-TAR-EMP-{i + 1:04d}"
+		if not frappe.db.exists("Employee", name):
+			frappe.get_doc(
+				{
+					"doctype": "Employee",
+					"name": name,
+					"first_name": f"TAR Test {i + 1}",
+					"employee_name": f"TAR Test {i + 1}",
+					"status": "Active",
+					"gender": "Female",
+					"date_of_birth": "1990-01-01",
+					"date_of_joining": "2020-01-01",
+				}
+			).db_insert()
+		employees.append(name)
+	return employees
+
+
+def get_or_make_departments(count: int) -> list[str]:
+	"""Leaf Departments for the test, created only when the site has fewer than count. These go
+	through the normal insert so the department tree (used by User Permissions) stays right."""
+	departments = frappe.get_all("Department", filters={"is_group": 0}, pluck="name", limit=count)
+	if len(departments) >= count:
+		return departments
+
+	company = frappe.defaults.get_global_default("company") or frappe.db.get_value("Company", {}, "name")
+	if not company:
+		raise unittest.SkipTest("needs a Company on the test site to create Departments")
+
+	for i in range(len(departments), count):
+		department_name = f"_Test TAR Department {i + 1}"
+		name = frappe.db.get_value("Department", {"department_name": department_name, "company": company})
+		if not name:
+			name = (
+				frappe.get_doc(
+					{
+						"doctype": "Department",
+						"department_name": department_name,
+						"department_code": f"TTAR{i + 1}",
+						"company": company,
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		departments.append(name)
+	return departments
+
+
 def make_tar(employee: str, items: list, valid_till: str | None = None, submit: bool = True, status: str = "Approved"):
 	tar = frappe.get_doc(
 		{
@@ -75,11 +137,7 @@ class TestTemporaryAccessRequest(FrappeTestCase):
 		cls.enqueue_patch.start()
 		cls.addClassCleanup(cls.enqueue_patch.stop)
 
-		employees = frappe.get_all(
-			"Employee", filters={"status": "Active"}, pluck="name", order_by="creation desc", limit=3
-		)
-		assert len(employees) == 3, "needs three active employees on the test site"
-		cls.requester_employee, cls.approver_employee, cls.other_employee = employees
+		cls.requester_employee, cls.approver_employee, cls.other_employee = get_or_make_employees(3)
 
 		for user in (REQUESTER, APPROVER, OTHER):
 			make_user(user)
@@ -93,9 +151,7 @@ class TestTemporaryAccessRequest(FrappeTestCase):
 		cls.other_brand = make_brand("_Test TAR Brand Hidden")
 
 		# Department: readable through the role, but a User Permission hides the target.
-		departments = frappe.get_all("Department", filters={"is_group": 0}, pluck="name", limit=2)
-		assert len(departments) == 2, "needs two departments on the test site"
-		cls.department, cls.allowed_department = departments
+		cls.department, cls.allowed_department = get_or_make_departments(2)
 		frappe.get_doc(
 			{
 				"doctype": "User Permission",
