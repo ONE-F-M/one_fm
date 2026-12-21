@@ -768,3 +768,4 @@ one_fm.patches.v15_0.move_attendance_check_lifecycle_to_processa #2026-12-16 Att
 one_fm.patches.v15_0.move_store_reviewer_to_employee #2026-12-19 the store reviewer is marked on the Employee; the old Operation Settings value is moved
 one_fm.patches.v15_0.add_loan_repayment_source #2026-12-21 the Loan Repayment Lifecycle map submits an Additional Repayment by its source and sets its state
 one_fm.patches.v15_0.remove_attendance_check_creation_job #2026-12-21 attendance checks are created by the Processa map Initiate Attendance Check Scheduler
+one_fm.patches.v15_0.add_checkin_and_shift_assignment_lookup_indexes #2026-12-21 indexes for the check-in and Shift Assignment lookups of attendance marking and the check-in reminders
