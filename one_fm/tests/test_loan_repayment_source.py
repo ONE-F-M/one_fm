@@ -64,9 +64,11 @@ class TestLoanRepaymentSource(FrappeTestCase):
 			return real_get_value(doctype, *args, **kwargs)
 
 		def get_repayment(*args, **kwargs):
-			if args and isinstance(args[0], dict) and args[0].get("doctype") == "Loan Repayment":
-				created.append(args[0])
-				return repayment
+			values = args[0] if args else None
+			if isinstance(values, dict):
+				if values.get("doctype") == "Loan Repayment":
+					created.append(values)
+					return repayment
 			return real_get_doc(*args, **kwargs)
 
 		with (
