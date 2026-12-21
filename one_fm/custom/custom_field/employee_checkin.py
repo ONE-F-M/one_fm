@@ -90,7 +90,8 @@ def get_employee_checkin_custom_fields():
                 "insert_after": "time",
                 "label": "Date",
                 "in_standard_filter": 1,
-                "read_only": 1
+                "read_only": 1,
+                "search_index": 1
             },
             {
                 "fieldname": "employee_checkin_issue",
@@ -121,7 +122,8 @@ def get_employee_checkin_custom_fields():
                 "insert_after": "shift_details",
                 "label": "Shift Assignment",
                 "options": "Shift Assignment",
-                "read_only": 1
+                "read_only": 1,
+                "search_index": 1
             },
             {
                 "fieldname": "actual_time",
