@@ -158,6 +158,9 @@ class EmployeeResignation(Document):
 		if not state or state in ("Draft", "Pending Relieving Date Correction", "Withdrawn"):
 			return
 
+		if self.employee and frappe.db.get_value("Employee", self.employee, "is_store_reviewer"):
+			return
+
 		before = self.get_doc_before_save()
 		departing_state = before.get("workflow_state") if before else None
 
