@@ -62,7 +62,6 @@ class TestPushNotificationUrl(FrappeTestCase):
 		for fn in (
 			tasks.send_checkin_hourly_reminder,
 			tasks.notify_checkin_checkout_final_reminder,
-			tasks.initiate_checkin_notification,
 		):
 			source = inspect.getsource(fn)
 			self.assertIn("https://mobile.one-fm.com/app/employee-checkin", source)

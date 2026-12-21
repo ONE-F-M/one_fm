@@ -1,0 +1,52 @@
+{
+	"actions": [],
+	"creation": "2026-12-20 10:00:00.000000",
+	"doctype": "DocType",
+	"editable_grid": 1,
+	"engine": "InnoDB",
+	"field_order": [
+		"document_type",
+		"document_name",
+		"granted_docshare"
+	],
+	"fields": [
+		{
+			"fieldname": "document_type",
+			"fieldtype": "Link",
+			"ignore_user_permissions": 1,
+			"in_list_view": 1,
+			"label": "Doctype",
+			"options": "DocType",
+			"reqd": 1
+		},
+		{
+			"fieldname": "document_name",
+			"fieldtype": "Dynamic Link",
+			"ignore_user_permissions": 1,
+			"in_list_view": 1,
+			"label": "DocName",
+			"options": "document_type",
+			"reqd": 1
+		},
+		{
+			"description": "Name of the DocShare this row created. Plain Data, not a Link, so unsharing or deleting the shared document is never blocked by a link check.",
+			"fieldname": "granted_docshare",
+			"fieldtype": "Data",
+			"hidden": 1,
+			"label": "Granted DocShare",
+			"no_copy": 1,
+			"read_only": 1
+		}
+	],
+	"istable": 1,
+	"links": [],
+	"modified": "2026-12-21 10:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "One Fm",
+	"name": "Temporary Access Request Item",
+	"owner": "Administrator",
+	"permissions": [],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}

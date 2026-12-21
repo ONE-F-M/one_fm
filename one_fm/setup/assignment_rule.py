@@ -6,7 +6,6 @@ def create_assignment_rules():
 	create_assignment_rule(get_assignment_rule_json_file("shift_permission_approver.json"))
 	create_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval.json"))
 	create_assignment_rule(get_assignment_rule_json_file("attendance_request_approval.json"))
-	create_assignment_rule(get_assignment_rule_json_file("action_attendance_check_approver.json"))
 	create_assignment_rule(get_assignment_rule_json_file("action_hd_ticket_development_process_owner.json"))
 	create_assignment_rule(get_assignment_rule_json_file("employee_checkin_issue_approval.json"))
 	create_assignment_rule(get_assignment_rule_json_file("shift_request_draft.json"))

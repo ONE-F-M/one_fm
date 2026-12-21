@@ -1616,24 +1616,6 @@ class AttendanceMarking():
             frappe.log_error(message=frappe.get_traceback(), title=f"Hourly Attendance Marking - {str(e)}")
 
 
-def run_attendance_marking_hourly():
-    """Marks Attendances for Hourly Employees based on Employee Checkin."""
-    attendance_marking = AttendanceMarking()
-    attendance_marking.get_datetime()
-    frappe.enqueue(attendance_marking.mark_shift_attendance, queue="long", timeout=4000)
-
-def mark_day_off_for_yesterday():
-    """Marks Attendances for Hourly Employees based on Employee Checkin."""
-    start_date = add_days(getdate(), -1)
-    attendance_marking = AttendanceMarking()
-    attendance_marking.get_datetime(
-        start=p_datetime.strptime(f'{start_date} 00:00:00', '%Y-%m-%d %H:%M:%S'),
-        end=p_datetime.strptime(f'{getdate()} 00:00:00', '%Y-%m-%d %H:%M:%S'),
-        attendance_type=True,
-    )
-    frappe.enqueue(attendance_marking.mark_day_off, queue="long", timeout=6000)
-
-
 def is_within_correction_window(attendance_date) -> bool:
     """Attendance Correction is allowed through the last day of the month
     following the attendance month (inclusive)."""

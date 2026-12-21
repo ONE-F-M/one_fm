@@ -167,6 +167,15 @@ class TestInactiveAppServices(FrappeTestCase):
 		self.assertIn(SERVICE_A, self._listed_in_user_list())
 		self.assertIn(SERVICE_C, self._listed_in_user_list())
 
+	def test_inactive_group_is_not_listed(self):
+		frappe.set_user(TEST_USER)
+		frappe.local.response = frappe._dict()
+		configuration.app_service_group()
+		frappe.set_user("Administrator")
+		listed = {row["name"] for row in frappe.local.response.get("data")}
+		self.assertIn(GROUP_ON, listed)
+		self.assertNotIn(GROUP_OFF, listed)
+
 	def test_new_user_gets_only_active_auto_assign_services(self):
 		self.assertFalse(frappe.db.exists("User App Service", {"user": TEST_USER}))
 

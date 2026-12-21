@@ -17,7 +17,6 @@
   "subcontractor_attendance_section",
   "subcontractor_attendance_submission_start_day",
   "store_reviewer_section",
-  "store_reviewer",
   "store_reviewer_shift_types"
  ],
  "fields": [
@@ -83,14 +82,7 @@
    "label": "Store Reviewer"
   },
   {
-   "description": "Employee that Google Play and App Store reviewers sign in as. Its shifts are filled every hour.",
-   "fieldname": "store_reviewer",
-   "fieldtype": "Link",
-   "label": "Store Reviewer",
-   "options": "Employee"
-  },
-  {
-   "description": "Short Shift Types that together cover the whole day. The reviewer gets one Shift Assignment per Shift Type each day.",
+   "description": "Short Shift Types that together cover the whole day. Each employee marked Store Reviewer gets one Shift Assignment per Shift Type each day.",
    "fieldname": "store_reviewer_shift_types",
    "fieldtype": "Table MultiSelect",
    "label": "Store Reviewer Shift Types",
@@ -100,7 +92,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-10 13:00:00.000000",
+ "modified": "2026-12-19 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "One Fm",
  "name": "Operation Settings",

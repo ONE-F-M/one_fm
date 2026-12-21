@@ -94,7 +94,7 @@ def app_service_group() -> dict:
 	"""
 	try:
 		app_service_groups = frappe.db.get_all("App Service Group", 
-			filters={},
+			filters={"status": "Active"},
 			fields=["name", "icon", "status"])
 		for service in app_service_groups:
 			service["name_ar"] = frappe.get_value("Translation", 

@@ -1646,9 +1646,13 @@
   {
    "link_doctype": "Candidate Orientation",
    "link_fieldname": "onboard_employee"
+  },
+  {
+   "link_doctype": "Preparation",
+   "link_fieldname": "onboard_employee"
   }
  ],
- "modified": "2026-12-08 20:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Hiring",
  "name": "Onboard Employee",
