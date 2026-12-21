@@ -62,6 +62,7 @@ class EmployeeResignation(Document):
 		self.set_cleaning_head_supervisor()
 		self.set_security_manager()
 		self.set_project_manager()
+		self.set_store_reviewer_roles()
 		self.validate_employee_permissions()
 		self.set_employee_allocation_details()
 		self.validate_resignation_letter()
@@ -335,6 +336,17 @@ class EmployeeResignation(Document):
 				return
 
 		self.project_manager = self._first_user_with_role("Project Manager")
+
+	def set_store_reviewer_roles(self):
+		if not self.employee:
+			return
+		reviewer_user = frappe.db.get_value("Employee", {"name": self.employee, "is_store_reviewer": 1}, "user_id")
+		if not reviewer_user:
+			return
+		self.supervisor = reviewer_user
+		self.project_manager = reviewer_user
+		self.offboarding_officer = reviewer_user
+		self.replacement_required = "No"
 
 	@staticmethod
 	def _first_user_with_role(role):
