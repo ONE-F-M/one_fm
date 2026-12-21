@@ -313,7 +313,6 @@ one_fm.patches.v15_0.add_assignment_rule_assign_rfp_owner_on_rfp_return_to_draft
 one_fm.patches.v15_0.create_attendance_check_process_task #re run again
 one_fm.patches.v15_0.add_values_to_rank_factor_table
 one_fm.patches.v15_0.update_existing_designation_to_main_head_hunt_doctype
-one_fm.patches.v15_0.attendance_check_create #09-09-2025
 one_fm.patches.v15_0.update_job_applicant_field #04-06-2026
 one_fm.patches.v15_0.create_compliance_checker_process_task
 one_fm.patches.v15_0.update_preparation_records
@@ -508,7 +507,6 @@ one_fm.patches.v15_0.add_vehicle_max_passenger_capacity #2026-08-11 WI-002000
 
 
 
-one_fm.patches.v15_0.create_attendance_check_jul11_2026 #1
 one_fm.patches.v15_0.add_paci_pro_workflow_and_rule #2026-08-10 WI-001830 rerun for the second Completed row
 one_fm.patches.v15_0.move_pow_drive_folder_to_google_settings #2026-08-09 WI-001981
 one_fm.patches.v15_0.add_resignation_v2_branch_routing #2026-08-04
@@ -768,3 +766,4 @@ one_fm.patches.v15_0.add_appraisal_processa_fields #2026-12-14 Appraisal Lifecyc
 one_fm.patches.v15_0.remove_absence_case_detection_job #2026-12-16 the absence check runs as the Processa map Absence Case Detection Scheduler
 one_fm.patches.v15_0.move_attendance_check_lifecycle_to_processa #2026-12-16 Attendance Check Lifecycle map drives the record; Workflow and assignment rule off
 one_fm.patches.v15_0.move_store_reviewer_to_employee #2026-12-19 the store reviewer is marked on the Employee; the old Operation Settings value is moved
+one_fm.patches.v15_0.remove_attendance_check_creation_job #2026-12-21 attendance checks are created by the Processa map Initiate Attendance Check Scheduler
