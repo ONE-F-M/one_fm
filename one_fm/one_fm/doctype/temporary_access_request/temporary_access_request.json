@@ -1,0 +1,213 @@
+{
+	"actions": [],
+	"autoname": "format:TAR-{YYYY}-{MM}-{#####}",
+	"creation": "2026-12-20 10:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"section_break_408bab",
+		"employee",
+		"employee_name",
+		"column_break_88e14e",
+		"department",
+		"designation",
+		"column_break_faf2c2",
+		"valid_till",
+		"section_break_3d7b7b",
+		"column_break_322183",
+		"temporary_access_request_item",
+		"column_break_5cf17a",
+		"reason",
+		"column_break_ae7faf",
+		"status",
+		"section_break_c4548e",
+		"column_break_f51fab",
+		"approver",
+		"workflow_state",
+		"column_break_0b0ab4",
+		"rejection_note",
+		"column_break_67c1ac",
+		"amended_from"
+	],
+	"fields": [
+		{
+			"fieldname": "section_break_408bab",
+			"fieldtype": "Section Break",
+			"label": "Requester"
+		},
+		{
+			"fieldname": "employee",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Employee",
+			"options": "Employee",
+			"reqd": 1
+		},
+		{
+			"fetch_from": "employee.employee_name",
+			"fieldname": "employee_name",
+			"fieldtype": "Data",
+			"in_list_view": 1,
+			"label": "Employee Name",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_88e14e",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fetch_from": "employee.department",
+			"fieldname": "department",
+			"fieldtype": "Link",
+			"label": "Department",
+			"options": "Department",
+			"read_only": 1
+		},
+		{
+			"fetch_from": "employee.designation",
+			"fieldname": "designation",
+			"fieldtype": "Link",
+			"label": "Designation",
+			"options": "Designation",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_faf2c2",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "valid_till",
+			"fieldtype": "Date",
+			"label": "Valid Till",
+			"reqd": 1
+		},
+		{
+			"fieldname": "section_break_3d7b7b",
+			"fieldtype": "Section Break",
+			"label": "Access Details"
+		},
+		{
+			"fieldname": "column_break_322183",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "temporary_access_request_item",
+			"fieldtype": "Table",
+			"label": "Temporary Access Request Item",
+			"options": "Temporary Access Request Item"
+		},
+		{
+			"fieldname": "column_break_5cf17a",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "reason",
+			"fieldtype": "Small Text",
+			"label": "Reason",
+			"reqd": 1
+		},
+		{
+			"fieldname": "column_break_ae7faf",
+			"fieldtype": "Column Break"
+		},
+		{
+			"allow_on_submit": 1,
+			"default": "Pending",
+			"fieldname": "status",
+			"fieldtype": "Select",
+			"label": "Status",
+			"options": "Pending\nApproved\nRejected\nExpired\nCancelled",
+			"read_only": 1
+		},
+		{
+			"fieldname": "section_break_c4548e",
+			"fieldtype": "Section Break",
+			"label": "Approval"
+		},
+		{
+			"fieldname": "column_break_f51fab",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "approver",
+			"fieldtype": "Link",
+			"label": "Approver",
+			"options": "User"
+		},
+		{
+			"fieldname": "workflow_state",
+			"fieldtype": "Link",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"label": "Workflow State",
+			"options": "Workflow State",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_0b0ab4",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "rejection_note",
+			"fieldtype": "Small Text",
+			"label": "Rejection Note",
+			"mandatory_depends_on": "eval:doc.workflow_state=='Rejected'",
+			"read_only_depends_on": "eval:doc.workflow_state!='Pending Approval'"
+		},
+		{
+			"fieldname": "column_break_67c1ac",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "amended_from",
+			"fieldtype": "Link",
+			"label": "Amended From",
+			"no_copy": 1,
+			"options": "Temporary Access Request",
+			"print_hide": 1,
+			"read_only": 1,
+			"search_index": 1
+		}
+	],
+	"is_submittable": 1,
+	"links": [],
+	"modified": "2026-12-21 10:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "One Fm",
+	"name": "Temporary Access Request",
+	"naming_rule": "Expression",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"cancel": 1,
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"submit": 1,
+			"write": 1
+		},
+		{
+			"create": 1,
+			"delete": 1,
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Employee",
+			"share": 1,
+			"submit": 1,
+			"write": 1
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": []
+}

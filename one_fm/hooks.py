@@ -233,6 +233,10 @@ has_permission = {
 	"Arrival and Deployment": "one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment.has_permission"
 }
 
+# A Temporary Access Request item names a document through a Dynamic Link. Without this, any
+# document listed on a draft or submitted TAR could no longer be deleted.
+ignore_links_on_delete = ["Temporary Access Request Item"]
+
 standard_queries = {
 	"Operations Role": "one_fm.operations.doctype.operations_role.operations_role.get_operations_role_list",
 	"Warehouse": "one_fm.overrides.queries.warehouse_query",
@@ -244,6 +248,13 @@ doc_events = {
 	"*":{
 		"on_trash":[
 			"one_fm.overrides.todo.delete_linked_todos"
+		],
+		# Temporary Access Request: both return at once for users without a TAR grant.
+		"before_print":[
+			"one_fm.one_fm.doctype.temporary_access_request.access.deny_print_through_tar"
+		],
+		"onload":[
+			"one_fm.one_fm.doctype.temporary_access_request.access.log_read_through_tar"
 		]
 	},
 	# Each of these carries the Preparation that opened it. Its own save, cancel and delete
@@ -701,6 +712,7 @@ scheduler_events = {
 			# "one_fm.api.tasks.checkin_deadline",
 			#"one_fm.api.tasks.automatic_checkout",
 			"one_fm.one_fm.doctype.password_reset_token.password_reset_token.revoke_password_tokens",
+			"one_fm.one_fm.doctype.temporary_access_request.access.sync_all_temporary_access",
 		],
 		"30 10 * * *": [
 			'one_fm.utils.create_gp_letter_request'
