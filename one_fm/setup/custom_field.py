@@ -92,6 +92,7 @@ from one_fm.custom.custom_field.email_template import get_email_template_custom_
 from one_fm.custom.custom_field.issue import get_issue_custom_fields
 from one_fm.custom.custom_field.loan_product import get_loan_product_custom_fields
 from one_fm.custom.custom_field.loan_disbursement import get_loan_disbursement_custom_fields
+from one_fm.custom.custom_field.loan_repayment import get_loan_repayment_custom_fields
 from one_fm.custom.custom_field.employee_uniform import get_employee_uniform_custom_fields
 from one_fm.custom.custom_field.loan_application import get_loan_application_custom_fields
 from one_fm.custom.custom_field.loan import get_loan_custom_fields
@@ -207,6 +208,7 @@ def get_custom_fields():
 	custom_fields.update(get_email_template_custom_fields())
 	custom_fields.update(get_loan_product_custom_fields())
 	custom_fields.update(get_loan_disbursement_custom_fields())
+	custom_fields.update(get_loan_repayment_custom_fields())
 	custom_fields.update(get_employee_uniform_custom_fields())
 	custom_fields.update(get_loan_application_custom_fields())
 	custom_fields.update(get_loan_custom_fields())
