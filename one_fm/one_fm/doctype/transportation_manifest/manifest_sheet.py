@@ -132,6 +132,8 @@ def _build_sheet(doc, trip_id=None) -> dict:
 			"reliever_employee": row.reliever_employee,
 			"reliever_employee_name": reliever_names.get(row.reliever_employee),
 			"attendance_status": row.attendance_status,
+			# "Day Off" or "Leave": shown as a label, never checked in.
+			"off_duty_status": row.off_duty_status or "",
 			"qoa_status": row.qoa_status,
 			"qoa_reason": row.qoa_reason,
 			"requires_reliever": bool(row.requires_reliever),
@@ -290,6 +292,8 @@ def complete_stop(manifest: str, stop_sequence, trip_id=None, row_names: str | N
 		and int(row.stop_sequence or 1) == stop_sequence
 		and (trip_id is None or str(row.trip_id or "") == str(trip_id or ""))
 		and not row.attendance_status
+		# Day Off / Leave riders are not boarding, so they hold no stop open.
+		and not row.off_duty_status
 	]
 	if unchecked:
 		frappe.throw(

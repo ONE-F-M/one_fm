@@ -3,6 +3,7 @@ import requests
 from frappe import _
 from frappe.utils import cint, get_datetime
 from one_fm.one_fm.doctype.transportation_manifest.manifest_sync import sync_manifest_details
+from one_fm.one_fm.doctype.transportation_manifest.transportation_manifest import off_duty_statuses
 from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import absent_employees, apply_to_shift_map
 from one_fm.one_fm.doctype.vehicle_handover_log.vehicle_handover_log import get_handover_windows
 from one_fm.grd.processa import active_instance
@@ -2134,6 +2135,14 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 		):
 			manifest_name_by_vehicle.setdefault(_m.vehicle_no, _m.name)
 
+	# Day Off / Leave labels for the day, read once for every rider on every card. Riders
+	# only some manifests carry (a Rambo reliever the compiler added) are looked up as
+	# each manifest is stamped, and added to the same map.
+	off_duty_known = off_duty_statuses(
+		{emp.get("id") for emps in card_emp_map.values() for emp in emps if emp.get("id")},
+		schedule_date_str,
+	)
+
 	for v_id in assigned_vehicles:
 		manifest_name = manifest_name_by_vehicle.get(v_id)
 		if manifest_name:
@@ -2181,11 +2190,21 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 		if _old_seqs != [(r.name, r.stop_sequence) for r in manifest_doc.transportation_manifest_details]:
 			rows_changed = True
 
+		# Re-read on every build, so a roster or leave change made during the day shows the
+		# next time the page is opened (HD 1990277).
+		labels_changed = manifest_doc.stamp_off_duty_status(off_duty_known)
+		manifest_doc.flags.off_duty_stamped = True
+
 		if manifest_doc.is_new():
 			manifest_doc.insert()
 		elif rows_changed:
 			manifest_doc.check_permission("write")
 			manifest_doc.save()
+		elif labels_changed and manifest_doc.has_permission("write"):
+			# A label is the only change. Somebody who may only read the manifest still
+			# sees it, from the copy built here; it is stored by the next writer.
+			manifest_doc.save()
+		manifest_doc.flags.pop("off_duty_stamped", None)
 
 		manifests[v_id] = manifest_doc
 
@@ -2268,6 +2287,8 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 			if matching_row:
 				emp_copy["row_id"] = matching_row.name
 				emp_copy["attendance_status"] = matching_row.attendance_status
+				# "Day Off" or "Leave": shown as a label, not checked in, not counted.
+				emp_copy["off_duty_status"] = matching_row.off_duty_status or ""
 				emp_copy["qoa_status"] = matching_row.qoa_status
 				emp_copy["qoa_reason"] = matching_row.qoa_reason
 				emp_copy["requires_reliever"] = matching_row.requires_reliever

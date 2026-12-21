@@ -166,7 +166,8 @@ def _apply_bulk_present(parent_manifest, row_names):
 
 	stamped = []
 	for row in doc.transportation_manifest_details:
-		if row.name not in row_names or row.attendance_status:
+		# Day Off / Leave riders are not boarding and are never marked.
+		if row.name not in row_names or row.attendance_status or row.off_duty_status:
 			continue
 
 		row.attendance_status = PRESENT

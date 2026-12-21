@@ -77,11 +77,67 @@ def booking_clashes(employees, schedule_date, exclude_manifest, window) -> dict:
 	return clashes
 
 
+# What a rider's row says when they are not working on the manifest date (HD 1990277).
+OFF_DUTY_DAY_OFF = "Day Off"
+OFF_DUTY_LEAVE = "Leave"
+# Roster availabilities that mean the rider has the day off. Client Day Off is labelled the
+# same as Day Off, as the process owner asked. Any other availability (Working, On-the-job
+# Training, Client Event, Medical Appointment, ...) leaves the row unlabelled.
+DAY_OFF_AVAILABILITY = ("Day Off", "Client Day Off")
+
+
+def off_duty_statuses(employee_ids, on_date) -> dict:
+	"""``{employee: "Day Off" | "Leave" | ""}`` for every employee in ``employee_ids``.
+
+	A rider's seat comes from the bus card they stand on, and a card is a standing record:
+	nothing on it changes with the day's roster. This is the day's answer.
+
+	* Approved leave covering ``on_date`` is "Leave". It wins over the roster, because a
+	  Working row can survive a leave approval.
+	* Otherwise every roster row of the date being Day Off or Client Day Off is "Day Off".
+	  One row of any other kind (an overtime shift on a day off, for one) means they travel.
+	* No roster row at all is left unlabelled: that is a data gap, and hiding a rider from
+	  the driver on a gap is worse than showing one too many.
+	"""
+	from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import absent_employees
+
+	employee_ids = {e for e in (employee_ids or []) if e}
+	if not employee_ids or not on_date:
+		return {}
+
+	statuses = {employee: "" for employee in employee_ids}
+	on_leave = absent_employees(on_date, employee_ids)
+
+	availabilities = {}
+	rostered = employee_ids - set(on_leave)
+	if rostered:
+		EmployeeSchedule = DocType("Employee Schedule")
+		for row in (
+			frappe.qb.from_(EmployeeSchedule)
+			.select(EmployeeSchedule.employee, EmployeeSchedule.employee_availability)
+			.where(EmployeeSchedule.employee.isin(list(rostered)))
+			.where(EmployeeSchedule.date == getdate(on_date))
+		).run(as_dict=True):
+			availabilities.setdefault(row.employee, set()).add(row.employee_availability or "")
+
+	for employee, kinds in availabilities.items():
+		if kinds and kinds <= set(DAY_OFF_AVAILABILITY):
+			statuses[employee] = OFF_DUTY_DAY_OFF
+	for employee in on_leave:
+		statuses[employee] = OFF_DUTY_LEAVE
+	return statuses
+
+
 class TransportationManifest(Document):
 	def validate(self):
 		self.populate_shift_details_from_schedule()
 		self.populate_stop_sequence_and_pickup_accommodation()
 		self.enforce_stop_locking()
+		# The manifest page stamps every manifest in one batch just before it saves; a save
+		# from anywhere else works the labels out here.
+		if not self.flags.pop("off_duty_stamped", False):
+			self.stamp_off_duty_status()
+		self.validate_off_duty_attendance()
 		self.validate_attendance_and_qoa()
 		self.stamp_boarding_time()
 		self.validate_relievers()
@@ -346,6 +402,61 @@ class TransportationManifest(Document):
 					row.operations_site = sched.site
 					row.operations_role = sched.operations_role
 					row.project = sched.project
+
+	def stamp_off_duty_status(self, known: dict | None = None) -> bool:
+		"""Label every rider who is on Day Off or approved leave on the manifest date.
+
+		Worked out afresh each time, so a roster or leave change made during the day shows
+		the next time the manifest is opened or saved. ``known`` is a shared
+		``{employee: status}`` the caller already looked up for many manifests at once; only
+		employees missing from it are read here, and they are added to it.
+
+		Returns True when any row's label changed.
+		"""
+		if not self.schedule_date:
+			return False
+
+		known = {} if known is None else known
+		missing = {
+			row.employee for row in self.transportation_manifest_details
+			if row.employee and row.employee not in known
+		}
+		if missing:
+			known.update(off_duty_statuses(missing, self.schedule_date))
+
+		changed = False
+		for row in self.transportation_manifest_details:
+			status = (known.get(row.employee) or "") if row.employee else ""
+			if (row.off_duty_status or "") != status:
+				row.off_duty_status = status or None
+				changed = True
+		return changed
+
+	def validate_off_duty_attendance(self):
+		"""A rider on Day Off or leave needs no pickup, so they cannot be marked.
+
+		Only a NEW mark is refused. A mark already saved before the label appeared (the roster
+		changed after the driver checked them) is left alone, so routine saves of the manifest
+		do not fail on it. Clearing a mark is always allowed.
+		"""
+		before = self.get_doc_before_save()
+		previous = {
+			row.name: row.attendance_status
+			for row in (before.transportation_manifest_details if before else [])
+		}
+		for row in self.transportation_manifest_details:
+			if not row.off_duty_status or not row.attendance_status:
+				continue
+			if row.attendance_status == previous.get(row.name):
+				continue
+			frappe.throw(
+				_("Row #{idx}: {employee} is on {status} on {date} and needs no pickup, so attendance cannot be marked. If they are working today, correct their roster or leave first.").format(
+					idx=row.idx,
+					employee=row.employee_name or row.employee,
+					status=_(row.off_duty_status),
+					date=frappe.format(self.schedule_date, {"fieldtype": "Date"}),
+				)
+			)
 
 	def validate_attendance_and_qoa(self):
 		for row in self.transportation_manifest_details:
