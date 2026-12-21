@@ -71,6 +71,8 @@ async function set_approver(frm) {
 
 frappe.ui.form.on("Temporary Access Request", {
 	refresh(frm) {
+		// The saved date, so validate can tell whether the user changed it.
+		frm.saved_valid_till = frm.doc.valid_till;
 		frm.toggle_enable(["employee", "approver"], false);
 		set_default_employee(frm);
 		set_default_valid_till(frm);
@@ -89,8 +91,13 @@ frappe.ui.form.on("Temporary Access Request", {
 	},
 
 	validate(frm) {
-		// Only a draft's dates are checked; the approval step must never be blocked by this.
+		// Only a draft's date, and only when it is new or changed (the same rule as the server).
+		// An unchanged date that has since passed must not block saving, for example the
+		// approver adding a rejection note to an expired request.
 		if (frm.doc.docstatus !== 0) {
+			return;
+		}
+		if (!frm.is_new() && frm.doc.valid_till === frm.saved_valid_till) {
 			return;
 		}
 		const error = get_valid_till_error(frm);
