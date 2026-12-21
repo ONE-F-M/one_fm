@@ -5,11 +5,8 @@ from datetime import datetime, timedelta
 from frappe.model.document import Document
 from one_fm.processor import sendemail
 import frappe
-from frappe.utils import add_days, today, now, getdate
-from one_fm.utils import (
-    production_domain,
-    fetch_attendance_manager_user,
-)
+from frappe.utils import now
+from one_fm.utils import fetch_attendance_manager_user
 
 # Fields copied from the grace-period source Attendance Check (the check linked
 # to the active Attendance Check Action) onto a new Attendance Check while the
@@ -228,175 +225,6 @@ def _create_attendance_check_action_doc(attendance_check):
             title="Attendance Check Action Creation Failed",
             message=f"Attendance Check: {attendance_check}\n{frappe.get_traceback()}",
         )
-
-
-def create_attendance_check(attendance_date=None):
-    if production_domain():
-        if not attendance_date:
-            attendance_date = add_days(today(), -1)
-        attendance_date = getdate(attendance_date)
-
-        # Create attendance check for absentees for the date
-        absentees = get_absentees_on_date(attendance_date)
-        insert_attendance_check_records(absentees, attendance_date)
-
-        # Create attendance check for employee who is shift working but no attendance marked on the date
-        attendance_not_marked_shift_employees = get_attendance_not_marked_shift_employees(attendance_date)
-        if attendance_not_marked_shift_employees:
-            insert_attendance_check_records(attendance_not_marked_shift_employees, attendance_date)
-
-def get_absentees_on_date(attendance_date):
-    shift_permission_employees = frappe.db.get_list('Shift Permission', filters={'date': attendance_date}, pluck='employee')
-    day_off_employees = frappe.db.get_list('Employee Schedule', filters={'date': attendance_date, 'employee_availability': ['in', ['Client Day Off', 'Day Off']]}, pluck='employee')
-    excluded_employees = shift_permission_employees + day_off_employees
-
-    return frappe.get_all("Attendance",
-        filters={
-            'docstatus': 1,
-            'status': 'Absent',
-            'attendance_date': attendance_date,
-            "employee": ["not in", excluded_employees]
-        },
-        fields=[
-            "employee",
-            "roster_type",
-            "name as attendance",
-            "comment as attendance_comment",
-            "shift_assignment",
-            "status as attendance_status"
-        ]
-    )
-
-def get_attendance_not_marked_shift_employees(attendance_date):
-    # Fetch the list of employees, attendance marked for the date and basic roster
-    
-    # Fetch all the employees who is shift working but no attendance marked
-    return frappe.db.sql("""
-        SELECT
-            sa.employee
-        FROM
-            `tabShift Assignment` sa
-        LEFT JOIN
-            `tabAttendance` att
-        ON
-            sa.employee = att.employee AND att.attendance_date = %(attendance_date)s
-        WHERE
-            sa.start_date <= %(attendance_date)s
-            AND sa.end_date >= %(attendance_date)s
-            AND sa.docstatus = 1
-            AND sa.status = 'Active'
-            AND att.name IS NULL
-            AND sa.employee NOT IN (
-                SELECT employee 
-                FROM `tabEmployee Schedule` 
-                WHERE date = %(attendance_date)s 
-                AND employee_availability IN ('Client Day Off', 'Day Off')
-            )
-    """, {"attendance_date": attendance_date}, as_dict=1)
-
-def insert_attendance_check_records(details, attendance_date):
-    employee_ids = [d.get("employee") for d in details]
-    # Fetch shift assignments for all employees in a single query
-    shift_assignments = frappe.get_all(
-        "Shift Assignment",
-        filters=[
-            ["start_date", "<=", attendance_date],
-            ["end_date", ">=", attendance_date],
-            ["docstatus", "=", 1],
-            ["employee", "in", employee_ids],
-        ],
-        fields=["employee"],
-    )
-    employees_with_shifts = {sa.employee for sa in shift_assignments}
-
-    # Fetch employees with attendance by timesheet in a single query
-    employees_by_timesheet = frappe.get_all(
-        "Employee",
-        filters={"name": ["in", employee_ids], "attendance_by_timesheet": 1},
-        fields=["name"],
-    )
-    employees_with_timesheet = {emp.name for emp in employees_by_timesheet}
-
-    # Story 7: Pre-fetch yesterday's "Issue a New Mobile" records for carryover
-    yesterday = add_days(attendance_date, -1)
-    yesterday_carryover = _get_yesterday_carryover_data(employee_ids, yesterday)
-
-    for count, data in enumerate(details):
-        try:
-            employee = data.get("employee")
-            has_shift = employee in employees_with_shifts
-            on_timesheet = employee in employees_with_timesheet
-
-            if has_shift or on_timesheet:
-                filters = {
-                    "doctype": "Attendance Check",
-                    "employee": employee,
-                    "date": attendance_date,
-                    "attendance": data.get("attendance", ""),
-                    "roster_type": data.get("roster_type", "Basic"),
-                    "attendance_by_timesheet": on_timesheet,
-                    "marked_attendance_status": data.get("attendance_status", ""),
-                    "shift_assignment": data.get("shift_assignment", ""),
-                    "attendance_marked": 1 if data.get("attendance") else 0,
-                    "comment": data.get("attendance_comment", ""),
-                }
-
-                # Story 7: Apply carryover from yesterday if "Issue a New Mobile"
-                carryover = yesterday_carryover.get(employee)
-                if carryover:
-                    filters.update({
-                        "justification": carryover.get("justification", ""),
-                        "action": carryover.get("action", ""),
-                        "is_the_employee_physically_onsite": carryover.get("is_the_employee_physically_onsite", ""),
-                        "is_the_mobile_specification_up_to_the_standard": carryover.get("is_the_mobile_specification_up_to_the_standard", ""),
-                        "were_proper_permissions_given_to_the_app": carryover.get("were_proper_permissions_given_to_the_app", ""),
-                        "mobile_brand": carryover.get("mobile_brand", ""),
-                        "mobile_model": carryover.get("mobile_model", ""),
-                        "screenshot": carryover.get("screenshot", ""),
-                        "attendance_status": "Present",
-                    })
-
-                doc = frappe.get_doc(filters)
-                doc.flags.ignore_mandatory = 1
-                doc.insert(ignore_permissions=1)
-        except Exception as e:
-            if "Attendance Check already exist for" not in str(e):
-                frappe.log_error(message=frappe.get_traceback(), title="Attendance Check Creation")
-        if count % 10 == 0:
-            frappe.db.commit()
-    frappe.db.commit()
-
-
-def _get_yesterday_carryover_data(employee_ids, yesterday):
-    """Fetch yesterday's Attendance Check records that had action = 'Issue a New Mobile'.
-
-    Returns a dict keyed by employee ID with the fields to carry over.
-    """
-    if not employee_ids:
-        return {}
-
-    yesterday_records = frappe.get_all(
-        "Attendance Check",
-        filters={
-            "employee": ["in", employee_ids],
-            "date": yesterday,
-            "action": "Issue a New Mobile",
-            "docstatus": ["<", 2],
-        },
-        fields=[
-            "employee", "justification", "action",
-            "is_the_employee_physically_onsite",
-            "is_the_mobile_specification_up_to_the_standard",
-            "were_proper_permissions_given_to_the_app",
-            "mobile_brand", "mobile_model", "screenshot",
-        ],
-    )
-
-    carryover_map = {}
-    for rec in yesterday_records:
-        carryover_map[rec.employee] = rec
-
-    return carryover_map
 
 
 @frappe.whitelist()
@@ -623,7 +451,3 @@ def assign_attendance_manager(pending_approval_attendance_checks):
         create_todos(attendance_manager_user,filtered_pending_approval_attendance_check)
         if filtered_pending_approval_attendance_check:
             notify_manager(attendance_manager_user)
-
-
-def schedule_attendance_check():
-    frappe.enqueue(create_attendance_check, queue='long', timeout=7000)
