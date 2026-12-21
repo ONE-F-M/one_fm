@@ -50,17 +50,17 @@ class TestLoanRepaymentSource(FrappeTestCase):
 	def test_no_form_script_marks_a_repayment_made_by_hand(self):
 		self.assertNotIn("Loan Repayment", hooks.doctype_js)
 
-	def test_the_additional_repayment_is_left_as_a_marked_draft(self):
+	def press_the_button(self, state_after_insert):
 		repayment = MagicMock()
 		repayment.name = "TEST-REPAYMENT"
 		real_get_doc = frappe.get_doc
-		created = []
-
 		real_get_value = frappe.db.get_value
+		created = []
+		stubbed = {"Loan": LOAN, "Account": ACCOUNT, "Loan Repayment": state_after_insert, "Error Log": None}
 
 		def get_value(doctype, *args, **kwargs):
-			if doctype in ("Loan", "Account"):
-				return LOAN if doctype == "Loan" else ACCOUNT
+			if doctype in stubbed:
+				return stubbed[doctype]
 			return real_get_value(doctype, *args, **kwargs)
 
 		def get_repayment(*args, **kwargs):
@@ -75,13 +75,33 @@ class TestLoanRepaymentSource(FrappeTestCase):
 			patch.object(loan_override.frappe.db, "get_value", side_effect=get_value),
 			patch.object(loan_override.frappe, "has_permission", return_value=True),
 			patch.object(loan_override.frappe, "get_doc", side_effect=get_repayment),
-			patch.object(loan_override.frappe.db, "commit"),
+			patch.object(loan_override.frappe.db, "commit") as commit,
+			patch.object(loan_override.frappe.db, "rollback") as rollback,
+			patch.object(loan_override.frappe, "log_error"),
 		):
-			result = loan_override.create_additional_repayment(
-				LOAN.name, frappe.utils.nowdate(), ACCOUNT.name, 25
-			)
+			try:
+				result = loan_override.create_additional_repayment(
+					LOAN.name, frappe.utils.nowdate(), ACCOUNT.name, 25
+				)
+			except frappe.ValidationError as error:
+				result = error
+		return result, repayment, created, commit, rollback
+
+	def test_the_additional_repayment_is_marked_and_left_to_the_map_to_submit(self):
+		result, repayment, created, commit, rollback = self.press_the_button("Completed")
 
 		self.assertEqual(result["status"], "success")
 		self.assertEqual([doc["custom_source"] for doc in created], ["Additional Repayment"])
 		repayment.insert.assert_called_once_with()
 		repayment.submit.assert_not_called()
+		commit.assert_called_once_with()
+		rollback.assert_not_called()
+
+	def test_nothing_is_saved_when_the_map_did_not_finish(self):
+		for state in (None, "Submitted"):
+			result, _repayment, _created, commit, rollback = self.press_the_button(state)
+
+			self.assertIsInstance(result, frappe.ValidationError)
+			self.assertIn("The repayment was not submitted and nothing was saved", str(result))
+			commit.assert_not_called()
+			rollback.assert_called_once_with()

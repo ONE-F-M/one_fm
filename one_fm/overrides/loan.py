@@ -77,7 +77,23 @@ def create_additional_repayment(parent_doc: str, date: str, repayment_account: s
         repayment_doc.flags.ignore_mandatory = True
         
         repayment_doc.insert()
-        
+
+        # The Loan Repayment Lifecycle map submits and applies the repayment inside the insert and marks it Completed last.
+        if frappe.db.get_value('Loan Repayment', repayment_doc.name, 'workflow_state') != 'Completed':
+            failure = frappe.db.get_value(
+                'Error Log',
+                {
+                    'method': ['like', f'%could not start%{repayment_doc.name}'],
+                    'creation': ['>=', repayment_doc.creation]
+                },
+                'error',
+                order_by='creation desc'
+            )
+            reason = _("The Loan Repayment Lifecycle process did not run")
+            if failure:
+                reason = failure.strip().splitlines()[-1].split(': ', 1)[-1]
+            frappe.throw(_("The repayment was not submitted and nothing was saved. {0}").format(reason))
+
         frappe.db.commit()
         
         return {
