@@ -11,7 +11,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder import DocType
-from frappe.utils import add_to_date, cint, flt, getdate, nowdate
+from frappe.utils import add_to_date, cstr, flt, get_datetime, getdate, now_datetime, nowdate
 
 # The penalty matrix has six occurrence columns; the sixth (Termination) applies from then on.
 MAX_OCCURRENCE = 6
@@ -26,79 +26,161 @@ class Penalty(Document):
 	def validate(self):
 		self.validate_self_issuance()
 
+	def before_save(self):
+		# Runs after validate, so a penalty that fails its checks never renumbers the others.
+		if self.is_new():
+			self.renumber_later_occurrences()
+
 	def validate_self_issuance(self):
 		if self.recipient_employee == self.issuer_employee:
 			frappe.throw(_("Penalty recepient and issuer cannot be the same Employee."))
 
 	def set_occurrences(self):
-		"""Number each penalty type by the employee's earlier penalties of that type in the
-		one-year period, and take the levy and deduction days for that occurrence from the
-		active penalty matrix, so the deduction is known at issuance."""
-		occurrence_date = getdate(self.penalty_occurence_time or self.penalty_issuance_time or nowdate())
+		"""Number each penalty type by its place among the employee's penalties of that type in
+		date order, and take the levy and deduction days for that occurrence from the active
+		penalty matrix, so the deduction is known at issuance."""
+		for penalty_type, rows in self.get_rows_by_type().items():
+			for entry in number_occurrences(self.recipient_employee, penalty_type, self.get_new_entries(rows)):
+				if entry.new_row:
+					levied, days = get_penalty_levied(min(entry.occurrence, MAX_OCCURRENCE), penalty_type)
+					entry.new_row.occurence_number = entry.occurrence
+					entry.new_row.period_start_date = entry.period_start_date
+					entry.new_row.period_lapse_date = entry.period_lapse_date
+					entry.new_row.penalty_levied = levied
+					entry.new_row.deduction = flt(days)
 
+	def renumber_later_occurrences(self):
+		"""A back dated penalty moves the employee's later penalties of the same type up by one.
+		Renumber those that are not deducted yet and bring their ledger rows in line."""
+		changed = set()
+		for penalty_type, rows in self.get_rows_by_type().items():
+			changed |= renumber_occurrences(self.recipient_employee, penalty_type, self.get_new_entries(rows))
+		sync_ledger(changed)
+
+	def get_rows_by_type(self):
+		rows_by_type = {}
 		for row in self.penalty_details:
-			if not row.penalty_type:
-				continue
+			if row.penalty_type:
+				rows_by_type.setdefault(row.penalty_type, []).append(row)
+		return rows_by_type
 
-			latest = get_latest_occurrence(self.recipient_employee, row.penalty_type)
-			if (
-				latest
-				and latest.period_start_date
-				and getdate(latest.period_start_date) <= occurrence_date <= getdate(latest.period_lapse_date)
-			):
-				count = count_occurrences(
-					self.recipient_employee, row.penalty_type, latest.period_start_date, latest.period_lapse_date
-				)
-				row.occurence_number = count + 1
-				row.period_start_date = latest.period_start_date
-				row.period_lapse_date = latest.period_lapse_date
-			else:
-				row.occurence_number = 1
-				row.period_start_date = occurrence_date
-				row.period_lapse_date = add_to_date(occurrence_date, years=1)
-
-			levied, days = get_penalty_levied(min(cint(row.occurence_number), MAX_OCCURRENCE), row.penalty_type)
-			row.penalty_levied = levied
-			row.deduction = flt(days)
+	def get_new_entries(self, rows):
+		"""This penalty's rows as chain entries. It is not in the database yet, so it sorts after
+		any saved penalty of the same date."""
+		occurrence_date = get_occurrence_date(self.penalty_occurence_time, self.penalty_issuance_time)
+		return [
+			frappe._dict(
+				date=occurrence_date,
+				creation=now_datetime(),
+				penalty=self.name or "",
+				idx=row.idx or 0,
+				new_row=row,
+			)
+			for row in rows
+		]
 
 
-def get_latest_occurrence(employee, penalty_type):
+def get_occurrence_date(occurence_time, issuance_time):
+	"""The date a penalty counts from: when it happened, else when it was issued."""
+	return getdate(occurence_time or issuance_time or nowdate())
+
+
+def get_counted_rows(employee, penalty_type):
+	"""The saved rows the numbering counts: the employee's penalties of this type that are not
+	rejected, including those issued before deduction moved to issuance (HR decision on HD 1993616)."""
 	Penalty, Details = DocType("Penalty"), DocType("Penalty Issuance Details")
-	rows = (
+	return (
 		frappe.qb.from_(Details)
 		.join(Penalty).on(Details.parent == Penalty.name)
-		.select(Details.period_start_date, Details.period_lapse_date)
+		.select(
+			Details.name.as_("row_name"),
+			Details.idx,
+			Details.occurence_number,
+			Details.period_start_date,
+			Details.period_lapse_date,
+			Details.penalty_levied,
+			Details.deduction,
+			Penalty.name.as_("penalty"),
+			Penalty.penalty_occurence_time,
+			Penalty.penalty_issuance_time,
+			Penalty.creation,
+			Penalty.penalty_deduction,
+			Penalty.deduction_not_applicable,
+		)
 		.where(
 			(Details.parenttype == "Penalty")
 			& (Details.penalty_type == penalty_type)
 			& (Penalty.recipient_employee == employee)
 			& (Penalty.workflow_state != "Penalty Rejected")
-			& Details.period_start_date.isnotnull()
 		)
-		.orderby(Penalty.penalty_occurence_time, order=frappe.qb.desc)
-		.orderby(Penalty.penalty_issuance_time, order=frappe.qb.desc)
-		.limit(1)
 	).run(as_dict=True)
-	return rows[0] if rows else None
 
 
-def count_occurrences(employee, penalty_type, start_date, lapse_date):
-	Penalty, Details = DocType("Penalty"), DocType("Penalty Issuance Details")
-	return len(
-		(
-			frappe.qb.from_(Details)
-			.join(Penalty).on(Details.parent == Penalty.name)
-			.select(Details.name)
-			.where(
-				(Details.parenttype == "Penalty")
-				& (Details.penalty_type == penalty_type)
-				& (Penalty.recipient_employee == employee)
-				& (Penalty.workflow_state != "Penalty Rejected")
-				& (Details.period_start_date == start_date)
-				& (Details.period_lapse_date == lapse_date)
-			)
-		).run()
+def number_occurrences(employee, penalty_type, new_entries=None):
+	"""Every counted occurrence of the type for the employee, in date order, with its number and
+	period. A period starts at the first occurrence and lapses a year later; the next occurrence
+	after the lapse starts a new period at 1. Entry order breaks ties between equal dates."""
+	entries = [
+		frappe._dict(row, date=get_occurrence_date(row.penalty_occurence_time, row.penalty_issuance_time), new_row=None)
+		for row in get_counted_rows(employee, penalty_type)
+	]
+	entries += new_entries or []
+	entries.sort(key=lambda e: (e.date, get_datetime(e.creation), cstr(e.penalty), e.idx or 0))
+
+	period_start = period_lapse = None
+	occurrence = 0
+	for entry in entries:
+		if period_start and period_start <= entry.date <= period_lapse:
+			occurrence += 1
+		else:
+			period_start, period_lapse, occurrence = entry.date, getdate(add_to_date(entry.date, years=1)), 1
+		entry.occurrence = occurrence
+		entry.period_start_date = period_start
+		entry.period_lapse_date = period_lapse
+	return entries
+
+
+def renumber_occurrences(employee, penalty_type, new_entries=None):
+	"""Write the date order numbering to the saved rows that differ from it, and return the
+	penalties whose deduction changed. Deducted penalties and those marked Deduction Not
+	Applicable keep what they have."""
+	changed = set()
+	for entry in number_occurrences(employee, penalty_type, new_entries):
+		if entry.new_row or entry.penalty_deduction or entry.deduction_not_applicable:
+			continue
+
+		levied, days = get_penalty_levied(min(entry.occurrence, MAX_OCCURRENCE), penalty_type)
+		values = {
+			"occurence_number": entry.occurrence,
+			"period_start_date": entry.period_start_date,
+			"period_lapse_date": entry.period_lapse_date,
+			"penalty_levied": levied,
+			"deduction": flt(days),
+		}
+		stored = {
+			"occurence_number": entry.occurence_number,
+			"period_start_date": getdate(entry.period_start_date) if entry.period_start_date else None,
+			"period_lapse_date": getdate(entry.period_lapse_date) if entry.period_lapse_date else None,
+			"penalty_levied": entry.penalty_levied or None,
+			"deduction": flt(entry.deduction),
+		}
+		if {**values, "penalty_levied": levied or None} == stored:
+			continue
+
+		# Direct writes: no document events, versions, process triggers or notifications.
+		frappe.db.set_value("Penalty Issuance Details", entry.row_name, values, update_modified=False)
+		if flt(days) != flt(entry.deduction):
+			changed.add(entry.penalty)
+	return changed
+
+
+def sync_ledger(penalties):
+	from one_fm.legal.doctype.penalty_deduction_schedules.penalty_deduction_schedules import (
+		sync_penalty_ledger_row,
 	)
+
+	for penalty in sorted(penalties):
+		sync_penalty_ledger_row(penalty)
 
 
 def get_penalty_levied(occurrence, penalty_type):
