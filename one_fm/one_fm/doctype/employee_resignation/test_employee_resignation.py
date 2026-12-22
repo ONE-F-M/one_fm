@@ -576,6 +576,21 @@ class TestEmployeeResignation(FrappeTestCase):
 		self.assertIn("Second round negotiation.", doc.remarks_log)
 		self.assertLess(doc.remarks_log.index("Supervisor:"), doc.remarks_log.index("T4 Admin:"))
 
+	def test_validate_step_remarks_skips_store_reviewer(self):
+		employee_emp = self._make_employee("EMP-REMARKS-REVIEWER")
+		frappe.db.set_value("Employee", employee_emp, "is_store_reviewer", 1)
+		doc = self._make_resignation(employee_emp)
+		doc.workflow_state = "Pending Project Manager"
+
+		class _FakeBefore:
+			def get(self, key, default=None):
+				return "Pending Supervisor" if key == "workflow_state" else default
+
+		doc.get_doc_before_save = lambda: _FakeBefore()
+
+		doc.validate_step_remarks()
+		self.assertFalse(doc.remarks_log)
+
 	# -- Current salary auto-fetch --
 
 	def test_set_current_salary_fetches_employee_base_salary(self):
