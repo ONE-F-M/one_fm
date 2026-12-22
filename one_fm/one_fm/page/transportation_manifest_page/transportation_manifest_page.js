@@ -444,10 +444,27 @@ function renderManifest($container, data, partial) {
 	// The row ids at a stop that nobody has checked in yet. A chip already
 	// carrying an attendance status is one the driver decided on; the bulk action means
 	// "everyone I have not marked yet is here", so it must not overwrite that.
+	// "Day Off" or "Leave" when the rider is not working on the manifest date (HD 1990277).
+	// Such a rider keeps a grey label on their chip, cannot be checked in and is not
+	// counted as boarding; the server works the label out from the roster and leave.
+	// A rider already checked in before the label appeared keeps that mark: the driver's
+	// decision outranks a roster change made afterwards, as it does on the server.
+	function offDutyStatus(e) {
+		if (typeof e !== "object" || e === null || !e.off_duty_status) return "";
+		const state = (window.checkerState || {})[e.row_id] || {};
+		return state.attendance ? "" : e.off_duty_status;
+	}
+
+	// The riders of a list who actually travel: everyone but Day Off / Leave.
+	function ridingCount(employees) {
+		return (employees || []).filter((e) => !offDutyStatus(e)).length;
+	}
+
 	function uncheckedRowIds(employees) {
 		// Row ids only: an employee id is not a manifest row and would hit every appearance.
+		// Day Off / Leave riders are never checked in, so they are never pending.
 		return (employees || []).map(function (e) {
-			return (typeof e === "object" && e !== null) ? (e.row_id || "") : "";
+			return (typeof e === "object" && e !== null && !offDutyStatus(e)) ? (e.row_id || "") : "";
 		}).filter(function (rowId) {
 			return rowId && !(window.checkerState[rowId] || {}).attendance;
 		});
@@ -475,8 +492,15 @@ function renderManifest($container, data, partial) {
 		// The row id is the only key for one appearance of a rider. It never falls back to
 		// the employee id: the same person on two trips would then share one state.
 		const rowId = isObj ? (e.row_id || "") : "";
+		// The label always shows. An unmarked labelled rider needs no pickup, so the chip is
+		// greyed out and is no tap target. One checked in before the label appeared keeps
+		// that mark, still counts and stays tappable: the QOA, a reliever for an Absent, or
+		// clearing the mark are still the driver's to record (the server refuses only a new
+		// or changed mark).
+		const offDutyLabel = isObj ? (e.off_duty_status || "") : "";
+		const offDuty = offDutyStatus(e);
 		// Without a row there is nothing to record attendance against, so no tap target.
-		interactive = !!interactive && !!rowId;
+		interactive = !!interactive && !!rowId && !offDuty;
 		const rawMobile = (typeof e === "object" && e !== null) ? (e.mobile || "") : "";
 		const mobile = rawMobile.replace(/[^\d+\-() ]/g, "");
 
@@ -505,6 +529,12 @@ function renderManifest($container, data, partial) {
 
 		if (interactive) {
 			classes += " mfst-interactive";
+		}
+
+		let offDutyHtml = "";
+		if (offDutyLabel) {
+			if (offDuty) classes += " mfst-state-off-duty";
+			offDutyHtml = `<span class="mfst-chip-off-duty">${escHtml(__(offDutyLabel))}</span>`;
 		}
 
 		const esc = s => s.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/'/g,"&#39;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
@@ -557,7 +587,7 @@ function renderManifest($container, data, partial) {
 				? `<span class="mfst-chip-names"><span class="mfst-chip-name">${safeName}</span>${coveringHtml}</span>`
 				: `<span class="mfst-chip-name">${safeName}</span>`);
 
-		return `<span class="${classes}"${onclickAttr}>${nameBlock}${statusIcon}${phoneIcon}</span>`;
+		return `<span class="${classes}"${onclickAttr}>${nameBlock}${offDutyHtml}${statusIcon}${phoneIcon}</span>`;
 	}
 
 	function fmtDuration(secStr) {
@@ -926,7 +956,8 @@ function renderManifest($container, data, partial) {
 		parsed.forEach((pr) => campTrips(pr).forEach((trip) => {
 			trips++;
 			trip.stops.forEach((stop) => (shipmentEmployees[stop.raw] || []).forEach((e) => {
-				if (e && e.row_id && e.employee_action === "Boarding" && (!camp || e.pickup_accommodation === camp)) {
+				if (e && e.row_id && e.employee_action === "Boarding" && !offDutyStatus(e)
+					&& (!camp || e.pickup_accommodation === camp)) {
 					rows.add(e.row_id);
 				}
 			}));
@@ -1822,7 +1853,7 @@ function renderManifest($container, data, partial) {
 				<div class="mfst-depart-emp-header">
 					<div class="mfst-stop-emp-label" style="color:var(--mfst-green)">
 						<span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle">groups</span>
-						EMPLOYEES BOARDING &middot; ${employees.length}
+						EMPLOYEES BOARDING &middot; ${ridingCount(employees)}
 					</div>
 					<div class="mfst-depart-check-badge">
 						<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle">fact_check</span>
@@ -1881,7 +1912,7 @@ function renderManifest($container, data, partial) {
 			empHtml = `<div class="mfst-stop-emp-section">
 				<div class="mfst-stop-emp-label" style="color:${actionColor}">
 					<span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle">${actionIcon}</span>
-					${actionWord} &middot; ${emps.length}
+					${actionWord} &middot; ${ridingCount(emps)}
 				</div>
 				<div class="mfst-stop-employees">${emps.map(n => empChipHtml(n)).join("")}</div>
 			</div>`;
@@ -1913,7 +1944,7 @@ function renderManifest($container, data, partial) {
 			empHtml = `<div class="mfst-stop-emp-section">
 				<div class="mfst-stop-emp-label" style="color:var(--mfst-text-muted)">
 					<span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle">directions_bus</span>
-					Returning ${employees.length} employee${employees.length !== 1 ? "s" : ""}
+					Returning ${ridingCount(employees)} employee${ridingCount(employees) !== 1 ? "s" : ""}
 				</div>
 				<div class="mfst-stop-employees">${employees.map(n => empChipHtml(n)).join("")}</div>
 			</div>`;
@@ -2950,6 +2981,8 @@ function getManifestCSS() {
 		.mfst-chip-reliever { font-size: 13px; font-weight: 600; color: var(--mfst-blue); display: flex; align-items: center; gap: 4px; }
 		.mfst-emp-chip.mfst-state-covering { border-left-width: 4px; border-left-style: solid; }
 		.mfst-chip-covering { font-size: 11px; font-weight: 500; color: var(--mfst-text-dim); line-height: 1.3; }
+		.mfst-emp-chip.mfst-state-off-duty { background: var(--mfst-bg-raised); color: var(--mfst-text-muted); border-style: dashed; }
+		.mfst-chip-off-duty { font-size: 11px; font-weight: 600; color: #fff; background: var(--mfst-text-muted); border-radius: 6px; padding: 2px 8px; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.03em; }
 
 		/* ── TRANSIT ── */
 		.mfst-transit { display: flex; align-items: center; gap: 8px; padding: 6px 0; color: var(--mfst-text-dim); }

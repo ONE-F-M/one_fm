@@ -163,10 +163,16 @@ def _apply_bulk_present(parent_manifest, row_names):
 	"""Read the manifest, stamp every un-checked row named, save. Re-runnable."""
 	doc = frappe.get_doc("Transportation Manifest", parent_manifest)
 	doc.check_permission("write")
+	# The stored labels date from the last time the manifest was opened or saved; the
+	# roster may have moved since. Read it now, so a rider who went on Day Off is skipped
+	# instead of failing the whole button in validate, and one back at work is marked.
+	doc.stamp_off_duty_status()
+	doc.flags.off_duty_stamped = True
 
 	stamped = []
 	for row in doc.transportation_manifest_details:
-		if row.name not in row_names or row.attendance_status:
+		# Day Off / Leave riders are not boarding and are never marked.
+		if row.name not in row_names or row.attendance_status or row.off_duty_status:
 			continue
 
 		row.attendance_status = PRESENT

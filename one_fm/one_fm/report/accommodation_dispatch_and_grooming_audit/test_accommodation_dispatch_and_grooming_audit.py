@@ -311,6 +311,20 @@ class TestAccommodationDispatchAndGroomingAudit(FrappeTestCase):
 		self.assertEqual(self._ours(self._run(compliance="Trips with Absentees")), [])
 		self.assertEqual(self._ours(self._run(compliance="Trips with Grooming/Uniform Fails")), [])
 
+	def test_an_off_duty_rider_is_labelled_and_not_counted(self):
+		"""HD 1990277: a rider on Day Off for the ride shows the label and does not keep the
+		trip out of 100% Passed."""
+		self._set_all_passed()
+		off = next(r for r in self.manifest.transportation_manifest_details if r.employee == self.uncovered_emp.name)
+		frappe.db.set_value(
+			"Transportation Manifest Details", off.name,
+			{"attendance_status": None, "qoa_status": None, "off_duty_status": "Day Off"},
+		)
+		data = self._run(compliance="100% Passed Trips")
+		trip = self._ours(data)[0]
+		self.assertEqual(trip["headcount"], 3)
+		self.assertEqual(self._passenger(data, self.uncovered_emp)["attendance_result"], "Day Off")
+
 	def test_search_on_reliever_name_shows_whole_trip(self):
 		data = self._run(search=self.reliever.employee_name)
 		self.assertEqual(len(self._ours(data)), 1)

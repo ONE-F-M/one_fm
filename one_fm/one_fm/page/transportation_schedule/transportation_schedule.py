@@ -3,6 +3,10 @@ import requests
 from frappe import _
 from frappe.utils import cint, get_datetime
 from one_fm.one_fm.doctype.transportation_manifest.manifest_sync import sync_manifest_details
+from one_fm.one_fm.doctype.transportation_manifest.transportation_manifest import (
+    off_duty_lookup,
+    overnight_return_cards,
+)
 from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import absent_employees, apply_to_shift_map
 from one_fm.one_fm.doctype.vehicle_handover_log.vehicle_handover_log import get_handover_windows
 from one_fm.grd.processa import active_instance
@@ -1970,6 +1974,31 @@ def _claim_manifest_row(indexes, employee, stop_location, trip_id, is_return, cl
 	return None
 
 
+def _save_labels_only(manifest_doc) -> None:
+	"""Store refreshed Day Off / Leave labels; a failure is logged, never raised."""
+	savepoint = "manifest_labels_" + frappe.generate_hash(length=8)
+	frappe.db.savepoint(savepoint)
+	# A refused save puts its message on the response; only that message is taken back.
+	messages_before = len(frappe.local.message_log or [])
+	try:
+		manifest_doc.save()
+	except Exception as e:
+		# is_deadlocked reads e.args[0]; an error raised bare (frappe.PermissionError is,
+		# in places) has none, and must not turn a refused save into a broken page.
+		if e.args and frappe.db.is_deadlocked(e):
+			# A deadlock rolls back the whole transaction, savepoint included, which also
+			# undoes the manifests this request already inserted or saved. Carrying on would
+			# hand the page rows that no longer exist; fail the request, as it did before.
+			raise
+		frappe.db.rollback(save_point=savepoint)
+		manifest_doc.flags.pop("off_duty_stamped", None)
+		frappe.logger("transportation_manifest").warning(
+			f"Off-duty labels not stored on {manifest_doc.name}: {frappe.get_traceback()}"
+		)
+		if frappe.local.message_log:
+			del frappe.local.message_log[messages_before:]
+
+
 @frappe.whitelist()
 def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 	"""Build manifest ROUTE_DATA from a saved Route Plan.
@@ -2117,7 +2146,9 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 
 	# Lazily sync Transportation Manifest documents for each vehicle on today's date
 	schedule_date_str = frappe.utils.today()
-	assigned_vehicles = list({row.vehicle for row in rows if row.vehicle})
+	# Sorted, so two people opening the page take the manifests' row locks in the same
+	# order rather than in whatever order a set happens to iterate in each worker.
+	assigned_vehicles = sorted({row.vehicle for row in rows if row.vehicle})
 	
 	manifests = {}
 
@@ -2133,6 +2164,21 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 			order_by="creation desc",
 		):
 			manifest_name_by_vehicle.setdefault(_m.vehicle_no, _m.name)
+
+	# Day Off / Leave labels, read once for every rider on every card. The morning ride
+	# home from a night shift is judged on the day the shift started (see
+	# overnight_return_cards). Riders only some manifests carry (a Rambo reliever the
+	# compiler added) are looked up as each manifest is stamped, and added to the map.
+	_checked_cards = {s for s in shipment_by_card.values() if s}
+	overnight_returns = overnight_return_cards(_checked_cards)
+	_today = frappe.utils.getdate(schedule_date_str)
+	_yesterday = frappe.utils.add_days(_today, -1)
+	off_duty_known = off_duty_lookup({
+		(emp.get("id"), _yesterday if shipment_by_card.get(card_id) in overnight_returns else _today)
+		for card_id, emps in card_emp_map.items()
+		for emp in emps
+		if emp.get("id")
+	})
 
 	for v_id in assigned_vehicles:
 		manifest_name = manifest_name_by_vehicle.get(v_id)
@@ -2181,11 +2227,32 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 		if _old_seqs != [(r.name, r.stop_sequence) for r in manifest_doc.transportation_manifest_details]:
 			rows_changed = True
 
+		# Re-read on every build, so a roster or leave change made during the day shows the
+		# next time the page is opened (HD 1990277).
+		# A row kept from an earlier build may stand on a card the plan no longer carries;
+		# judge its ride on the same day validate would, or the label flips each open.
+		_unseen = {
+			r.transportation_shipment for r in manifest_doc.transportation_manifest_details
+			if r.transportation_shipment and r.transportation_shipment not in _checked_cards
+		}
+		if _unseen:
+			overnight_returns |= overnight_return_cards(_unseen)
+			_checked_cards |= _unseen
+		labels_changed = manifest_doc.stamp_off_duty_status(off_duty_known, overnight_returns)
+		manifest_doc.flags.off_duty_stamped = True
+
 		if manifest_doc.is_new():
 			manifest_doc.insert()
 		elif rows_changed:
 			manifest_doc.check_permission("write")
 			manifest_doc.save()
+		elif labels_changed and manifest_doc.has_permission("write"):
+			# A label is the only change. It is shown from the copy built here either way,
+			# so storing it is best effort: a manifest that cannot be saved right now (a
+			# driver's check-in saved it a moment ago, or an older row no longer validates)
+			# must not stop the page from opening, which it never did before labels.
+			_save_labels_only(manifest_doc)
+		manifest_doc.flags.pop("off_duty_stamped", None)
 
 		manifests[v_id] = manifest_doc
 
@@ -2268,6 +2335,8 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 			if matching_row:
 				emp_copy["row_id"] = matching_row.name
 				emp_copy["attendance_status"] = matching_row.attendance_status
+				# "Day Off" or "Leave": shown as a label, not checked in, not counted.
+				emp_copy["off_duty_status"] = matching_row.off_duty_status or ""
 				emp_copy["qoa_status"] = matching_row.qoa_status
 				emp_copy["qoa_reason"] = matching_row.qoa_reason
 				emp_copy["requires_reliever"] = matching_row.requires_reliever
