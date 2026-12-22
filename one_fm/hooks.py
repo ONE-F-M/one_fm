@@ -682,6 +682,7 @@ scheduler_events = {
 		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
 		# WI-005234: requeue emails lost to a dropped SMTP relay connection.
 		"one_fm.events.email_queue.requeue_relay_dropped_emails",
+		"one_fm.operations.store_reviewer.fill_store_reviewer_shifts",
 	],
 	"monthly": [
 		"one_fm.accommodation.utils.execute_monthly",
