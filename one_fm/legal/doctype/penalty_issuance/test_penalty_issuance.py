@@ -58,6 +58,24 @@ class TestPenaltyIssuance(FrappeTestCase):
 		with patch("one_fm.grd.processa.complete_action", return_value=True):
 			self.assertRaises(frappe.ValidationError, submit_through_process, issuance)
 
+	def test_an_issuance_the_process_holds_for_hr_review_is_not_reported(self):
+		try:
+			issuance = make_penalty_issuance().insert(ignore_permissions=True)
+		except frappe.DoesNotExistError as error:
+			self.skipTest(str(error))
+
+		def send_to_hr_review(doc, action, task_name):
+			frappe.db.set_value(doc.doctype, doc.name, "workflow_state", "Pending HR Review")
+			return True
+
+		with patch("one_fm.grd.processa.complete_action", side_effect=send_to_hr_review):
+			submit_through_process(issuance)
+
+		self.assertEqual(
+			frappe.db.get_value("Penalty Issuance", issuance.name, ["docstatus", "workflow_state"]),
+			(0, "Pending HR Review"),
+		)
+
 	def test_submit_through_process_submits(self):
 		try:
 			issuance = make_penalty_issuance().insert(ignore_permissions=True)
