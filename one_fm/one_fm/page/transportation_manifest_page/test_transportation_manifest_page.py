@@ -309,7 +309,12 @@ class TestChipShowsWhoARelieverCovers(FrappeTestCase):
 		self.assertNotIn("e.id", self.chip)
 
 	def test_a_chip_without_a_row_is_not_interactive(self):
-		self.assertIn("interactive = !!interactive && !!rowId;", self.chip)
+		self.assertIn("interactive = !!interactive && !!rowId", self.chip)
+
+	def test_an_off_duty_chip_is_not_interactive(self):
+		# HD 1990277: a Day Off / Leave rider needs no pickup, so the chip opens no check-in.
+		self.assertIn("interactive = !!interactive && !!rowId && !offDuty;", self.chip)
+		self.assertIn("mfst-chip-off-duty", self.chip)
 
 	def test_mark_all_present_sends_row_ids_only(self):
 		helper = re.search(r"function uncheckedRowIds\(.*?\n\t\}\n", self.js, re.S)
