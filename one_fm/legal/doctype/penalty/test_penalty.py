@@ -7,6 +7,7 @@ date order, whatever order they are entered in. It sets the levy and the deducti
 active penalty matrix.
 """
 
+import unittest
 from unittest.mock import patch
 
 import frappe
@@ -28,9 +29,15 @@ class PenaltyTestCase(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		# The site must have what production has: the Penalty process app, the workflow_state
+		# column it maintains on Penalty, and two employees to issue between.
+		if "processa" not in frappe.get_installed_apps():
+			raise unittest.SkipTest("Needs the processa app")
+		if not frappe.db.has_column("Penalty", "workflow_state"):
+			raise unittest.SkipTest("Needs the workflow_state field on Penalty")
 		employees = frappe.get_all("Employee", filters={"status": "Active"}, pluck="name", limit=2)
 		if len(employees) < 2:
-			raise cls.failureException("Two active employees are needed")
+			raise unittest.SkipTest("Needs two active Employees")
 		cls.recipient, cls.issuer = employees
 		cls.penalty_list = frappe.db.get_value("Penalty List", {"active": 1})
 		if not cls.penalty_list:

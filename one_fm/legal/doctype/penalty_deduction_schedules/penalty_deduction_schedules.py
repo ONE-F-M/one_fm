@@ -96,16 +96,14 @@ def sync_penalty_ledger_row(penalty_name):
 		if not schedule:
 			schedule = frappe.generate_hash(length=10)
 			frappe.get_doc(
-				dict(
-					doctype="Penalty Deduction Schedules",
-					name=schedule,
-					employee=penalty.recipient_employee,
-					employee_name=penalty.recipient_name,
-					total_deduction_days=0,
-					settled_deduction_days=0,
-					remaining_days=0,
-					**stamps,
-				)
+				doctype="Penalty Deduction Schedules",
+				name=schedule,
+				employee=penalty.recipient_employee,
+				employee_name=penalty.recipient_name,
+				total_deduction_days=0,
+				settled_deduction_days=0,
+				remaining_days=0,
+				**stamps,
 			).db_insert()
 
 		row_count = frappe.db.count(
@@ -113,18 +111,16 @@ def sync_penalty_ledger_row(penalty_name):
 			{"parenttype": "Penalty Deduction Schedules", "parent": schedule},
 		)
 		frappe.get_doc(
-			dict(
-				doctype="Penalty Deduction Details",
-				name=frappe.generate_hash(length=10),
-				parent=schedule,
-				parenttype="Penalty Deduction Schedules",
-				parentfield="deduction_details",
-				idx=row_count + 1,
-				penalty=penalty_name,
-				issuance_time=penalty.penalty_issuance_time,
-				**values,
-				**stamps,
-			)
+			doctype="Penalty Deduction Details",
+			name=frappe.generate_hash(length=10),
+			parent=schedule,
+			parenttype="Penalty Deduction Schedules",
+			parentfield="deduction_details",
+			idx=row_count + 1,
+			penalty=penalty_name,
+			issuance_time=penalty.penalty_issuance_time,
+			**values,
+			**stamps,
 		).db_insert()
 
 	recalculate_ledger_totals(schedule)
