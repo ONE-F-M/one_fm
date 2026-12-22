@@ -246,8 +246,14 @@
    "options": "Operations Site Location Items"
   }
  ],
- "links": [],
- "modified": "2026-12-15 16:00:00.000000",
+ "links": [
+  {
+   "group": "Operations",
+   "link_doctype": "Operations Post",
+   "link_fieldname": "site"
+  }
+ ],
+ "modified": "2026-12-15 16:00:01.000000",
  "modified_by": "Administrator",
  "module": "Operations",
  "name": "Operations Site",
