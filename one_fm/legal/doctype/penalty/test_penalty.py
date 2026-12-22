@@ -67,6 +67,7 @@ class PenaltyTestCase(FrappeTestCase):
 			row[f"occurence_type{i + 1}"] = LEVIED[i]
 			row[f"occurence{i + 1}"] = DAYS[i]
 		frappe.get_doc(row).db_insert()
+		self.matrix_row = row["name"]
 		return name
 
 	def make_penalty(self, date, workflow_state="Penalty Issued", issuer=None, **kw):
@@ -192,6 +193,31 @@ class TestRenumberingNeverBlocksAPenalty(PenaltyTestCase):
 		with patch("one_fm.legal.doctype.penalty.penalty.renumber_occurrences") as renumber:
 			self.make_penalty(BASE, recipient_employee=None)
 		renumber.assert_not_called()
+
+
+class TestWhatRenumberingLeavesAlone(PenaltyTestCase):
+	def test_a_penalty_created_before_october_is_counted_but_not_rewritten(self):
+		old = self.make_penalty(add_days(BASE, 1))
+		frappe.db.set_value("Penalty", old.name, "creation", "2026-09-15 10:00:00", update_modified=False)
+		frappe.db.set_value("Penalty Issuance Details", old.penalty_details[0].name, "deduction", 7)
+		earliest = self.make_penalty(BASE)
+		self.assertEqual(self.numbering(earliest)[0], 1)
+		self.assertEqual(self.numbering(old), (1, getdate(add_days(BASE, 1)), "Verbal", 7))
+		self.assertEqual(self.numbering(self.make_penalty(add_days(BASE, 2)))[0], 3)
+
+	def test_a_type_missing_from_the_matrix_keeps_its_days(self):
+		later = self.make_penalty(add_days(BASE, 2))
+		frappe.db.delete("Penalty Details", {"name": self.matrix_row})
+		self.make_penalty(BASE)
+		self.assertEqual(self.numbering(later), (1, getdate(add_days(BASE, 2)), "Verbal", 0))
+
+	def test_an_insert_that_fails_after_validation_renumbers_nothing(self):
+		later = self.make_penalty(add_days(BASE, 1))
+		with patch(
+			"one_fm.legal.doctype.penalty.penalty.Penalty.db_insert", side_effect=frappe.DuplicateEntryError
+		), self.assertRaises(frappe.DuplicateEntryError):
+			self.make_penalty(BASE)
+		self.assertEqual(self.numbering(later), (1, getdate(add_days(BASE, 1)), "Verbal", 0))
 
 
 class TestLedgerFollowsTheDays(PenaltyTestCase):

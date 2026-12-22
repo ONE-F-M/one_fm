@@ -84,6 +84,7 @@ def sync_penalty_ledger_row(penalty_name):
 
 	values = {
 		"deduction_days": cint(days),
+		"damages_amount": damages,
 		"total_deduction_amount": flt(days * get_single_day_amount(penalty.recipient_employee) + damages, 3),
 	}
 

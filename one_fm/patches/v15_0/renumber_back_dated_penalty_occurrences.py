@@ -11,9 +11,14 @@ changes nothing.
 import frappe
 from frappe.query_builder import DocType
 
-from one_fm.legal.doctype.penalty.penalty import MAX_OCCURRENCE, renumber_occurrences, sync_ledger
+from one_fm.legal.doctype.penalty.penalty import (
+	DEDUCTION_AT_ISSUANCE_FROM,
+	MAX_OCCURRENCE,
+	renumber_occurrences,
+	sync_ledger,
+)
 
-SINCE = "2026-10-01"
+SINCE = DEDUCTION_AT_ISSUANCE_FROM
 
 
 def execute():
@@ -38,13 +43,18 @@ def execute():
 		try:
 			renumbered = renumber_occurrences(employee, penalty_type)
 			sync_ledger(renumbered)
-			changed |= renumbered
+		except frappe.QueryDeadlockError:
+			# The whole transaction is gone; stop so the migrate can simply be run again.
+			raise
 		except Exception:
 			frappe.db.rollback(save_point="renumber_penalty_pair")
 			frappe.log_error(
 				title=f"Renumber penalty occurrences failed: {employee} / {penalty_type}",
 				message=frappe.get_traceback(),
 			)
+		else:
+			frappe.db.release_savepoint("renumber_penalty_pair")
+			changed |= renumbered
 
 	termination = frappe.get_all(
 		"Penalty Issuance Details",

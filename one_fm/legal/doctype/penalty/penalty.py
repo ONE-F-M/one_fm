@@ -16,6 +16,10 @@ from frappe.utils import add_to_date, cstr, flt, get_datetime, getdate, now_date
 # The penalty matrix has six occurrence columns; the sixth (Termination) applies from then on.
 MAX_OCCURRENCE = 6
 
+# Deduction days have been set at issuance since this date. Earlier penalties count toward the
+# occurrence number but are never renumbered (HR decision on HD 1993616).
+DEDUCTION_AT_ISSUANCE_FROM = "2026-10-01"
+
 
 class Penalty(Document):
 	def before_insert(self):
@@ -26,9 +30,10 @@ class Penalty(Document):
 	def validate(self):
 		self.validate_self_issuance()
 
-	def before_save(self):
-		# Runs after validate, so a penalty that fails its checks never renumbers the others.
-		if self.is_new() and self.recipient_employee:
+	def on_update(self):
+		# Only while the penalty is inserted, and only once it is in the database: a penalty that
+		# fails its checks or its insert never renumbers the others.
+		if self.flags.in_insert and self.recipient_employee:
 			self.renumber_later_occurrences()
 
 	def validate_self_issuance(self):
@@ -58,9 +63,12 @@ class Penalty(Document):
 		frappe.db.savepoint("renumber_penalty_occurrences")
 		try:
 			changed = set()
-			for penalty_type, rows in self.get_rows_by_type().items():
-				changed |= renumber_occurrences(self.recipient_employee, penalty_type, self.get_new_entries(rows))
+			for penalty_type in self.get_rows_by_type():
+				changed |= renumber_occurrences(self.recipient_employee, penalty_type, skip=self.name)
 			sync_ledger(changed)
+		except frappe.QueryDeadlockError:
+			# The database has already rolled the whole transaction back, savepoint included.
+			raise
 		except Exception:
 			frappe.db.rollback(save_point="renumber_penalty_occurrences")
 			frappe.log_error(
@@ -69,6 +77,8 @@ class Penalty(Document):
 				reference_doctype="Employee",
 				reference_name=self.recipient_employee,
 			)
+		else:
+			frappe.db.release_savepoint("renumber_penalty_occurrences")
 
 	def get_rows_by_type(self):
 		rows_by_type = {}
@@ -78,8 +88,8 @@ class Penalty(Document):
 		return rows_by_type
 
 	def get_new_entries(self, rows):
-		"""This penalty's rows as chain entries. It is not in the database yet, so it sorts after
-		any saved penalty of the same date."""
+		"""This penalty's rows as chain entries while it is being inserted. It is not in the
+		database yet, so it sorts after any saved penalty of the same date."""
 		occurrence_date = get_occurrence_date(self.penalty_occurence_time, self.penalty_issuance_time)
 		return [
 			frappe._dict(
@@ -155,19 +165,29 @@ def number_occurrences(employee, penalty_type, new_entries=None):
 	return entries
 
 
-def renumber_occurrences(employee, penalty_type, new_entries=None):
+def renumber_occurrences(employee, penalty_type, new_entries=None, skip=None):
 	"""Write the date order numbering to the saved rows that differ from it, and return the
-	penalties whose deduction changed. Deducted penalties and those marked Deduction Not
-	Applicable keep what they have."""
+	penalties whose deduction changed. These keep what they have: the penalty being inserted
+	(skip), deducted penalties, those marked Deduction Not Applicable, those created before
+	deduction moved to issuance, and any whose type has no row in the active matrix."""
 	changed = set()
 	matrix = {}
+	since = get_datetime(DEDUCTION_AT_ISSUANCE_FROM)
 	for entry in number_occurrences(employee, penalty_type, new_entries):
-		if entry.new_row or entry.penalty_deduction or entry.deduction_not_applicable:
+		if (
+			entry.new_row
+			or (skip and entry.penalty == skip)
+			or entry.penalty_deduction
+			or entry.deduction_not_applicable
+			or get_datetime(entry.creation) < since
+		):
 			continue
 
 		level = min(entry.occurrence, MAX_OCCURRENCE)
 		if level not in matrix:
-			matrix[level] = get_penalty_levied(level, penalty_type)
+			matrix[level] = get_matrix_row(level, penalty_type)
+		if not matrix[level]:
+			continue
 		levied, days = matrix[level]
 		values = {
 			"occurence_number": entry.occurrence,
@@ -203,6 +223,11 @@ def sync_ledger(penalties):
 
 
 def get_penalty_levied(occurrence, penalty_type):
+	return get_matrix_row(occurrence, penalty_type) or (None, 0)
+
+
+def get_matrix_row(occurrence, penalty_type):
+	"""(levied, days) for the occurrence from the active penalty matrix, or None if the type has no row."""
 	Matrix, PenaltyList = DocType("Penalty Details"), DocType("Penalty List")
 	levied_field, days_field = f"occurence_type{occurrence}", f"occurence{occurrence}"
 	rows = (
@@ -212,7 +237,7 @@ def get_penalty_levied(occurrence, penalty_type):
 		.where((PenaltyList.active == 1) & (Matrix.penalty_description_english == penalty_type))
 		.limit(1)
 	).run()
-	return rows[0] if rows else (None, 0)
+	return rows[0] if rows else None
 
 
 @frappe.whitelist()
