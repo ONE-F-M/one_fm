@@ -9,6 +9,7 @@ counted as boarding.
 """
 
 import frappe
+from frappe import _
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, getdate, today
 
@@ -287,7 +288,7 @@ class TestManifestOffDuty(FrappeTestCase):
 		messages = len(frappe.local.message_log or [])
 
 		def refuse():
-			frappe.throw("refused for the test")
+			frappe.throw(_("refused for the test"))
 
 		with patch.object(doc, "save", side_effect=refuse):
 			_save_labels_only(doc)

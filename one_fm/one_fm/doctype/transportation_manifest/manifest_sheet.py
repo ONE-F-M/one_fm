@@ -264,7 +264,9 @@ def trigger_attendance_check(manifest: str, stop_sequence, trip_id=None) -> dict
 
 
 @frappe.whitelist(methods=["POST"])
-def complete_stop(manifest: str, stop_sequence, trip_id=None, row_names: str | None = None) -> dict:
+def complete_stop(
+	manifest: str, stop_sequence: int | str, trip_id: str | None = None, row_names: str | None = None
+) -> dict:
 	"""Mark this run's active stop complete and lock it read-only.
 
 	Advances that run's pointer past its active stop. This is how the final stop gets
