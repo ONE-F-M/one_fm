@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, add_to_date, getdate
+from frappe.utils import add_days, add_to_date, getdate, nowdate
 
 from one_fm.legal.doctype.penalty_deduction_schedules.penalty_deduction_schedules import (
 	sync_penalty_ledger_row,
@@ -161,6 +161,30 @@ class TestOccurrenceNumbering(PenaltyTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.make_penalty(BASE, issuer=self.recipient)
 		self.assertEqual(self.numbering(later), (1, getdate(add_days(BASE, 1)), "Verbal", 0))
+
+
+class TestRenumberingNeverBlocksAPenalty(PenaltyTestCase):
+	def test_a_penalty_without_any_date_is_not_counted(self):
+		undated = self.make_penalty(BASE)
+		frappe.db.set_value("Penalty", undated.name, {"penalty_issuance_time": None, "penalty_occurence_time": None})
+		# Counted as "today" it would sit before a penalty dated after today; it must not count at all.
+		self.assertEqual(self.numbering(self.make_penalty(add_days(nowdate(), 30)))[0], 1)
+
+	def test_a_failure_while_renumbering_still_saves_the_penalty_and_undoes_the_renumbering(self):
+		later = self.make_penalty(add_days(BASE, 1))
+		with patch("one_fm.legal.doctype.penalty.penalty.sync_ledger", side_effect=Exception("ledger down")), \
+			patch("frappe.log_error") as log_error:
+			earlier = self.make_penalty(BASE)
+		self.assertTrue(frappe.db.exists("Penalty", earlier.name))
+		self.assertEqual(self.numbering(earlier)[0], 1)
+		# The renumbering written before the failure is rolled back, not left half done.
+		self.assertEqual(self.numbering(later), (1, getdate(add_days(BASE, 1)), "Verbal", 0))
+		log_error.assert_called_once()
+
+	def test_a_penalty_without_a_recipient_renumbers_nothing(self):
+		with patch("one_fm.legal.doctype.penalty.penalty.renumber_occurrences") as renumber:
+			self.make_penalty(BASE, recipient_employee=None)
+		renumber.assert_not_called()
 
 
 class TestLedgerFollowsTheDays(PenaltyTestCase):

@@ -33,8 +33,18 @@ def execute():
 
 	changed = set()
 	for employee, penalty_type in pairs:
-		changed |= renumber_occurrences(employee, penalty_type)
-	sync_ledger(changed)
+		# One employee's bad data must not stop the migrate or the other employees.
+		frappe.db.savepoint("renumber_penalty_pair")
+		try:
+			renumbered = renumber_occurrences(employee, penalty_type)
+			sync_ledger(renumbered)
+			changed |= renumbered
+		except Exception:
+			frappe.db.rollback(save_point="renumber_penalty_pair")
+			frappe.log_error(
+				title=f"Renumber penalty occurrences failed: {employee} / {penalty_type}",
+				message=frappe.get_traceback(),
+			)
 
 	termination = frappe.get_all(
 		"Penalty Issuance Details",

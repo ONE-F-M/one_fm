@@ -28,7 +28,7 @@ class Penalty(Document):
 
 	def before_save(self):
 		# Runs after validate, so a penalty that fails its checks never renumbers the others.
-		if self.is_new():
+		if self.is_new() and self.recipient_employee:
 			self.renumber_later_occurrences()
 
 	def validate_self_issuance(self):
@@ -51,11 +51,24 @@ class Penalty(Document):
 
 	def renumber_later_occurrences(self):
 		"""A back dated penalty moves the employee's later penalties of the same type up by one.
-		Renumber those that are not deducted yet and bring their ledger rows in line."""
-		changed = set()
-		for penalty_type, rows in self.get_rows_by_type().items():
-			changed |= renumber_occurrences(self.recipient_employee, penalty_type, self.get_new_entries(rows))
-		sync_ledger(changed)
+		Renumber those that are not deducted yet and bring their ledger rows in line.
+
+		This penalty is saved even if that fails: the HR Enquiry process inserts penalties from a
+		process step, and a renumbering problem must not stop the penalty itself."""
+		frappe.db.savepoint("renumber_penalty_occurrences")
+		try:
+			changed = set()
+			for penalty_type, rows in self.get_rows_by_type().items():
+				changed |= renumber_occurrences(self.recipient_employee, penalty_type, self.get_new_entries(rows))
+			sync_ledger(changed)
+		except Exception:
+			frappe.db.rollback(save_point="renumber_penalty_occurrences")
+			frappe.log_error(
+				title=f"Penalty occurrence renumbering failed for {self.recipient_employee}",
+				message=frappe.get_traceback(),
+				reference_doctype="Employee",
+				reference_name=self.recipient_employee,
+			)
 
 	def get_rows_by_type(self):
 		rows_by_type = {}
@@ -87,7 +100,8 @@ def get_occurrence_date(occurence_time, issuance_time):
 
 def get_counted_rows(employee, penalty_type):
 	"""The saved rows the numbering counts: the employee's penalties of this type that are not
-	rejected, including those issued before deduction moved to issuance (HR decision on HD 1993616)."""
+	rejected, including those issued before deduction moved to issuance (HR decision on HD 1993616).
+	A penalty with neither an occurrence nor an issuance time cannot be placed and is left out."""
 	Penalty, Details = DocType("Penalty"), DocType("Penalty Issuance Details")
 	return (
 		frappe.qb.from_(Details)
@@ -112,6 +126,7 @@ def get_counted_rows(employee, penalty_type):
 			& (Details.penalty_type == penalty_type)
 			& (Penalty.recipient_employee == employee)
 			& (Penalty.workflow_state != "Penalty Rejected")
+			& (Penalty.penalty_occurence_time.isnotnull() | Penalty.penalty_issuance_time.isnotnull())
 		)
 	).run(as_dict=True)
 
@@ -145,11 +160,15 @@ def renumber_occurrences(employee, penalty_type, new_entries=None):
 	penalties whose deduction changed. Deducted penalties and those marked Deduction Not
 	Applicable keep what they have."""
 	changed = set()
+	matrix = {}
 	for entry in number_occurrences(employee, penalty_type, new_entries):
 		if entry.new_row or entry.penalty_deduction or entry.deduction_not_applicable:
 			continue
 
-		levied, days = get_penalty_levied(min(entry.occurrence, MAX_OCCURRENCE), penalty_type)
+		level = min(entry.occurrence, MAX_OCCURRENCE)
+		if level not in matrix:
+			matrix[level] = get_penalty_levied(level, penalty_type)
+		levied, days = matrix[level]
 		values = {
 			"occurence_number": entry.occurrence,
 			"period_start_date": entry.period_start_date,
