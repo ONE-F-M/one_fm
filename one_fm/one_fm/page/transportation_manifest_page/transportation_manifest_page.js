@@ -492,14 +492,15 @@ function renderManifest($container, data, partial) {
 		// The row id is the only key for one appearance of a rider. It never falls back to
 		// the employee id: the same person on two trips would then share one state.
 		const rowId = isObj ? (e.row_id || "") : "";
-		// The label always shows. A labelled rider cannot be marked (the server refuses a
-		// new or changed mark), so the chip is never a tap target; one checked in before
-		// the label appeared keeps that mark and still counts, so only an unmarked one is
-		// greyed out as not travelling.
+		// The label always shows. An unmarked labelled rider needs no pickup, so the chip is
+		// greyed out and is no tap target. One checked in before the label appeared keeps
+		// that mark, still counts and stays tappable: the QOA, a reliever for an Absent, or
+		// clearing the mark are still the driver's to record (the server refuses only a new
+		// or changed mark).
 		const offDutyLabel = isObj ? (e.off_duty_status || "") : "";
 		const offDuty = offDutyStatus(e);
 		// Without a row there is nothing to record attendance against, so no tap target.
-		interactive = !!interactive && !!rowId && !offDutyLabel;
+		interactive = !!interactive && !!rowId && !offDuty;
 		const rawMobile = (typeof e === "object" && e !== null) ? (e.mobile || "") : "";
 		const mobile = rawMobile.replace(/[^\d+\-() ]/g, "");
 

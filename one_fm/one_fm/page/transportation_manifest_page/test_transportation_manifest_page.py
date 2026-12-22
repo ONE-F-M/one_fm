@@ -313,8 +313,8 @@ class TestChipShowsWhoARelieverCovers(FrappeTestCase):
 
 	def test_an_off_duty_chip_is_not_interactive(self):
 		# HD 1990277: a Day Off / Leave rider needs no pickup, so the chip opens no check-in.
-		# Marked or not: the server refuses a new or changed mark on a labelled row.
-		self.assertIn("interactive = !!interactive && !!rowId && !offDutyLabel;", self.chip)
+		# Unmarked only: a rider checked in before the label appeared stays tappable.
+		self.assertIn("interactive = !!interactive && !!rowId && !offDuty;", self.chip)
 		self.assertIn("mfst-chip-off-duty", self.chip)
 
 	def test_mark_all_present_sends_row_ids_only(self):

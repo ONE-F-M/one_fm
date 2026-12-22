@@ -188,6 +188,7 @@ class FakeManifest:
 		return self.can_write
 
 	def stamp_off_duty_status(self, *_a, **_k):
+		self.stamped_with = _a
 		changed, self.label_change = self.label_change, False
 		return changed
 
@@ -444,6 +445,17 @@ class TestManifestPayloadParity(FrappeTestCase):
 		manifest.can_write = False
 		self._call(manifest)
 		self.assertEqual(manifest.saves, 0)
+
+	def test_a_row_on_a_card_the_plan_dropped_is_judged_like_validate(self):
+		"""Its night-shift card still decides the roster day, as it does on any other save."""
+		manifest = self._loaded_twice()
+		manifest.transportation_manifest_details.append(frappe._dict(
+			name="ROW-KEPT", employee="EMP-9", transportation_shipment="TS-OLD",
+			attendance_status="Present", employee_action="Boarding",
+		))
+		with patch.object(_ts, "overnight_return_cards", side_effect=lambda cards: {c for c in cards if c == "TS-OLD"}):
+			self._call(manifest)
+		self.assertIn("TS-OLD", manifest.stamped_with[1])
 
 
 

@@ -1982,13 +1982,13 @@ def _save_labels_only(manifest_doc) -> None:
 	messages_before = len(frappe.local.message_log or [])
 	try:
 		manifest_doc.save()
-	except Exception:
-		try:
-			frappe.db.rollback(save_point=savepoint)
-		except Exception:
-			# A deadlock rolls back the whole transaction, savepoint included; there is
-			# nothing left to undo, and the page must still open.
-			pass
+	except Exception as e:
+		if frappe.db.is_deadlocked(e):
+			# A deadlock rolls back the whole transaction, savepoint included, which also
+			# undoes the manifests this request already inserted or saved. Carrying on would
+			# hand the page rows that no longer exist; fail the request, as it did before.
+			raise
+		frappe.db.rollback(save_point=savepoint)
 		manifest_doc.flags.pop("off_duty_stamped", None)
 		frappe.logger("transportation_manifest").warning(
 			f"Off-duty labels not stored on {manifest_doc.name}: {frappe.get_traceback()}"
@@ -2167,7 +2167,8 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 	# home from a night shift is judged on the day the shift started (see
 	# overnight_return_cards). Riders only some manifests carry (a Rambo reliever the
 	# compiler added) are looked up as each manifest is stamped, and added to the map.
-	overnight_returns = overnight_return_cards(set(shipment_by_card.values()))
+	_checked_cards = {s for s in shipment_by_card.values() if s}
+	overnight_returns = overnight_return_cards(_checked_cards)
 	_today = frappe.utils.getdate(schedule_date_str)
 	_yesterday = frappe.utils.add_days(_today, -1)
 	off_duty_known = off_duty_lookup({
@@ -2226,6 +2227,15 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 
 		# Re-read on every build, so a roster or leave change made during the day shows the
 		# next time the page is opened (HD 1990277).
+		# A row kept from an earlier build may stand on a card the plan no longer carries;
+		# judge its ride on the same day validate would, or the label flips each open.
+		_unseen = {
+			r.transportation_shipment for r in manifest_doc.transportation_manifest_details
+			if r.transportation_shipment and r.transportation_shipment not in _checked_cards
+		}
+		if _unseen:
+			overnight_returns |= overnight_return_cards(_unseen)
+			_checked_cards |= _unseen
 		labels_changed = manifest_doc.stamp_off_duty_status(off_duty_known, overnight_returns)
 		manifest_doc.flags.off_duty_stamped = True
 

@@ -342,26 +342,24 @@ class TestManifestOffDuty(FrappeTestCase):
 			_save_labels_only(doc)
 		self.assertEqual(len(frappe.local.message_log or []), messages)
 
-	def test_a_label_only_save_survives_a_lost_savepoint(self):
-		"""A deadlock rolls back the whole transaction, so the savepoint is gone too."""
+	def test_a_deadlock_in_a_label_only_save_fails_the_request(self):
+		"""A deadlock has already undone this request's earlier writes: carrying on would
+		hand the page rows that no longer exist."""
 		from unittest.mock import patch
+
+		import pymysql
+		from pymysql.constants import ER
 
 		from one_fm.one_fm.page.transportation_schedule.transportation_schedule import _save_labels_only
 
 		self._roster(self.day_off, "Day Off")
 		doc = self._manifest(self.day_off)
 
-		def refuse():
-			frappe.throw(_("refused for the test"))
+		def deadlock():
+			raise pymysql.err.OperationalError(ER.LOCK_DEADLOCK, "Deadlock found")
 
-		def savepoint_gone(*args, **kwargs):
-			if kwargs.get("save_point"):
-				raise frappe.db.InternalError("SAVEPOINT does not exist")
-
-		with patch.object(doc, "save", side_effect=refuse), patch.object(
-			frappe.db, "rollback", side_effect=savepoint_gone
-		):
-			_save_labels_only(doc)
+		with patch.object(doc, "save", side_effect=deadlock):
+			self.assertRaises(pymysql.err.OperationalError, _save_labels_only, doc)
 
 	def test_complete_stop_still_accepts_a_numeric_trip_id(self):
 		from frappe.utils.typing_validations import transform_parameter_types
