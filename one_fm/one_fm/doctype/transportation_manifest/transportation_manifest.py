@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder import DocType
-from frappe.utils import cint, getdate, now_datetime
+from frappe.utils import add_days, cint, getdate, now_datetime, to_timedelta
 
 
 # The key a row with no run of its own is filed under. A manifest compiled before trips
@@ -126,6 +126,76 @@ def off_duty_statuses(employee_ids, on_date) -> dict:
 	for employee in on_leave:
 		statuses[employee] = OFF_DUTY_LEAVE
 	return statuses
+
+
+def off_duty_lookup(pairs) -> dict:
+	"""``{(employee, roster_date): status}`` for ``(employee, roster_date)`` pairs.
+
+	One ``off_duty_statuses`` read per distinct date; a manifest needs at most two (its
+	own date, and the day before for the ride home from a night shift).
+	"""
+	by_date = {}
+	for employee, roster_date in pairs or ():
+		if employee and roster_date:
+			by_date.setdefault(getdate(roster_date), set()).add(employee)
+	found = {}
+	for roster_date, employees in by_date.items():
+		for employee, status in off_duty_statuses(employees, roster_date).items():
+			found[(employee, roster_date)] = status
+	return found
+
+
+def _crosses_midnight(start, end) -> bool:
+	"""True when a shift ends at or before the clock time it starts (18:00 to 06:00)."""
+	if start in (None, "") or end in (None, ""):
+		return False
+	return to_timedelta(end) <= to_timedelta(start)
+
+
+def overnight_return_cards(shipments) -> set:
+	"""The Return cards, among ``shipments``, of a shift that crosses midnight.
+
+	Their ride on day D brings people home from the shift that STARTED on D-1, so whether
+	the rider travels is a question about D-1's roster, not D's. Read today's instead, and
+	a guard who worked last night and is off today was labelled Day Off on the bus home
+	(about 14 riders a day on the live data of 21 and 22 Dec 2026), while one who was off
+	last night and works tonight was not.
+
+	A merged card is filed as Mixed and keeps its own riders' way in
+	``pre_merge_trip_direction``. The card's own hours are used, falling back to its
+	shift's when the card has none.
+	"""
+	shipments = {s for s in (shipments or ()) if s}
+	if not shipments:
+		return set()
+
+	cards = frappe.get_all(
+		"Transportation Shipment",
+		filters={"name": ["in", list(shipments)]},
+		fields=["name", "trip_direction", "pre_merge_trip_direction", "operations_shift", "start_time", "end_time"],
+	)
+	returns = [
+		card for card in cards
+		if ((card.pre_merge_trip_direction if card.trip_direction == "Mixed" else card.trip_direction) or "") == "Return"
+	]
+	if not returns:
+		return set()
+
+	unclocked = {c.operations_shift for c in returns if c.operations_shift and (not c.start_time or not c.end_time)}
+	shift_hours = {
+		s.name: (s.start_time, s.end_time)
+		for s in frappe.get_all(
+			"Operations Shift", filters={"name": ["in", list(unclocked)]}, fields=["name", "start_time", "end_time"]
+		)
+	} if unclocked else {}
+
+	overnight = set()
+	for card in returns:
+		start, end = (card.start_time, card.end_time) if card.start_time and card.end_time \
+			else shift_hours.get(card.operations_shift, (None, None))
+		if _crosses_midnight(start, end):
+			overnight.add(card.name)
+	return overnight
 
 
 class TransportationManifest(Document):
@@ -403,30 +473,44 @@ class TransportationManifest(Document):
 					row.operations_role = sched.operations_role
 					row.project = sched.project
 
-	def stamp_off_duty_status(self, known: dict | None = None) -> bool:
-		"""Label every rider who is on Day Off or approved leave on the manifest date.
+	def roster_date_of(self, row, overnight_returns):
+		"""The roster day a row's ride belongs to: the day before for the morning ride home
+		from a night shift (see ``overnight_return_cards``), else the manifest date."""
+		if row.transportation_shipment and row.transportation_shipment in overnight_returns:
+			return getdate(add_days(self.schedule_date, -1))
+		return getdate(self.schedule_date)
+
+	def stamp_off_duty_status(self, known: dict | None = None, overnight_returns: set | None = None) -> bool:
+		"""Label every rider who is on Day Off or approved leave for the ride they are on.
 
 		Worked out afresh each time, so a roster or leave change made during the day shows
 		the next time the manifest is opened or saved. ``known`` is a shared
-		``{employee: status}`` the caller already looked up for many manifests at once; only
-		employees missing from it are read here, and they are added to it.
+		``{(employee, roster_date): status}`` and ``overnight_returns`` a shared set of
+		cards, both read once by a caller stamping many manifests; anything missing is read
+		here, and ``known`` is extended with it.
 
 		Returns True when any row's label changed.
 		"""
 		if not self.schedule_date:
 			return False
 
+		rows = self.transportation_manifest_details
+		if overnight_returns is None:
+			overnight_returns = overnight_return_cards({r.transportation_shipment for r in rows})
 		known = {} if known is None else known
-		missing = {
-			row.employee for row in self.transportation_manifest_details
-			if row.employee and row.employee not in known
+
+		key_of = {
+			row.name or id(row): (row.employee, self.roster_date_of(row, overnight_returns))
+			for row in rows if row.employee
 		}
+		missing = {key for key in key_of.values() if key not in known}
 		if missing:
-			known.update(off_duty_statuses(missing, self.schedule_date))
+			known.update(off_duty_lookup(missing))
 
 		changed = False
-		for row in self.transportation_manifest_details:
-			status = (known.get(row.employee) or "") if row.employee else ""
+		for row in rows:
+			key = key_of.get(row.name or id(row))
+			status = (known.get(key) or "") if key else ""
 			if (row.off_duty_status or "") != status:
 				row.off_duty_status = status or None
 				changed = True

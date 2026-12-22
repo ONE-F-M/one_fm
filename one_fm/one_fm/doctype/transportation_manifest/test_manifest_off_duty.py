@@ -15,7 +15,9 @@ from frappe.utils import add_days, getdate, today
 from one_fm.one_fm.doctype.transportation_manifest.transportation_manifest import (
 	OFF_DUTY_DAY_OFF,
 	OFF_DUTY_LEAVE,
+	_crosses_midnight,
 	off_duty_statuses,
+	overnight_return_cards,
 )
 from one_fm.tests.utils import make_employee
 
@@ -70,14 +72,25 @@ class TestManifestOffDuty(FrappeTestCase):
 		doc.docstatus = docstatus
 		doc.db_insert()
 
-	def _manifest(self, *employees, action="Boarding"):
+	def _card(self, direction, start, end, pre_merge=None):
+		"""A Transportation Shipment with only what the overnight rule reads."""
+		doc = frappe.new_doc("Transportation Shipment")
+		doc.update({
+			"trip_direction": direction, "pre_merge_trip_direction": pre_merge,
+			"start_time": start, "end_time": end, "status": "Assigned",
+		})
+		doc.name = "TS-OFFDUTY-" + frappe.generate_hash(length=6)
+		doc.db_insert()
+		return doc.name
+
+	def _manifest(self, *employees, action="Boarding", shipment=None):
 		doc = frappe.new_doc("Transportation Manifest")
 		doc.vehicle_no = self.vehicle
 		doc.schedule_date = self.date
 		for employee in employees:
 			doc.append("transportation_manifest_details", {
 				"stop_name": "Off Duty Stop", "employee": employee, "employee_action": action,
-				"scheduled_time": "06:00:00",
+				"scheduled_time": "06:00:00", "transportation_shipment": shipment,
 			})
 		doc.save()
 		return doc
@@ -220,3 +233,62 @@ class TestManifestOffDuty(FrappeTestCase):
 				attendance_status=None, qoa_status=None, reliever_employee=None),
 		]
 		self.assertEqual([r["row"].employee for r in _riding(rows)], ["E1"])
+
+	# ── the ride home from a night shift ────────────────────────────────────
+
+	def test_crosses_midnight(self):
+		self.assertTrue(_crosses_midnight("18:00:00", "06:00:00"))
+		self.assertTrue(_crosses_midnight("21:00:00", "00:00:00"))
+		self.assertFalse(_crosses_midnight("06:00:00", "18:00:00"))
+		self.assertFalse(_crosses_midnight(None, "06:00:00"))
+
+	def test_only_return_cards_of_a_night_shift_are_overnight(self):
+		night_return = self._card("Return", "18:00:00", "06:00:00")
+		merged_night_return = self._card("Mixed", "18:00:00", "06:00:00", pre_merge="Return")
+		night_outward = self._card("Outward", "18:00:00", "06:00:00")
+		merged_night_outward = self._card("Mixed", "18:00:00", "06:00:00", pre_merge="Outward")
+		day_return = self._card("Return", "06:00:00", "18:00:00")
+		self.assertEqual(
+			overnight_return_cards({night_return, merged_night_return, night_outward, merged_night_outward, day_return}),
+			{night_return, merged_night_return},
+		)
+
+	def test_the_ride_home_after_a_night_shift_reads_last_nights_roster(self):
+		"""Worked last night, off today: they ride home this morning, so no label."""
+		self._roster(self.day_off, "Working", on_date=add_days(self.date, -1))
+		self._roster(self.day_off, "Day Off")
+		doc = self._manifest(self.day_off, shipment=self._card("Return", "18:00:00", "06:00:00"))
+		self.assertFalse(doc.transportation_manifest_details[0].off_duty_status)
+
+	def test_no_ride_home_when_last_night_was_a_day_off(self):
+		"""Off last night, working tonight: nobody to bring home this morning."""
+		self._roster(self.day_off, "Day Off", on_date=add_days(self.date, -1))
+		self._roster(self.day_off, "Working")
+		doc = self._manifest(self.day_off, shipment=self._card("Return", "18:00:00", "06:00:00"))
+		self.assertEqual(doc.transportation_manifest_details[0].off_duty_status, OFF_DUTY_DAY_OFF)
+
+	def test_the_ride_to_a_night_shift_reads_todays_roster(self):
+		self._roster(self.day_off, "Working", on_date=add_days(self.date, -1))
+		self._roster(self.day_off, "Day Off")
+		doc = self._manifest(self.day_off, shipment=self._card("Outward", "18:00:00", "06:00:00"))
+		self.assertEqual(doc.transportation_manifest_details[0].off_duty_status, OFF_DUTY_DAY_OFF)
+
+	# ── opening the page ────────────────────────────────────────────────────
+
+	def test_a_label_only_save_that_fails_does_not_break_the_page(self):
+		"""Storing a refreshed label is best effort: the page opened before labels existed
+		and must keep opening when a manifest cannot be saved right now."""
+		from unittest.mock import patch
+
+		from one_fm.one_fm.page.transportation_schedule.transportation_schedule import _save_labels_only
+
+		self._roster(self.day_off, "Day Off")
+		doc = self._manifest(self.day_off)
+		messages = len(frappe.local.message_log or [])
+
+		def refuse():
+			frappe.throw("refused for the test")
+
+		with patch.object(doc, "save", side_effect=refuse):
+			_save_labels_only(doc)
+		self.assertEqual(len(frappe.local.message_log or []), messages)

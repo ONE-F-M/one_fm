@@ -3,7 +3,10 @@ import requests
 from frappe import _
 from frappe.utils import cint, get_datetime
 from one_fm.one_fm.doctype.transportation_manifest.manifest_sync import sync_manifest_details
-from one_fm.one_fm.doctype.transportation_manifest.transportation_manifest import off_duty_statuses
+from one_fm.one_fm.doctype.transportation_manifest.transportation_manifest import (
+    off_duty_lookup,
+    overnight_return_cards,
+)
 from one_fm.one_fm.doctype.transportation_shipment.roster_overlay import absent_employees, apply_to_shift_map
 from one_fm.one_fm.doctype.vehicle_handover_log.vehicle_handover_log import get_handover_windows
 from one_fm.grd.processa import active_instance
@@ -1971,6 +1974,24 @@ def _claim_manifest_row(indexes, employee, stop_location, trip_id, is_return, cl
 	return None
 
 
+def _save_labels_only(manifest_doc) -> None:
+	"""Store refreshed Day Off / Leave labels; a failure is logged, never raised."""
+	savepoint = "manifest_labels_" + frappe.generate_hash(length=8)
+	frappe.db.savepoint(savepoint)
+	# A refused save puts its message on the response; only that message is taken back.
+	messages_before = len(frappe.local.message_log or [])
+	try:
+		manifest_doc.save()
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		manifest_doc.flags.pop("off_duty_stamped", None)
+		frappe.logger("transportation_manifest").warning(
+			f"Off-duty labels not stored on {manifest_doc.name}: {frappe.get_traceback()}"
+		)
+		if frappe.local.message_log:
+			del frappe.local.message_log[messages_before:]
+
+
 @frappe.whitelist()
 def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 	"""Build manifest ROUTE_DATA from a saved Route Plan.
@@ -2135,13 +2156,19 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 		):
 			manifest_name_by_vehicle.setdefault(_m.vehicle_no, _m.name)
 
-	# Day Off / Leave labels for the day, read once for every rider on every card. Riders
-	# only some manifests carry (a Rambo reliever the compiler added) are looked up as
-	# each manifest is stamped, and added to the same map.
-	off_duty_known = off_duty_statuses(
-		{emp.get("id") for emps in card_emp_map.values() for emp in emps if emp.get("id")},
-		schedule_date_str,
-	)
+	# Day Off / Leave labels, read once for every rider on every card. The morning ride
+	# home from a night shift is judged on the day the shift started (see
+	# overnight_return_cards). Riders only some manifests carry (a Rambo reliever the
+	# compiler added) are looked up as each manifest is stamped, and added to the map.
+	overnight_returns = overnight_return_cards(set(shipment_by_card.values()))
+	_today = frappe.utils.getdate(schedule_date_str)
+	_yesterday = frappe.utils.add_days(_today, -1)
+	off_duty_known = off_duty_lookup({
+		(emp.get("id"), _yesterday if shipment_by_card.get(card_id) in overnight_returns else _today)
+		for card_id, emps in card_emp_map.items()
+		for emp in emps
+		if emp.get("id")
+	})
 
 	for v_id in assigned_vehicles:
 		manifest_name = manifest_name_by_vehicle.get(v_id)
@@ -2192,7 +2219,7 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 
 		# Re-read on every build, so a roster or leave change made during the day shows the
 		# next time the page is opened (HD 1990277).
-		labels_changed = manifest_doc.stamp_off_duty_status(off_duty_known)
+		labels_changed = manifest_doc.stamp_off_duty_status(off_duty_known, overnight_returns)
 		manifest_doc.flags.off_duty_stamped = True
 
 		if manifest_doc.is_new():
@@ -2201,9 +2228,11 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 			manifest_doc.check_permission("write")
 			manifest_doc.save()
 		elif labels_changed and manifest_doc.has_permission("write"):
-			# A label is the only change. Somebody who may only read the manifest still
-			# sees it, from the copy built here; it is stored by the next writer.
-			manifest_doc.save()
+			# A label is the only change. It is shown from the copy built here either way,
+			# so storing it is best effort: a manifest that cannot be saved right now (a
+			# driver's check-in saved it a moment ago, or an older row no longer validates)
+			# must not stop the page from opening, which it never did before labels.
+			_save_labels_only(manifest_doc)
 		manifest_doc.flags.pop("off_duty_stamped", None)
 
 		manifests[v_id] = manifest_doc
