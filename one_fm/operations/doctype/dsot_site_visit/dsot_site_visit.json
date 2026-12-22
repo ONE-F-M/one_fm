@@ -1,0 +1,322 @@
+{
+ "actions": [],
+ "autoname": "DSV-.YYYY.-.#####",
+ "creation": "2026-12-03 13:22:16.118473",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "section_break_visit_details",
+  "site",
+  "project",
+  "site_supervisor_employee",
+  "column_break_visit",
+  "site_supervisor",
+  "project_manager",
+  "column_break_jfgx",
+  "visit_date",
+  "section_break_dbf282",
+  "ac_availability",
+  "ac_availability_attachment",
+  "rest_area",
+  "rest_area_attachment",
+  "cooking_area",
+  "cooking_area_attachment",
+  "clothes_washing_area",
+  "clothes_washing_area_attachment",
+  "column_break_facilities",
+  "spare_uniform_availability",
+  "spare_uniform_availability_attachment",
+  "bathroom_access",
+  "bathroom_access_attachment",
+  "drinking_water_availability",
+  "drinking_water_availability_attachment",
+  "section_break_dsot_capacity",
+  "how_many_posts_can_be_utilized_for_dsot",
+  "column_break_capacity",
+  "dsot_bag_required_for_deployment",
+  "section_break_221b93",
+  "notes",
+  "amended_from",
+  "column_break_ywkw",
+  "workflow_state"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_break_visit_details",
+   "fieldtype": "Section Break",
+   "label": "Visit Details"
+  },
+  {
+   "columns": 3,
+   "fieldname": "site",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Site",
+   "options": "Operations Site",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "fetch_from": "site.project",
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project",
+   "options": "Project",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "Hidden helper. Frappe fetches only one level, so the Employee is fetched here first and the user account is read from it.",
+   "fetch_from": "site.site_supervisor",
+   "fieldname": "site_supervisor_employee",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Site Supervisor (Employee)",
+   "options": "Employee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_visit",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "site_supervisor_employee.user_id",
+   "fieldname": "site_supervisor",
+   "fieldtype": "Link",
+   "label": "Site Supervisor",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "project.custom_project_manager_user",
+   "fieldname": "project_manager",
+   "fieldtype": "Link",
+   "label": "Project Manager",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_jfgx",
+   "fieldtype": "Column Break"
+  },
+  {
+   "columns": 2,
+   "default": "Today",
+   "fieldname": "visit_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Visit Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_break_dbf282",
+   "fieldtype": "Section Break",
+   "label": "Site Facilities"
+  },
+  {
+   "default": "0",
+   "fieldname": "ac_availability",
+   "fieldtype": "Check",
+   "label": "A/C Availability"
+  },
+  {
+   "depends_on": "eval:doc.ac_availability",
+   "fieldname": "ac_availability_attachment",
+   "fieldtype": "Attach",
+   "label": "A/C Availability Attachment",
+   "mandatory_depends_on": "eval:doc.ac_availability"
+  },
+  {
+   "default": "0",
+   "fieldname": "rest_area",
+   "fieldtype": "Check",
+   "label": "Rest Area"
+  },
+  {
+   "depends_on": "eval:doc.rest_area",
+   "fieldname": "rest_area_attachment",
+   "fieldtype": "Attach",
+   "label": "Rest Area Attachment",
+   "mandatory_depends_on": "eval:doc.rest_area"
+  },
+  {
+   "default": "0",
+   "fieldname": "cooking_area",
+   "fieldtype": "Check",
+   "label": "Cooking Area"
+  },
+  {
+   "depends_on": "eval:doc.cooking_area",
+   "fieldname": "cooking_area_attachment",
+   "fieldtype": "Attach",
+   "label": "Cooking Area Attachment",
+   "mandatory_depends_on": "eval:doc.cooking_area"
+  },
+  {
+   "default": "0",
+   "fieldname": "clothes_washing_area",
+   "fieldtype": "Check",
+   "label": "Clothes Washing Area"
+  },
+  {
+   "depends_on": "eval:doc.clothes_washing_area",
+   "fieldname": "clothes_washing_area_attachment",
+   "fieldtype": "Attach",
+   "label": "Clothes Washing Area Attachment",
+   "mandatory_depends_on": "eval:doc.clothes_washing_area"
+  },
+  {
+   "fieldname": "column_break_facilities",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "spare_uniform_availability",
+   "fieldtype": "Check",
+   "label": "Spare Uniform Availability"
+  },
+  {
+   "depends_on": "eval:doc.spare_uniform_availability",
+   "fieldname": "spare_uniform_availability_attachment",
+   "fieldtype": "Attach",
+   "label": "Spare Uniform Availability Attachment",
+   "mandatory_depends_on": "eval:doc.spare_uniform_availability"
+  },
+  {
+   "default": "0",
+   "fieldname": "bathroom_access",
+   "fieldtype": "Check",
+   "label": "Bathroom Access"
+  },
+  {
+   "depends_on": "eval:doc.bathroom_access",
+   "fieldname": "bathroom_access_attachment",
+   "fieldtype": "Attach",
+   "label": "Bathroom Access Attachment",
+   "mandatory_depends_on": "eval:doc.bathroom_access"
+  },
+  {
+   "default": "0",
+   "fieldname": "drinking_water_availability",
+   "fieldtype": "Check",
+   "label": "Drinking Water Availability"
+  },
+  {
+   "depends_on": "eval:doc.drinking_water_availability",
+   "fieldname": "drinking_water_availability_attachment",
+   "fieldtype": "Attach",
+   "label": "Drinking Water Availability Attachment",
+   "mandatory_depends_on": "eval:doc.drinking_water_availability"
+  },
+  {
+   "fieldname": "section_break_dsot_capacity",
+   "fieldtype": "Section Break",
+   "label": "DSOT Capacity"
+  },
+  {
+   "columns": 1,
+   "fieldname": "how_many_posts_can_be_utilized_for_dsot",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Posts Available for DSOT",
+   "non_negative": 1,
+   "precision": "0"
+  },
+  {
+   "fieldname": "column_break_capacity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "columns": 1,
+   "default": "0",
+   "fieldname": "dsot_bag_required_for_deployment",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "DSOT Bag Required"
+  },
+  {
+   "fieldname": "section_break_221b93",
+   "fieldtype": "Section Break",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "DSOT Site Visit",
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "column_break_ywkw",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Workflow State",
+   "options": "Workflow State"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-12-22 17:55:37.415183",
+ "modified_by": "h.imran@one-fm.com",
+ "module": "Operations",
+ "name": "DSOT Site Visit",
+ "naming_rule": "Expression",
+ "owner": "docu_agent@agents.processa",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Projects Manager",
+   "select": 1,
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "project,visit_date",
+ "show_title_field_in_link": 1,
+ "sort_field": "visit_date",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "site",
+ "track_changes": 1
+}
