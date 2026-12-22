@@ -38,7 +38,8 @@ def submit_through_process(doc):
 
 	# A failed check reopens Review at Draft; any other state is the process holding the issuance for a later step.
 	docstatus, workflow_state = frappe.db.get_value(doc.doctype, doc.name, ["docstatus", "workflow_state"])
-	if docstatus != 1 and (workflow_state or "Draft") == "Draft":
+	sent_back = (workflow_state or "Draft") == "Draft"
+	if docstatus != 1 and sent_back:
 		frappe.throw(_("Penalty Issuance {0} was not submitted. Fix the errors shown and submit it again.").format(doc.name))
 
 
