@@ -1983,7 +1983,9 @@ def _save_labels_only(manifest_doc) -> None:
 	try:
 		manifest_doc.save()
 	except Exception as e:
-		if frappe.db.is_deadlocked(e):
+		# is_deadlocked reads e.args[0]; an error raised bare (frappe.PermissionError is,
+		# in places) has none, and must not turn a refused save into a broken page.
+		if e.args and frappe.db.is_deadlocked(e):
 			# A deadlock rolls back the whole transaction, savepoint included, which also
 			# undoes the manifests this request already inserted or saved. Carrying on would
 			# hand the page rows that no longer exist; fail the request, as it did before.

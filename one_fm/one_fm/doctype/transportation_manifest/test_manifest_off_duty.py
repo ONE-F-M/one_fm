@@ -361,6 +361,16 @@ class TestManifestOffDuty(FrappeTestCase):
 		with patch.object(doc, "save", side_effect=deadlock):
 			self.assertRaises(pymysql.err.OperationalError, _save_labels_only, doc)
 
+	def test_a_bare_error_in_a_label_only_save_does_not_break_the_page(self):
+		from unittest.mock import patch
+
+		from one_fm.one_fm.page.transportation_schedule.transportation_schedule import _save_labels_only
+
+		self._roster(self.day_off, "Day Off")
+		doc = self._manifest(self.day_off)
+		with patch.object(doc, "save", side_effect=frappe.PermissionError()):
+			_save_labels_only(doc)
+
 	def test_complete_stop_still_accepts_a_numeric_trip_id(self):
 		from frappe.utils.typing_validations import transform_parameter_types
 
