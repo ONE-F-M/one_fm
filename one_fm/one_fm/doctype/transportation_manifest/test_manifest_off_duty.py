@@ -189,6 +189,39 @@ class TestManifestOffDuty(FrappeTestCase):
 		self.assertEqual(self._row(doc, self.working).attendance_status, "Present")
 		self.assertFalse(self._row(doc, self.day_off).attendance_status)
 
+	def test_bulk_present_reads_the_roster_as_it_is_now(self):
+		"""Labels stored at the last save can be stale: the button must still work."""
+		from one_fm.one_fm.api.doc_methods.transportation_manifest import _apply_bulk_present
+
+		self._roster(self.working, "Working")
+		self._roster(self.day_off, "Working")
+		doc = self._manifest(self.working, self.day_off)
+		frappe.db.set_value("Employee Schedule", {"employee": self.day_off, "date": self.date},
+			"employee_availability", "Day Off")
+		result = _apply_bulk_present(doc.name, {r.name for r in doc.transportation_manifest_details})
+		self.assertEqual([r["name"] for r in result["rows"]], [self._row(doc, self.working).name])
+		doc.reload()
+		self.assertEqual(self._row(doc, self.day_off).off_duty_status, OFF_DUTY_DAY_OFF)
+		self.assertFalse(self._row(doc, self.day_off).attendance_status)
+
+	def test_complete_stop_reads_the_roster_as_it_is_now(self):
+		"""A rider who went on Day Off after the last save does not hold the stop open."""
+		from one_fm.one_fm.doctype.transportation_manifest.manifest_sheet import (
+			complete_stop,
+			trigger_attendance_check,
+		)
+
+		self._roster(self.working, "Working")
+		self._roster(self.day_off, "Working")
+		doc = self._manifest(self.working, self.day_off)
+		trigger_attendance_check(doc.name, 1)
+		doc.reload()
+		self._row(doc, self.working).attendance_status = "Present"
+		doc.save()
+		frappe.db.set_value("Employee Schedule", {"employee": self.day_off, "date": self.date},
+			"employee_availability", "Day Off")
+		self.assertEqual(complete_stop(doc.name, 1)["active_stop_sequence"], 2)
+
 	def test_complete_stop_does_not_wait_for_off_duty_riders(self):
 		from one_fm.one_fm.doctype.transportation_manifest.manifest_sheet import (
 			complete_stop,

@@ -286,6 +286,9 @@ def complete_stop(
 	# ``row_names`` (comma separated) are the rows the stop card shows. Another leg of a
 	# mixed run can share the stop number, and its riders are checked on their own card.
 	card_rows = {name for name in (row_names or "").split(",") if name}
+	# Today's roster, not the label stored at the last save: a rider who went on Day Off
+	# since then could neither be checked in nor let the stop close. Not saved here.
+	doc.stamp_off_duty_status()
 	unchecked = [
 		row.employee_name or row.employee
 		for row in doc.transportation_manifest_details
