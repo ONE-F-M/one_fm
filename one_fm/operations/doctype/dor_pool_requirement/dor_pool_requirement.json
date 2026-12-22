@@ -1,0 +1,342 @@
+{
+ "actions": [],
+ "autoname": "format:DOR-PR-{YYYY}-{MM}-{###}",
+ "creation": "2026-12-13 11:00:46.068091",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "tab_break_fcb4e3",
+  "section_break_7be629",
+  "total_contract_count",
+  "total_contractual_days_off",
+  "cb_t1",
+  "total_current_days_off",
+  "total_current_day_off_ot",
+  "cb_t2",
+  "total_relievers_needed",
+  "total_relievers_needed_after_ot",
+  "cb_t3",
+  "total_actual_relievers",
+  "total_balance",
+  "section_break_fb8cc4",
+  "chart_view",
+  "daily_data",
+  "tab_pools",
+  "section_break_50bf8e",
+  "pools",
+  "tab_projects",
+  "sb_general",
+  "general_total_relievers",
+  "general_project_count",
+  "cb_g1",
+  "specific_total_relievers",
+  "specific_project_count",
+  "sb_general_dist",
+  "general_distribution",
+  "section_break_5b62b1",
+  "projects",
+  "tab_break_ef2f6e",
+  "section_break_3a8c02",
+  "days_in_month",
+  "reliever_days_off",
+  "reliever_capacity",
+  "project_specific_threshold",
+  "status",
+  "column_break_eca382",
+  "restricted_projects",
+  "general_projects",
+  "health_card_projects",
+  "excluded_projects"
+ ],
+ "fields": [
+  {
+   "fieldname": "tab_break_fcb4e3",
+   "fieldtype": "Tab Break",
+   "label": "Dashboard"
+  },
+  {
+   "fieldname": "section_break_7be629",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "total_contract_count",
+   "fieldtype": "Float",
+   "label": "Total Contract Count",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_contractual_days_off",
+   "fieldtype": "Float",
+   "label": "Total Contractual Days Off",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_t1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_current_days_off",
+   "fieldtype": "Float",
+   "label": "Total Current Days Off",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_current_day_off_ot",
+   "fieldtype": "Float",
+   "label": "Total Current Day Off OT",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_t2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_relievers_needed",
+   "fieldtype": "Float",
+   "label": "Total Relievers Needed",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_relievers_needed_after_ot",
+   "fieldtype": "Float",
+   "label": "Total Relievers Needed After OT",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_t3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_actual_relievers",
+   "fieldtype": "Float",
+   "label": "Total Actual Relievers",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_balance",
+   "fieldtype": "Float",
+   "label": "Total Balance",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_fb8cc4",
+   "fieldtype": "Section Break",
+   "label": "Charts"
+  },
+  {
+   "fieldname": "chart_view",
+   "fieldtype": "Text Editor",
+   "ignore_xss_filter": 1,
+   "label": "Charts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "daily_data",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Daily Data (JSON)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tab_pools",
+   "fieldtype": "Tab Break",
+   "label": "Pools Schedule"
+  },
+  {
+   "fieldname": "section_break_50bf8e",
+   "fieldtype": "Section Break",
+   "label": "Pools"
+  },
+  {
+   "fieldname": "pools",
+   "fieldtype": "Table",
+   "label": "Pools",
+   "options": "DOR Pool Requirement Pools Item"
+  },
+  {
+   "fieldname": "tab_projects",
+   "fieldtype": "Tab Break",
+   "label": "Projects"
+  },
+  {
+   "fieldname": "sb_general",
+   "fieldtype": "Section Break",
+   "label": "General Pool Distribution"
+  },
+  {
+   "fieldname": "general_total_relievers",
+   "fieldtype": "Float",
+   "label": "General Pool - Total Relievers Needed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "general_project_count",
+   "fieldtype": "Int",
+   "label": "General Projects",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_g1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "specific_total_relievers",
+   "fieldtype": "Float",
+   "label": "Project-Specific - Total Relievers Needed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "specific_project_count",
+   "fieldtype": "Int",
+   "label": "Project-Specific Projects",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_general_dist",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "general_distribution",
+   "fieldtype": "Text Editor",
+   "label": "Distribution on General Projects",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_5b62b1",
+   "fieldtype": "Section Break",
+   "label": "All Projects"
+  },
+  {
+   "fieldname": "projects",
+   "fieldtype": "Table",
+   "label": "Projects",
+   "options": "DOR Pool Requirement Projects Item"
+  },
+  {
+   "fieldname": "tab_break_ef2f6e",
+   "fieldtype": "Tab Break",
+   "label": "Period & Settings"
+  },
+  {
+   "fieldname": "section_break_3a8c02",
+   "fieldtype": "Section Break",
+   "label": "Period & Settings"
+  },
+  {
+   "default": "30",
+   "fieldname": "days_in_month",
+   "fieldtype": "Int",
+   "label": "Days in Month"
+  },
+  {
+   "default": "4",
+   "fieldname": "reliever_days_off",
+   "fieldtype": "Int",
+   "label": "Reliever Own Days Off"
+  },
+  {
+   "description": "Days in month minus reliever own days off",
+   "fieldname": "reliever_capacity",
+   "fieldtype": "Float",
+   "label": "Reliever Capacity Days",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "default": "50",
+   "fieldname": "project_specific_threshold",
+   "fieldtype": "Int",
+   "label": "Project-Specific Staff Threshold"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nCalculated",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_eca382",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Baker Hughes EHO Ltd\nWeatherford\nWTE O&M Kuwait Sewage Treatment\nGCCIA\nAlZour Power Plant\nT4 Airport\nJazeera Airways",
+   "description": "One project per line",
+   "fieldname": "restricted_projects",
+   "fieldtype": "Small Text",
+   "label": "Restricted Projects (always Project-Specific)"
+  },
+  {
+   "default": "General Services",
+   "description": "One project per line",
+   "fieldname": "general_projects",
+   "fieldtype": "Small Text",
+   "label": "Always General Projects"
+  },
+  {
+   "default": "Se Zen\nKUL\nLulu Khairan\nMadison\nBarbacoa\nUnited Family",
+   "description": "One project per line",
+   "fieldname": "health_card_projects",
+   "fieldtype": "Small Text",
+   "label": "Health Card Cleaner Projects"
+  },
+  {
+   "default": "Wafra Living",
+   "description": "One per line. Never counted, even if the contract is still Active in ERP.",
+   "fieldname": "excluded_projects",
+   "fieldtype": "Small Text",
+   "label": "Excluded Projects (completed / inactive)"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-16 08:35:06.128287",
+ "modified_by": "z.almatari@one-fm.com",
+ "module": "Operations",
+ "name": "DOR Pool Requirement",
+ "owner": "docu_agent@agents.processa",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "Operations Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "Operation Admin",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
