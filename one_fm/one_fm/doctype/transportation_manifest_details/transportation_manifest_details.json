@@ -141,7 +141,7 @@
    "label": "Scheduled Time"
   },
   {
-   "description": "Set by the system from the roster and approved leave of the manifest date. A rider marked Day Off or Leave needs no pickup, cannot be marked Present or Absent and is not counted as boarding.",
+   "description": "Set by the system from the roster and approved leave of the day the ride belongs to: the manifest date, or the day before for the morning ride home from a shift that crosses midnight. A rider marked Day Off or Leave needs no pickup, cannot be marked Present or Absent and is not counted as boarding.",
    "fieldname": "off_duty_status",
    "fieldtype": "Select",
    "label": "Off Duty Status",
@@ -274,7 +274,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-22 10:00:00.000000",
+ "modified": "2026-12-22 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "One Fm",
  "name": "Transportation Manifest Details",
