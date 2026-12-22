@@ -92,7 +92,18 @@ class TestCampFilter(FrappeTestCase):
 			dict(_emp("r1", "ACC-1"), off_duty_status="Day Off"),
 			dict(_emp("r2", "ACC-1"), off_duty_status="Leave"),
 		]
-		self.assertEqual(_run(accommodation="ACC-1", shipmentEmployees=employees)["counters"]["boarding"], 1)
+		unmarked = _run(accommodation="ACC-1", shipmentEmployees=employees, checkerState={})
+		self.assertEqual(unmarked["counters"]["boarding"], 1)
+
+	def test_a_rider_checked_in_before_the_label_appeared_still_counts(self):
+		employees = dict(FIXTURE["shipmentEmployees"])
+		employees["a_0_X_OUTBOUND"] = [
+			dict(_emp("r1", "ACC-1"), off_duty_status="Day Off"),
+			dict(_emp("r2", "ACC-1"), off_duty_status="Leave"),
+		]
+		state = {"r1": {"attendance": "Present"}}
+		counters = _run(accommodation="ACC-1", shipmentEmployees=employees, checkerState=state)["counters"]
+		self.assertEqual(counters["boarding"], 2)
 
 	def test_counters_follow_checker_state(self):
 		state = {"r1": {"attendance": "Absent"}}

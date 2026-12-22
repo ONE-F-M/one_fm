@@ -181,7 +181,11 @@ def overnight_return_cards(shipments) -> set:
 	if not returns:
 		return set()
 
-	unclocked = {c.operations_shift for c in returns if c.operations_shift and (not c.start_time or not c.end_time)}
+	# A Time of 00:00 reads back as a falsy timedelta, so "no hours" is tested by identity.
+	def clocked(card):
+		return card.start_time not in (None, "") and card.end_time not in (None, "")
+
+	unclocked = {c.operations_shift for c in returns if c.operations_shift and not clocked(c)}
 	shift_hours = {
 		s.name: (s.start_time, s.end_time)
 		for s in frappe.get_all(
@@ -191,7 +195,7 @@ def overnight_return_cards(shipments) -> set:
 
 	overnight = set()
 	for card in returns:
-		start, end = (card.start_time, card.end_time) if card.start_time and card.end_time \
+		start, end = (card.start_time, card.end_time) if clocked(card) \
 			else shift_hours.get(card.operations_shift, (None, None))
 		if _crosses_midnight(start, end):
 			overnight.add(card.name)

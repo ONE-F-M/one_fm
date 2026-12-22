@@ -1983,7 +1983,12 @@ def _save_labels_only(manifest_doc) -> None:
 	try:
 		manifest_doc.save()
 	except Exception:
-		frappe.db.rollback(save_point=savepoint)
+		try:
+			frappe.db.rollback(save_point=savepoint)
+		except Exception:
+			# A deadlock rolls back the whole transaction, savepoint included; there is
+			# nothing left to undo, and the page must still open.
+			pass
 		manifest_doc.flags.pop("off_duty_stamped", None)
 		frappe.logger("transportation_manifest").warning(
 			f"Off-duty labels not stored on {manifest_doc.name}: {frappe.get_traceback()}"
@@ -2139,7 +2144,9 @@ def get_manifest_data_for_plan(plan_name: str, vehicles: str | None = None):
 
 	# Lazily sync Transportation Manifest documents for each vehicle on today's date
 	schedule_date_str = frappe.utils.today()
-	assigned_vehicles = list({row.vehicle for row in rows if row.vehicle})
+	# Sorted, so two people opening the page take the manifests' row locks in the same
+	# order rather than in whatever order a set happens to iterate in each worker.
+	assigned_vehicles = sorted({row.vehicle for row in rows if row.vehicle})
 	
 	manifests = {}
 

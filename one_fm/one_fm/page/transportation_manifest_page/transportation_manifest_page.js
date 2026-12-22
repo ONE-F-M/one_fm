@@ -447,8 +447,12 @@ function renderManifest($container, data, partial) {
 	// "Day Off" or "Leave" when the rider is not working on the manifest date (HD 1990277).
 	// Such a rider keeps a grey label on their chip, cannot be checked in and is not
 	// counted as boarding; the server works the label out from the roster and leave.
+	// A rider already checked in before the label appeared keeps that mark: the driver's
+	// decision outranks a roster change made afterwards, as it does on the server.
 	function offDutyStatus(e) {
-		return (typeof e === "object" && e !== null) ? (e.off_duty_status || "") : "";
+		if (typeof e !== "object" || e === null || !e.off_duty_status) return "";
+		const state = (window.checkerState || {})[e.row_id] || {};
+		return state.attendance ? "" : e.off_duty_status;
 	}
 
 	// The riders of a list who actually travel: everyone but Day Off / Leave.

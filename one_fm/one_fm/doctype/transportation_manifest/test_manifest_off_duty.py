@@ -224,6 +224,16 @@ class TestManifestOffDuty(FrappeTestCase):
 		]
 		self.assertEqual(group_slots(rows)[0]["boarding"], 2)
 
+	def test_a_rider_checked_in_before_the_label_appeared_still_counts(self):
+		"""The driver's mark outranks a roster change made after it."""
+		from one_fm.one_fm.doctype.transportation_manifest.manifest_board import _riding, group_slots
+
+		row = frappe._dict(trip_time="06:00", trip_id="T1", trip_name="T1", vehicle_no="V1",
+			manifest="M1", employee="E1", employee_action="Boarding", off_duty_status=OFF_DUTY_DAY_OFF,
+			attendance_status="Present", qoa_status=None, reliever_employee=None)
+		self.assertEqual(group_slots([row])[0]["boarding"], 1)
+		self.assertEqual([r["row"].employee for r in _riding([row])], ["E1"])
+
 	def test_lobby_board_leaves_off_duty_riders_out(self):
 		from one_fm.one_fm.doctype.transportation_manifest.manifest_board import _riding
 
@@ -253,6 +263,11 @@ class TestManifestOffDuty(FrappeTestCase):
 			overnight_return_cards({night_return, merged_night_return, night_outward, merged_night_outward, day_return}),
 			{night_return, merged_night_return},
 		)
+
+	def test_a_shift_ending_at_midnight_is_overnight(self):
+		"""00:00 comes back from the database as a zero, falsy timedelta: it is still a time."""
+		card = self._card("Return", "21:00:00", "00:00:00")
+		self.assertEqual(overnight_return_cards({card}), {card})
 
 	def test_the_ride_home_after_a_night_shift_reads_last_nights_roster(self):
 		"""Worked last night, off today: they ride home this morning, so no label."""
@@ -293,3 +308,32 @@ class TestManifestOffDuty(FrappeTestCase):
 		with patch.object(doc, "save", side_effect=refuse):
 			_save_labels_only(doc)
 		self.assertEqual(len(frappe.local.message_log or []), messages)
+
+	def test_a_label_only_save_survives_a_lost_savepoint(self):
+		"""A deadlock rolls back the whole transaction, so the savepoint is gone too."""
+		from unittest.mock import patch
+
+		from one_fm.one_fm.page.transportation_schedule.transportation_schedule import _save_labels_only
+
+		self._roster(self.day_off, "Day Off")
+		doc = self._manifest(self.day_off)
+
+		def refuse():
+			frappe.throw(_("refused for the test"))
+
+		def savepoint_gone(*args, **kwargs):
+			if kwargs.get("save_point"):
+				raise frappe.db.InternalError("SAVEPOINT does not exist")
+
+		with patch.object(doc, "save", side_effect=refuse), patch.object(
+			frappe.db, "rollback", side_effect=savepoint_gone
+		):
+			_save_labels_only(doc)
+
+	def test_complete_stop_still_accepts_a_numeric_trip_id(self):
+		from frappe.utils.typing_validations import transform_parameter_types
+
+		from one_fm.one_fm.doctype.transportation_manifest.manifest_sheet import complete_stop
+
+		transform_parameter_types(complete_stop, (), {"manifest": "M1", "stop_sequence": 1, "trip_id": 801})
+		transform_parameter_types(complete_stop, (), {"manifest": "M1", "stop_sequence": "1", "trip_id": "801"})
