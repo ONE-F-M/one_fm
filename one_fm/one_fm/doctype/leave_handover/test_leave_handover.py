@@ -4,7 +4,16 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from one_fm.one_fm.doctype.leave_handover.leave_handover import get_handover_data
+from one_fm.one_fm.doctype.leave_handover.leave_handover import LeaveHandover, get_handover_data
+
+
+class TestLeaveHandoverController(FrappeTestCase):
+	def test_submit_checks_are_left_to_the_processa_map(self):
+		self.assertNotIn("validate", vars(LeaveHandover))
+		self.assertNotIn("on_submit", vars(LeaveHandover))
+
+	def test_the_transfer_the_maps_call_is_kept(self):
+		self.assertTrue(callable(LeaveHandover.action_handover))
 
 
 class TestLeaveHandover(FrappeTestCase):
@@ -78,7 +87,7 @@ class TestLeaveHandover(FrappeTestCase):
 			}
 		).insert()
 
-	def test_role_assignment_on_submit(self):
+	def test_role_assignment_on_handover(self):
 		# Create Leave Handover
 		leave_handover = frappe.get_doc(get_handover_data(self.leave_application.name))
 		leave_handover.insert()
@@ -89,10 +98,8 @@ class TestLeaveHandover(FrappeTestCase):
 		item.status = "Accepted"
 		leave_handover.save()
 
-		# Submit the document
-		frappe.set_user(self.user_on_leave.name)  # set user to employee on leave to submit
-		leave_handover.submit()
-		frappe.set_user("Administrator")  # revert back to admin
+		# Transfer as the Processa maps do
+		leave_handover.action_handover()
 
 		# Assertions
 		# 1. Check if reliever user has the roles
