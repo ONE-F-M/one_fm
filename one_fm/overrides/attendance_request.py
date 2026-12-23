@@ -1,4 +1,3 @@
-from frappe.workflow.doctype.workflow_action.workflow_action import apply_workflow
 import frappe, pandas as pd
 from frappe import _
 from frappe.utils import getdate, get_link_to_form, format_date, add_days
@@ -307,26 +306,6 @@ def mark_future_attendance_request():
 			frappe.get_doc("Attendance Request", row.name).mark_attendance(str(getdate()))
 		except Exception as e:
 			frappe.log_error(message=str(e), title='Attendance Request')
-
-
-@frappe.whitelist()
-def approve_pending_attendance_request(start_date):
-    """
-    Get attendance requests for the future where date is today
-    and workflow state is 'Pending Approval' and approve it.
-    """
-    attendance_requests = frappe.db.sql(f"""
-        SELECT name FROM `tabAttendance Request`
-        WHERE '{start_date}' BETWEEN from_date AND to_date
-        AND workflow_state = 'Pending Approval'
-    """, as_dict=1)
-    for row in attendance_requests:
-        try:
-            frappe.flags.ignore_supervisor_check = True
-            doc = frappe.get_doc("Attendance Request", row.name)
-            apply_workflow(doc, "Approve")
-        except Exception as e:
-            frappe.log_error(message=frappe.get_traceback(), title="Attendance Request Marking")
 
 
 def get_permission_query_conditions(user):
