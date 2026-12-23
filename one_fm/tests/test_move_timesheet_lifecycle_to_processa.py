@@ -32,6 +32,7 @@ class TestMoveTimesheetLifecycleToProcessa(FrappeTestCase):
 		for rule in frappe.get_all("Assignment Rule", filters={"document_type": "Timesheet"}, pluck="name"):
 			frappe.delete_doc("Assignment Rule", rule, force=True)
 		frappe.db.delete("ToDo", {"reference_name": ["like", f"{TODO_MARKER}%"]})
+		frappe.db.delete("Note", {"name": ["like", f"{TODO_MARKER}%"]})
 		names = frappe.get_all(
 			"Workflow Action", filters={"reference_name": ["like", f"{ACTION_MARKER}%"]}, pluck="name"
 		)
@@ -78,17 +79,19 @@ class TestMoveTimesheetLifecycleToProcessa(FrappeTestCase):
 		).insert()
 
 	def create_rule_todo(self, suffix, rule):
+		# The ToDo points at a Note because assigning loads the referenced document.
+		note = frappe.get_doc({"doctype": "Note", "title": f"{TODO_MARKER}-{suffix}", "public": 1}).insert()
 		todo = frappe.get_doc(
 			{
 				"doctype": "ToDo",
 				"allocated_to": "Administrator",
-				"reference_type": "Timesheet",
-				"reference_name": f"{TODO_MARKER}-{suffix}",
+				"reference_type": "Note",
+				"reference_name": note.name,
 				"assignment_rule": rule,
 				"description": "Approve the Timesheet",
 			}
 		)
-		todo.insert(ignore_links=True)
+		todo.insert()
 		return todo.name
 
 	def create_action(self, reference_doctype, suffix):
