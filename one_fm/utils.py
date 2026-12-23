@@ -3001,7 +3001,7 @@ def get_project_manager_user(employee):
     return None
 
 @frappe.whitelist()
-def get_approver(employee, skip_shift_supervisor=False, date=False):
+def get_approver(employee: str, skip_shift_supervisor: bool = False, date: str | bool = False):
     '''
         Method to get the line manager employee of an employee with the priority
         args:
@@ -3013,8 +3013,10 @@ def get_approver(employee, skip_shift_supervisor=False, date=False):
     if not frappe.db.exists("Employee", {'name':employee}):
         frappe.throw(f"Employee {employee} does not exists")
 
-    employee_field_list = ["user_id", "reports_to", "shift", "site", "shift_working", "employee_name"]
+    employee_field_list = ["user_id", "reports_to", "shift", "site", "shift_working", "employee_name", "is_store_reviewer"]
     employee_data = frappe.db.get_value('Employee', employee, employee_field_list, as_dict=1)
+    if employee_data.is_store_reviewer:
+        return employee
 
     line_manager = employee_data.reports_to if employee_data.reports_to else None
 

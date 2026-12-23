@@ -5,7 +5,6 @@ from one_fm.custom.workflow.workflow import (
 def create_workflows():
 	create_workflow(get_workflow_json_file("erf.json"))
 	create_workflow(get_workflow_json_file("journal_entry.json"))
-	create_workflow(get_workflow_json_file("attendance_check.json"))
 	create_workflow(get_workflow_json_file("rfp.json"))
 	create_workflow(get_workflow_json_file("request_employee_assignment.json"))
 	create_workflow(get_workflow_json_file("request_employee_schedule.json"))
@@ -20,7 +19,6 @@ def create_workflows():
 	create_workflow(get_workflow_json_file("pifss_form_103.json"))
 	create_workflow(get_workflow_json_file("job_offer.json"))
 	create_workflow(get_workflow_json_file("visa_request.json"))
-	create_workflow(get_workflow_json_file("candidate_orientation.json"))
 	create_workflow(get_workflow_json_file("missed_mom_follow_up_action_workflow.json"))
 	create_workflow(get_workflow_json_file("penalty.json"))
 	create_workflow(get_workflow_json_file("operations_site.json"))
@@ -50,7 +48,6 @@ def create_workflows():
 def delete_workflows():
 	delete_workflow(get_workflow_json_file("erf.json"))
 	delete_workflow(get_workflow_json_file("journal_entry.json"))
-	delete_workflow(get_workflow_json_file("attendance_check.json"))
 	delete_workflow(get_workflow_json_file("rfp.json"))
 	delete_workflow(get_workflow_json_file("request_employee_assignment.json"))
 	delete_workflow(get_workflow_json_file("request_employee_schedule.json"))
@@ -65,7 +62,6 @@ def delete_workflows():
 	delete_workflow(get_workflow_json_file("pifss_form_103.json"))
 	delete_workflow(get_workflow_json_file("job_offer.json"))
 	delete_workflow(get_workflow_json_file("visa_request.json"))
-	delete_workflow(get_workflow_json_file("candidate_orientation.json"))
 	delete_workflow(get_workflow_json_file("missed_mom_follow_up_action_workflow.json"))
 	delete_workflow(get_workflow_json_file("penalty.json"))
 	delete_workflow(get_workflow_json_file("operations_site.json"))

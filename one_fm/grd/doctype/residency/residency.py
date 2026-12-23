@@ -5,12 +5,8 @@ from __future__ import unicode_literals
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from datetime import date
 from one_fm.api.notification import create_notification_log
-from frappe.utils import get_url
-from frappe.core.doctype.communication.email import make
 from frappe.utils import get_datetime, add_to_date, getdate, get_link_to_form, now_datetime, nowdate, cstr
-from one_fm.utils import is_scheduler_emails_enabled
 from one_fm.grd.processa import cancel_processes
 
 class Residency(Document):
@@ -158,79 +154,6 @@ class Residency(Document):
     def get_passport_arabic(self, passport):
         return {'Normal':'طبيعي','Diplomat':'دبلوماسي'}.get(passport)
     
-
-#=================================================================> Reminder Notification
-def system_remind_renewal_operator_to_apply():# cron job at 4pm
-    """This is a cron method runs every day at 4pm. It gets Draft renewal MOI list and reminds operator to apply on pam website"""
-    supervisor = frappe.db.get_single_value("HR Settings", "default_grd_supervisor")
-    renewal_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator")
-    moi_list = frappe.db.get_list('Residency',
-    {'date_of_application':['<=',date.today()],'workflow_state':['=',('Apply Online by PRO')],'category':['in',('Renewal','Extend')]},
-    ['one_fm_civil_id','name','reminded_grd_operator','reminded_grd_operator_again'])
-    
-    if is_scheduler_emails_enabled():
-        notification_reminder(moi_list,supervisor,renewal_operator,"Renewal or Extend")
-
-
-def system_remind_transfer_operator_to_apply():# cron job at 4pm
-    """This is a cron method runs every day at 4pm. It gets Draft transfer MOI list and reminds operator to apply on pam website"""
-    supervisor = frappe.db.get_single_value("HR Settings", "default_grd_supervisor")
-    transfer_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator_transfer")
-    moi_list = frappe.db.get_list('Residency',
-    {'date_of_application':['<=',date.today()],'workflow_state':['=',('Apply Online by PRO')],'category':['=',('Transfer')]},
-    ['one_fm_civil_id','name','reminded_grd_operator','reminded_grd_operator_again'])
-    
-    if is_scheduler_emails_enabled():
-        notification_reminder(moi_list,supervisor,transfer_operator,"Local Transfer")
-
-
-def notification_reminder(moi_list,supervisor,operator,type):
-    """This method sends first, second, reminders and then send third one and cc supervisor in the email"""
-    first_reminder_list=[]
-    second_reminder_list=[]
-    penality_reminder_list=[]
-    if moi_list and len(moi_list) > 0:
-        for moi in moi_list:
-            if moi.reminded_grd_operator_again:
-                penality_reminder_list.append(moi)
-            elif moi.reminded_grd_operator and not moi.reminded_grd_operator_again:
-                second_reminder_list.append(moi)
-            elif not moi.reminded_grd_operator:
-                first_reminder_list.append(moi)
-
-    if penality_reminder_list and len(penality_reminder_list)>0:
-        email_notification_reminder(operator,penality_reminder_list,"Third Reminder","Apply for",type,supervisor)
-    elif second_reminder_list and len(second_reminder_list)>0:
-        email_notification_reminder(operator,second_reminder_list,"Second Reminder","Apply for",type)
-        for moi in second_reminder_list:
-            frappe.db.set_value('Residency',moi.name,'reminded_grd_operator_again',1)
-    elif first_reminder_list and len(first_reminder_list)>0:
-        email_notification_reminder(operator,first_reminder_list,"First Reminder","Apply for",type)
-        for moi in first_reminder_list:
-            frappe.db.set_value('Residency',moi.name,'reminded_grd_operator',1)
-
-def email_notification_reminder(grd_user,moi_list,reminder_number, action,type, cc=[]):
-    """
-    This method send email to the required operator with the list of Residency that their date of application is today or passed already
-    """
-    message_list=[]
-    for moi in moi_list:
-        page_link = get_url(frappe.get_doc("Residency", moi.name).get_url())
-        message = "<a href='{0}'>{1}</a>".format(page_link, moi.one_fm_civil_id)
-        message_list.append(message)
-
-    if message_list:
-        message = "<p>{0}: Please {1} {2} Residency</p><ol>".format(reminder_number,action,type)
-        for msg in message_list:
-            message += "<li>"+msg+"</li>"
-        message += "<ol>"
-        make(
-            subject=_('{0}: {1} {2} Residency'.format(reminder_number,action,type)),
-            content=message,
-            recipients=[grd_user],
-            cc=cc,
-            send_email=True,
-        )
 
 def create_notification_log(subject, message, for_users, reference_doc):
     for user in for_users:

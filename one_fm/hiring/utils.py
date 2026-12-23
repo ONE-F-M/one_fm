@@ -561,7 +561,7 @@ def make_transfer_paper_from_job_offer(source_name, target_doc=None):
 			doc = frappe.msgprint(_("Please Wait for GRD Response Regarding Transfer Checking"))
 	return doc
 
-def update_onboarding_doc(doc, is_trash=False, cancel_oe=False):
+def update_onboarding_doc(doc, is_trash=False):
 	if frappe.get_meta(doc.doctype).has_field("onboard_employee") and doc.onboard_employee:
 		onboard_employee = frappe.get_doc('Onboard Employee', doc.onboard_employee)
 		doc_field_prefix = scrub(doc.doctype)
@@ -571,7 +571,7 @@ def update_onboarding_doc(doc, is_trash=False, cancel_oe=False):
 			else:
 				onboard_employee.set(doc_field_prefix+"_status", doc.workflow_state)
 		if frappe.get_meta('Onboard Employee').has_field(doc_field_prefix):
-			if is_trash or cancel_oe:
+			if is_trash:
 				onboard_employee.set(doc_field_prefix, '')
 				if frappe.get_meta('Onboard Employee').has_field(doc_field_prefix+"_name"):
 					onboard_employee.set(doc_field_prefix+"_name", doc.name)
@@ -588,9 +588,6 @@ def update_onboarding_doc(doc, is_trash=False, cancel_oe=False):
 			else:
 				onboard_employee.set(doc_field_prefix+"_progress", doc.progress)
 		onboard_employee.save(ignore_permissions=True);
-		if cancel_oe:
-			onboard_employee.reload()
-			onboard_employee.cancel()
 
 # WI-002606: a Visa Request that will never produce a visa. An offer can carry more than
 # one - a rejected attempt and the live one - and on live data the rejected one is

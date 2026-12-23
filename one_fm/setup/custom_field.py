@@ -19,6 +19,7 @@ from one_fm.custom.custom_field.customer import get_customer_custom_fields
 from one_fm.custom.custom_field.delivery_note_item import get_delivery_note_item_custom_fields
 from one_fm.custom.custom_field.department import get_department_custom_fields
 from one_fm.custom.custom_field.designation import get_designation_custom_fields
+from one_fm.custom.custom_field.appraisal import get_appraisal_custom_fields
 from one_fm.custom.custom_field.employee import get_employee_custom_fields
 from one_fm.custom.custom_field.employee_advance import get_employee_advance_custom_fields
 from one_fm.custom.custom_field.employee_checkin import get_employee_checkin_custom_fields
@@ -91,6 +92,7 @@ from one_fm.custom.custom_field.email_template import get_email_template_custom_
 from one_fm.custom.custom_field.issue import get_issue_custom_fields
 from one_fm.custom.custom_field.loan_product import get_loan_product_custom_fields
 from one_fm.custom.custom_field.loan_disbursement import get_loan_disbursement_custom_fields
+from one_fm.custom.custom_field.loan_repayment import get_loan_repayment_custom_fields
 from one_fm.custom.custom_field.employee_uniform import get_employee_uniform_custom_fields
 from one_fm.custom.custom_field.loan_application import get_loan_application_custom_fields
 from one_fm.custom.custom_field.loan import get_loan_custom_fields
@@ -143,6 +145,7 @@ def get_custom_fields():
 	custom_fields.update(get_interview_round_custom_fields())
 	custom_fields.update(get_salary_slip_custom_fields())
 	custom_fields.update(get_designation_custom_fields())
+	custom_fields.update(get_appraisal_custom_fields())
 	custom_fields.update(get_help_article_custom_fields())
 	custom_fields.update(get_price_list_custom_fields())
 	custom_fields.update(get_stock_entry_custom_fields())
@@ -205,6 +208,7 @@ def get_custom_fields():
 	custom_fields.update(get_email_template_custom_fields())
 	custom_fields.update(get_loan_product_custom_fields())
 	custom_fields.update(get_loan_disbursement_custom_fields())
+	custom_fields.update(get_loan_repayment_custom_fields())
 	custom_fields.update(get_employee_uniform_custom_fields())
 	custom_fields.update(get_loan_application_custom_fields())
 	custom_fields.update(get_loan_custom_fields())

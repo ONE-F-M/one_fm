@@ -5,15 +5,38 @@ from __future__ import unicode_literals
 
 import importlib
 import unittest
-from unittest import mock
+from types import SimpleNamespace
 
-import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm import hooks
 
 REMOVED_JOB = "notify_gsd_and_employee_before_uniform_expiry"
 EMPLOYEE_UNIFORM_MODULE = "one_fm.uniform_management.doctype.employee_uniform.employee_uniform"
+REMOVED_METHODS = (
+	"validate",
+	"on_submit",
+	"onboard_employee_update",
+	"validate_handover_form",
+	"validate_items",
+	"validate_issue",
+	"validate_issued_no_of_items",
+	"calculate_amount_pay_back",
+)
+REMOVED_FUNCTIONS = (
+	"make_stock_entry",
+	"update_rfm_issued_quantities",
+	"calculate_rfm_status",
+	"get_issued_item_quantity",
+)
+KEPT_FUNCTIONS = (
+	"get_project_uniform_details",
+	"get_items_to_return",
+	"get_issued_items_not_returned",
+	"issued_items_not_returned",
+	"get_item_types",
+	"create_quality_feedbacks",
+)
 
 
 class TestEmployeeUniform(unittest.TestCase):
@@ -40,63 +63,39 @@ class TestEmployeeUniform(unittest.TestCase):
 
 
 class TestEmployeeUniformReturnLogicRemoved(FrappeTestCase):
-	"""Return logic now lives in the Processa map; the controller only handles Issue."""
+	"""Issue and Return logic now lives in the Processa maps; the controller holds none of it."""
 
-	def make_doc(self, doc_type, quantity=2, rate=10, **kwargs):
-		doc = frappe.new_doc("Employee Uniform")
-		doc.type = doc_type
-		for key, value in kwargs.items():
-			doc.set(key, value)
-		doc.append(
-			"uniforms",
-			{
-				"item": "Test Uniform Item",
-				"quantity": quantity,
-				"rate": rate,
-				"expire_on": kwargs.get("item_expire_on"),
-			},
-		)
-		return doc
+	def test_process_methods_not_defined_on_controller(self):
+		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
+		for name in REMOVED_METHODS:
+			with self.subTest(method=name):
+				self.assertNotIn(name, vars(module.EmployeeUniform))
 
-	def test_validate_return_without_reason_does_not_raise(self):
-		doc = self.make_doc("Return")
-		doc.validate()
+	def test_process_functions_removed_from_module(self):
+		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
+		for name in REMOVED_FUNCTIONS:
+			with self.subTest(function=name):
+				self.assertFalse(hasattr(module, name))
 
-	def test_validate_return_item_expired_before_expiry_does_not_raise(self):
-		doc = self.make_doc(
-			"Return", reason_for_return="Item Expired", returned_on="2024-01-01", item_expire_on="2024-06-01"
-		)
-		doc.validate()
+	def test_process_imports_removed_from_module(self):
+		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
+		self.assertFalse(hasattr(module, "today"))
+		self.assertFalse(hasattr(module, "get_mapped_doc"))
 
-	def test_validate_return_keeps_pay_back(self):
-		doc = self.make_doc("Return", pay_back_to_company=25)
-		doc.validate()
-		self.assertEqual(doc.pay_back_to_company, 25)
+	def test_lookup_functions_still_defined(self):
+		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
+		self.assertIn("set_uniform_details", vars(module.EmployeeUniform))
+		for name in KEPT_FUNCTIONS:
+			with self.subTest(function=name):
+				self.assertTrue(callable(getattr(module, name)))
 
-	def test_validate_issue_sets_pay_back(self):
-		doc = self.make_doc("Issue", quantity=2, rate=10)
-		doc.validate()
-		self.assertEqual(doc.pay_back_to_company, 20)
-
-	def test_on_submit_return_does_nothing(self):
-		doc = self.make_doc("Return", status="Draft", returned_on="2024-01-01")
-		with (
-			mock.patch(EMPLOYEE_UNIFORM_MODULE + ".make_stock_entry") as make_stock_entry,
-			mock.patch.object(type(doc), "validate_handover_form") as validate_handover_form,
-		):
-			doc.on_submit()
-		make_stock_entry.assert_not_called()
-		validate_handover_form.assert_not_called()
-		self.assertEqual(doc.status, "Draft")
-		self.assertEqual(str(doc.returned_on), "2024-01-01")
-
-	def test_on_submit_issue_without_handover_form_raises(self):
-		doc = self.make_doc("Issue")
-		with mock.patch(EMPLOYEE_UNIFORM_MODULE + ".make_stock_entry") as make_stock_entry:
-			with self.assertRaises(frappe.ValidationError) as ctx:
-				doc.on_submit()
-		self.assertIn("Attach Signed copy of Uniform Handover Form to Submit.!", str(ctx.exception))
-		make_stock_entry.assert_not_called()
+	def test_before_insert_sets_naming_series(self):
+		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
+		for doc_type, series in (("Return", "EUR-.YYYY.-"), ("Issue", "EUI-.YYYY.-")):
+			with self.subTest(type=doc_type):
+				doc = SimpleNamespace(type=doc_type, employee="EMP-0001", employee_id=None)
+				module.EmployeeUniform.before_insert(doc)
+				self.assertEqual(doc.naming_series, series)
 
 	def test_return_validators_removed(self):
 		module = importlib.import_module(EMPLOYEE_UNIFORM_MODULE)
