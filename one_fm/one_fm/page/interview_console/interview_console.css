@@ -526,7 +526,7 @@ body[data-route="interview_console"] .ic-camera-view video {
 }
 
 /* Tablet: the matrix keeps readable columns and scrolls sideways */
-@media (max-width: 1024px) {
+@media (max-width: 1280px) {
     body[data-route="interview_console"] .ic-sidebar,
     body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar {
         width: 220px; min-width: 220px; max-width: 220px; flex: 0 0 220px;
