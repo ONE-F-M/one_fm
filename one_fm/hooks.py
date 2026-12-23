@@ -685,6 +685,7 @@ scheduler_events = {
 		"one_fm.api.tasks.validate_shift_assignment",
 		# Email rejected candidates once 48 hours have passed since their rejection.
 		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
+		"one_fm.operations.store_reviewer.fill_store_reviewer_shifts",
 		# WI-005234: requeue emails lost to a dropped SMTP relay connection.
 		"one_fm.events.email_queue.requeue_relay_dropped_emails",
 	],
