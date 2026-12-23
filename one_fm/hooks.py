@@ -743,9 +743,6 @@ scheduler_events = {
         "0 6 * * *": [ # update currency exchange rates daily at 6 am
 			"one_fm.tasks.one_fm.currency_exchange.update_currency_exchange_rates"
 		],
-		"45 12 * * *": [ # mark all attendance for previous day at 12:45 pm today
-			'one_fm.overrides.attendance.mark_all_attendance'
-		],
 		"*/15 * * * *": [ # Update Google Sheet. Runs every 15 mins.
 			'one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_daily'
 		],
