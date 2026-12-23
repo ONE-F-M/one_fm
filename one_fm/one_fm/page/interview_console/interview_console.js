@@ -75,6 +75,8 @@ function init_interview_console(wrapper, page) {
 		locked: false,
 		loading: false,
 		load_seq: 0,
+		list_seq: 0,
+		rated_by_others: false,
 		last_saved_payload: null,
 		search: "",
 		list_start: 0
@@ -111,7 +113,7 @@ function init_interview_console(wrapper, page) {
 	// pendingSaveFn reads the screen when called, so it must run before the applicant or round changes.
 	function flush_pending_save() {
 		if (!pendingSaveFn) return last_save;
-		var saveFn = pendingSaveFn();
+		const saveFn = pendingSaveFn();
 		cancel_pending_save();
 		return run_serialized_save(saveFn);
 	}
@@ -147,7 +149,7 @@ function init_interview_console(wrapper, page) {
 		$w("#ic-root").toggleClass("no-matrix", !matrix || matrix.length === 0);
 		$w("#ic-sections").empty();
 		if (!matrix || matrix.length === 0) {
-			$w('.ic-table-scroll').hide();
+			$w(".ic-table-scroll").hide();
 			$w('.ic-remarks-area').hide();
 			var errMsg = errorMsg || 'Click the <span style="display:inline-flex; align-items:center; justify-content:center; padding:4px; margin:0 2px; color:#64748b; background:transparent; vertical-align:middle;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="3" x2="12" y2="21"></line><line x1="3" y1="12" x2="21" y2="12"></line></svg></span> button above and <strong style="color:#0f172a; font-weight:800;">select a round</strong> to launch the evaluation matrix.';
 			$w('#ic-no-matrix-msg-text').html(errMsg);
@@ -155,7 +157,7 @@ function init_interview_console(wrapper, page) {
 			return;
 		}
 
-		$w('.ic-table-scroll').show();
+		$w(".ic-table-scroll").show();
 		$w('.ic-remarks-area').show();
 		$w('#ic-no-matrix-msg').hide();
 
@@ -220,7 +222,7 @@ function init_interview_console(wrapper, page) {
 			var cat_name = q.category || "General";
 			var full_color = categoryTextColors[cat_name.trim().toUpperCase()] || "#475569";
 			headerHtml += '<th class="ic-question-header" style="border-top-color: ' + full_color + ';">' + 
-						  esc(question_name) + '</th>';
+						  esc(question_name) + "</th>";
 		}
 		headerHtml += '</tr>';
 		$w('#ic-thead').html(headerHtml);
@@ -231,7 +233,7 @@ function init_interview_console(wrapper, page) {
 			var rowNum = 5 - r;
 			bodyHtml += '<tr><td class="ic-row-num">' + rowNum + '</td>';
 			for (var c = 0; c < matrix.length; c++) {
-				var cellText = esc(matrix[c].ratings[r] || "").replace(/\n/g, "<br>");
+				const cellText = esc(matrix[c].ratings[r] || "").replace(/\n/g, "<br>");
 				// If cellText is empty and weight is > 0, we could auto-calculate if we wanted, 
 				// but let's stick to showing the value from DB for now as per the existing logic.
 				bodyHtml += '<td><div class="ic-cell" tabindex="0" data-score="' + rowNum + '" data-index="' + c + '">' + cellText + '</div></td>';
@@ -308,33 +310,46 @@ function init_interview_console(wrapper, page) {
 		show_question(Math.max(0, state.scores.indexOf(0)));
 	}
 
+	// Other interviewers' ratings are shown for reading only and are never saved under this user's name.
+	function render_other_feedback(data) {
+		state.rated_by_others = Boolean(data.rated_by_others);
+		const cards = (data.other_feedback || []).map((feedback) => {
+			const rows = feedback.ratings.map((rating) => `<li>${esc(rating.question)}: <b>${rating.score || "-"}</b></li>`).join("");
+			const remarks = feedback.remarks ? `<p>${esc(feedback.remarks)}</p>` : "";
+			return `<details><summary>${__("Rated by {0}: {1}/100", [esc(feedback.interviewer_name), feedback.score])}</summary>${remarks}<ul>${rows}</ul></details>`;
+		});
+		$w("#ic-other-feedback").html(cards.join(""));
+	}
+
 	function fetch_applicants(auto_select_name, append) {
 		if (auto_select_name) {
 			state.search = auto_select_name;
-			$w('#ic-search').val(auto_select_name);
+			$w("#ic-search").val(auto_select_name);
 		}
 		state.list_start = append ? state.applicants.length : 0;
+		const seq = ++state.list_seq;
 		frappe.call({
-			method: 'one_fm.one_fm.page.interview_console.interview_console.get_applicant_list',
+			method: "one_fm.one_fm.page.interview_console.interview_console.get_applicant_list",
 			args: {
-				hiring_method: 'Bulk Recruitment',
+				hiring_method: "Bulk Recruitment",
 				start: state.list_start,
 				page_length: LIST_PAGE_LENGTH,
 				search: state.search || null
 			},
 			callback: function (r) {
-				var page_rows = r.message || [];
+				if (seq !== state.list_seq) return;
+				const page_rows = r.message || [];
 				state.applicants = append ? state.applicants.concat(page_rows) : page_rows;
 				state.has_more = page_rows.length === LIST_PAGE_LENGTH;
-				$w('#ic-candidate-count').text(state.applicants.length + (state.has_more ? '+' : ''));
+				$w("#ic-candidate-count").text(state.applicants.length + (state.has_more ? "+" : ""));
 				render_list(state.applicants);
 
 				if (auto_select_name) {
-					var target_app = state.applicants.find(function(a) { return a.name === auto_select_name; });
+					const target_app = state.applicants.find(function(a) { return a.name === auto_select_name; });
 					if (target_app) {
 						select_applicant(target_app);
 					} else {
-						frappe.show_alert({ message: __('Applicant {0} not found in list', [auto_select_name]), indicator: 'orange' });
+						frappe.show_alert({ message: __("Applicant {0} not found in list", [auto_select_name]), indicator: "orange" });
 					}
 				} else if (!append && !state.selected_applicant) {
 					render_dynamic_matrix([]);
@@ -346,7 +361,7 @@ function init_interview_console(wrapper, page) {
 	function load_matrix_for_round(applicant_name, round_name) {
 		flush_pending_save();
 		state.loading = true;
-		var seq = ++state.load_seq;
+		const seq = ++state.load_seq;
 		frappe.call({
 			method: "one_fm.one_fm.page.interview_console.interview_console.get_applicant_data",
 			args: { applicant: applicant_name, interview_round_name: round_name },
@@ -360,7 +375,9 @@ function init_interview_console(wrapper, page) {
 					state.interview_round = data.interview_round || null;
 					render_dynamic_matrix(state.matrix, data.matrix_error || null);
 					apply_saved_scores(data.saved_scores);
-					show_score(data.saved_scores && data.saved_scores.length ? data.score : 0);
+					$w("#ic-remarks").val(data.remarks);
+					render_other_feedback(data);
+					show_score(data.score);
 					
 					// Flash visual feedback that round changed
 					frappe.show_alert({message: __('Switched to round: {0}', [round_name]), indicator: "blue"});
@@ -411,8 +428,8 @@ function init_interview_console(wrapper, page) {
 		}
 		$w('#ic-list').html(html);
 
-		$w('.ic-load-more').off('click').on('click', function () {
-			$(this).prop('disabled', true);
+		$w(".ic-load-more").off("click").on("click", function () {
+			$(this).prop("disabled", true);
 			fetch_applicants(null, true);
 		});
 
@@ -448,7 +465,7 @@ function init_interview_console(wrapper, page) {
 		last_save = last_save.then(function () { return true; });
 		state.selected_applicant = app;
         
-        $w('#ic-root').addClass('has-selection').removeClass('drawer-open');
+        $w("#ic-root").addClass("has-selection").removeClass("drawer-open");
 		$w("#ic-topbar-name").text(app.applicant_name).attr("href", `/app/job-applicant/${encodeURIComponent(app.name)}`);
 		$w('.ic-item').removeClass('selected');
 		var $selected_item = $w('.ic-item[data-name="' + app.name + '"]');
@@ -472,7 +489,7 @@ function init_interview_console(wrapper, page) {
 		state.loading = true;
 		set_action_buttons(app.status, LOCKED_STATUSES.indexOf(app.status) !== -1);
 
-		var seq = ++state.load_seq;
+		const seq = ++state.load_seq;
 		frappe.call({
 			method: "one_fm.one_fm.page.interview_console.interview_console.get_applicant_data",
 			args: { applicant: app.name },
@@ -510,6 +527,7 @@ function init_interview_console(wrapper, page) {
 				render_dynamic_matrix(state.matrix, data.matrix_error || null);
 
 				apply_saved_scores(data.saved_scores);
+				render_other_feedback(data);
 				
 				// Populate Available Rounds Dropdown only when provided by the backend
 				var roundsHtml = '';
@@ -565,28 +583,27 @@ function init_interview_console(wrapper, page) {
 	// Locked applicants (accepted, hired or with an issued job offer) are shown read-only.
 	function set_lock(locked) {
 		state.locked = locked;
-		$w('#ic-root').toggleClass('is-locked', locked);
-		$w('#ic-remarks, #ic-height').prop('readonly', locked);
+		$w("#ic-root").toggleClass("is-locked", locked);
+		$w("#ic-remarks, #ic-height").prop("readonly", locked);
 	}
 
 	function set_action_buttons(status, locked) {
 		set_lock(locked);
 		enable_action_buttons();
-		if (status === 'Rejected') disable_action_buttons('ic-reject-btn');
-		else if (status === 'Hold') disable_action_buttons('ic-hold-btn');
-		else if (LOCKED_STATUSES.indexOf(status) !== -1) disable_action_buttons('ic-save-btn');
+		if (status === "Rejected") disable_action_buttons("ic-reject-btn");
+		else if (status === "Hold") disable_action_buttons("ic-hold-btn");
+		else if (LOCKED_STATUSES.indexOf(status) !== -1) disable_action_buttons("ic-save-btn");
 		if (locked) {
-			$w('#ic-reject-btn, #ic-hold-btn, #ic-save-btn').addClass('disabled');
+			$w("#ic-reject-btn, #ic-hold-btn, #ic-save-btn").addClass("disabled");
 		}
-		// Same rule as the Change ERF button on the Job Applicant form
-		var can_change_erf = status !== 'Rejected' && frappe.user.has_role("Job Applicant ERF Changer");
-		$w('#ic-change-erf-btn').css('display', can_change_erf ? 'flex' : 'none');
+		const can_change_erf = status !== 'Rejected' && frappe.user.has_role("Job Applicant ERF Changer");
+		$w("#ic-change-erf-btn").css("display", can_change_erf ? "flex" : "none");
 	}
 
 	function show_change_erf_dialog() {
 		if (!state.selected_applicant || state.loading) return;
-		var app = state.selected_applicant;
-		var dialog = new frappe.ui.Dialog({
+		const app = state.selected_applicant;
+		const dialog = new frappe.ui.Dialog({
 			title: __("Change ERF for {0}", [esc(app.applicant_name)]),
 			fields: [
 				{ fieldtype: "Data", label: __("Current ERF"), fieldname: "current_erf", read_only: 1, default: app.one_fm_erf },
@@ -609,9 +626,9 @@ function init_interview_console(wrapper, page) {
 			frappe.db.get_value("ERF", new_erf, "hiring_method"),
 			frappe.db.get_value("Job Opening", { one_fm_erf: new_erf }, "name")
 		]).then(function (results) {
-			var hiring_method = (results[0].message || {}).hiring_method;
-			var job_opening = (results[1].message || {}).name;
-			var lines = [__("Move <b>{0}</b> from ERF {1} to <b>{2}</b>?", [esc(app.applicant_name), esc(app.one_fm_erf || "-"), esc(new_erf)])];
+			const hiring_method = (results[0].message || {}).hiring_method;
+			const job_opening = (results[1].message || {}).name;
+			const lines = [__("Move <b>{0}</b> from ERF {1} to <b>{2}</b>?", [esc(app.applicant_name), esc(app.one_fm_erf || "-"), esc(new_erf)])];
 			if (app.job_offers) lines.push(__("Their Job Offer will be updated to the new ERF too."));
 			if (!job_opening) lines.push(__("This ERF has no Job Opening, so the applicant's job opening and designation will be cleared."));
 			if (hiring_method !== "Bulk Recruitment") lines.push(__("This ERF is not Bulk Recruitment, so the applicant will leave this console."));
@@ -651,19 +668,19 @@ function init_interview_console(wrapper, page) {
 			method: "one_fm.one_fm.page.interview_console.interview_console.get_applicant_list",
 			args: { hiring_method: "Bulk Recruitment", search: app.name },
 			callback: function (r) {
-				var row = (r.message || []).find(function (a) { return a.name === app.name; });
+				const row = (r.message || []).find(function (a) { return a.name === app.name; });
 				if (row && row.one_fm_erf !== new_erf) {
 					frappe.msgprint({ title: __("ERF not changed"), message: __("The applicant is still on ERF {0}. Reload the page and try again.", [esc(row.one_fm_erf || "-")]), indicator: "red" });
 					return;
 				}
-				var is_open = state.selected_applicant && state.selected_applicant.name === app.name;
+				const is_open = state.selected_applicant && state.selected_applicant.name === app.name;
 				if (row) {
 					state.applicants = state.applicants.map(function (a) { return a.name === app.name ? Object.assign(a, row) : a; });
 				} else {
 					state.applicants = state.applicants.filter(function (a) { return a.name !== app.name; });
 				}
 				render_list(state.applicants);
-				$w('#ic-candidate-count').text(state.applicants.length + (state.has_more ? '+' : ''));
+				$w("#ic-candidate-count").text(state.applicants.length + (state.has_more ? "+" : ""));
 				if (is_open && row) {
 					select_applicant(Object.assign(state.selected_applicant, row));
 				} else if (is_open) {
@@ -683,14 +700,15 @@ function init_interview_console(wrapper, page) {
 		state.matrix = [];
 		state.scores = [];
 		state.interview_round = null;
-		set_action_buttons('Open', false);
-		$w('#ic-change-erf-btn').hide();
-		$w('#ic-root').removeClass('has-selection');
-		$w('#ic-age').text('-');
-		$w('#ic-height, #ic-remarks').val('');
+		render_other_feedback({});
+		set_action_buttons("Open", false);
+		$w("#ic-change-erf-btn").hide();
+		$w("#ic-root").removeClass("has-selection");
+		$w("#ic-age").text("-");
+		$w("#ic-height, #ic-remarks").val("");
 		show_score(0);
-		$w('#ic-feedback-count, #ic-photo-count, #ic-job-offers-count').text('0');
-		$w('#ic-interview-dropdown-list').empty();
+		$w("#ic-feedback-count, #ic-photo-count, #ic-job-offers-count").text("0");
+		$w("#ic-interview-dropdown-list").empty();
 		render_dynamic_matrix([]);
 	}
 
@@ -745,7 +763,7 @@ function init_interview_console(wrapper, page) {
 		});
 
 		// Cell Click Handler (Delegated since matrix is dynamic)
-		$w('#ic-matrix-wrapper').off('click', '.ic-cell').on('click', '.ic-cell', function () {
+		$w("#ic-matrix-wrapper").off("click", ".ic-cell").on("click", ".ic-cell", function () {
 			if (!state.selected_applicant) {
 				frappe.show_alert({ message: __("Select a candidate first"), indicator: "orange" });
 				return;
@@ -787,12 +805,12 @@ function init_interview_console(wrapper, page) {
 			$(this).attr("aria-expanded", String(is_open)).text(is_open ? __("Hide") : __("Details"));
 		});
 
-		$w('#ic-change-erf-btn').off('click').on('click', show_change_erf_dialog);
+		$w("#ic-change-erf-btn").off("click").on("click", show_change_erf_dialog);
 
 		$w('#ic-reset-btn').on('click', function () {
 			if (!state.selected_applicant || still_loading()) return;
 			if (state.locked) return locked_alert();
-			var app = state.selected_applicant;
+			const app = state.selected_applicant;
 			frappe.confirm(
 				__("Reset the interview for <b>{0}</b>? This deletes all of their interviews and every interviewer's feedback, and sets the applicant back to Open. It cannot be undone.", [esc(app.applicant_name)]),
 				function () {
@@ -801,12 +819,13 @@ function init_interview_console(wrapper, page) {
 						method: "one_fm.one_fm.page.interview_console.interview_console.clear_interview_data",
 						args: { applicant: app.name },
 						callback: function () {
-							app.status = 'Open';
+							app.status = "Open";
 							app.interview_score = 0;
 							if (state.selected_applicant === app) {
 								apply_saved_scores([]);
+								render_other_feedback({});
 								state.last_saved_payload = null;
-								set_action_buttons('Open', false);
+								set_action_buttons("Open", false);
 								show_score(0);
 							}
 							fetch_applicants();
@@ -819,7 +838,7 @@ function init_interview_console(wrapper, page) {
 		});
 
 		// Searches all Bulk Recruitment applicants on the server, not only the loaded page.
-		$w('#ic-search').on('input', frappe.utils.debounce(function () {
+		$w("#ic-search").on("input", frappe.utils.debounce(function () {
 			state.search = ($w('#ic-search').val() || "").trim();
 			fetch_applicants();
 		}, 400));
@@ -888,10 +907,10 @@ function init_interview_console(wrapper, page) {
 		let camera_rotation = parseInt(localStorage.getItem("ic_camera_rotation")) || 0;
 
 		function applyRotation() {
-			var view = $w('.ic-camera-view')[0];
-			var video = document.getElementById('ic-video-stream');
+			const view = $w(".ic-camera-view")[0];
+			const video = document.getElementById("ic-video-stream");
 			if (!view || !video) return;
-			var sideways = camera_rotation % 180 !== 0;
+			const sideways = camera_rotation % 180 !== 0;
 			video.style.width = (sideways ? view.clientHeight : view.clientWidth) + "px";
 			video.style.height = (sideways ? view.clientWidth : view.clientHeight) + "px";
 			video.style.transform = "translate(-50%, -50%) rotate(" + camera_rotation + "deg)";
@@ -979,31 +998,31 @@ function init_interview_console(wrapper, page) {
 				indicator: "red"
 			});
 			stopStream();
-			$w('#ic-video-stream, #ic-camera-capture-btn, #ic-camera-rotate-btn, #ic-camera-flip-btn').hide();
-			$w('#ic-camera-unavailable').css('display', 'flex');
+			$w("#ic-video-stream, #ic-camera-capture-btn, #ic-camera-rotate-btn, #ic-camera-flip-btn").hide();
+			$w("#ic-camera-unavailable").css("display", "flex");
 		}
 
 		function showPhotoPreview(dataUrl) {
-			$w('#ic-photo-preview-large').attr('src', dataUrl).show();
-			$w('.ic-camera-view').hide();
-			$w('#ic-camera-capture-btn, #ic-camera-rotate-btn, #ic-camera-attach-btn').hide();
-			$w('#ic-camera-flip-btn').css('display', 'none');
-			$w('#ic-camera-retake-btn, #ic-camera-save-btn').show();
+			$w("#ic-photo-preview-large").attr("src", dataUrl).show();
+			$w(".ic-camera-view").hide();
+			$w("#ic-camera-capture-btn, #ic-camera-rotate-btn, #ic-camera-attach-btn").hide();
+			$w("#ic-camera-flip-btn").css("display", "none");
+			$w("#ic-camera-retake-btn, #ic-camera-save-btn").show();
 		}
 
 		// Shrinks a chosen photo to at most 1600 px on its long side, as JPEG, to stay under the upload limit.
 		function readPhotoFile(file) {
 			return new Promise(function(resolve, reject) {
-				var url = URL.createObjectURL(file);
-				var img = new Image();
+				const url = URL.createObjectURL(file);
+				const img = new Image();
 				img.onload = function() {
-					var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
-					var canvas = document.createElement('canvas');
+					const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+					const canvas = document.createElement("canvas");
 					canvas.width = Math.round(img.naturalWidth * scale);
 					canvas.height = Math.round(img.naturalHeight * scale);
-					canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+					canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
 					URL.revokeObjectURL(url);
-					resolve(canvas.toDataURL('image/jpeg', 0.85));
+					resolve(canvas.toDataURL("image/jpeg", 0.85));
 				};
 				img.onerror = function() {
 					URL.revokeObjectURL(url);
@@ -1021,13 +1040,13 @@ function init_interview_console(wrapper, page) {
 			if (state.locked) return locked_alert();
 			$w('#ic-camera-modal').css('display', 'flex');
 			$w('#ic-photo-preview-large').hide();
-			$w('#ic-camera-unavailable').hide();
-			$w('.ic-camera-view, #ic-video-stream, #ic-camera-attach-btn').show();
+			$w("#ic-camera-unavailable").hide();
+			$w(".ic-camera-view, #ic-video-stream, #ic-camera-attach-btn").show();
 			$w('#ic-camera-capture-btn').show();
 			$w('#ic-camera-retake-btn').hide();
 			$w('#ic-camera-save-btn').hide();
 			$w('#ic-camera-flip-btn').hide();
-			$w('#ic-camera-rotate-btn').show();
+			$w("#ic-camera-rotate-btn").show();
 			applyRotation();
 
 			// Prefer the back camera so the interviewer can photograph the candidate
@@ -1035,12 +1054,12 @@ function init_interview_console(wrapper, page) {
 			startCamera({ facingMode: { ideal: "environment" } }).catch(showCameraError);
 		});
 
-		$w('#ic-camera-attach-btn').off('click').on('click', function() {
-			$w('#ic-photo-file').val('').trigger('click');
+		$w("#ic-camera-attach-btn").off("click").on("click", function() {
+			$w("#ic-photo-file").val("").trigger("click");
 		});
 
-		$w('#ic-photo-file').off('change').on('change', function() {
-			var file = this.files && this.files[0];
+		$w("#ic-photo-file").off("change").on("change", function() {
+			const file = this.files && this.files[0];
 			if (!file) return;
 			readPhotoFile(file)
 				.then(showPhotoPreview)
@@ -1049,13 +1068,13 @@ function init_interview_console(wrapper, page) {
 				});
 		});
 
-		$w('#ic-camera-rotate-btn').off('click').on('click', function() {
+		$w("#ic-camera-rotate-btn").off("click").on("click", function() {
 			camera_rotation = (camera_rotation + 90) % 360;
 			localStorage.setItem("ic_camera_rotation", camera_rotation);
 			applyRotation();
 		});
 
-		$(window).off('resize.ic_camera').on('resize.ic_camera', applyRotation);
+		$(window).off("resize.ic_camera").on("resize.ic_camera", applyRotation);
 
 		$w('#ic-camera-flip-btn').off('click').on('click', function() {
 			if (camera_switching) return;
@@ -1072,24 +1091,24 @@ function init_interview_console(wrapper, page) {
 		$w('#ic-camera-capture-btn').off('click').on('click', function() {
 			var video = document.getElementById('ic-video-stream');
 			var canvas = document.getElementById('ic-video-canvas');
-			var sideways = camera_rotation % 180 !== 0;
+			const sideways = camera_rotation % 180 !== 0;
 			canvas.width = sideways ? video.videoHeight : video.videoWidth;
 			canvas.height = sideways ? video.videoWidth : video.videoHeight;
-			var ctx = canvas.getContext('2d');
+			const ctx = canvas.getContext("2d");
 			ctx.translate(canvas.width / 2, canvas.height / 2);
 			ctx.rotate(camera_rotation * Math.PI / 180);
 			ctx.drawImage(video, -video.videoWidth / 2, -video.videoHeight / 2, video.videoWidth, video.videoHeight);
 			
-			showPhotoPreview(canvas.toDataURL('image/jpeg', 0.85));
+			showPhotoPreview(canvas.toDataURL("image/jpeg", 0.85));
 		});
 		
 		$w('#ic-camera-retake-btn').off('click').on('click', function() {
 			$w('#ic-photo-preview-large').hide();
-			$w('.ic-camera-view, #ic-camera-attach-btn').show();
+			$w(".ic-camera-view, #ic-camera-attach-btn").show();
 			$w('#ic-camera-retake-btn').hide();
 			$w('#ic-camera-save-btn').hide();
 			if (stream) {
-				$w('#ic-camera-capture-btn, #ic-camera-rotate-btn').show();
+				$w("#ic-camera-capture-btn, #ic-camera-rotate-btn").show();
 				applyRotation();
 				updateFlipButton();
 			}
@@ -1131,7 +1150,7 @@ function init_interview_console(wrapper, page) {
 			}
 			if (still_loading()) return;
 			if (state.locked) return locked_alert();
-			var app = state.selected_applicant;
+			const app = state.selected_applicant;
 			update_status("Rejected").then(function () {
 				if (state.selected_applicant === app) set_action_buttons("Rejected", false);
 			});
@@ -1143,7 +1162,7 @@ function init_interview_console(wrapper, page) {
 			}
 			if (still_loading()) return;
 			if (state.locked) return locked_alert();
-			var app = state.selected_applicant;
+			const app = state.selected_applicant;
 			update_status("Hold").then(function () {
 				if (state.selected_applicant === app) set_action_buttons("Hold", false);
 			});
@@ -1156,8 +1175,8 @@ function init_interview_console(wrapper, page) {
 
 			if (still_loading()) return;
 			if (state.locked) return locked_alert();
-			var app = state.selected_applicant;
-			var missing = decision_blocker();
+			const app = state.selected_applicant;
+			const missing = decision_blocker();
 			if (missing) {
 				frappe.msgprint({ title: __("Not ready to accept"), message: missing, indicator: "orange" });
 				show_first_unrated();
@@ -1206,7 +1225,8 @@ function init_interview_console(wrapper, page) {
 		if (!state.interview_round || !state.matrix.length) {
 			return __("Choose an interview round with the + button and rate the candidate first.");
 		}
-		var unrated = state.matrix.filter(function (q, i) { return !(state.scores[i] > 0); });
+		if (state.rated_by_others && !state.scores.some((score) => score > 0)) return "";
+		const unrated = state.matrix.filter(function (q, i) { return !(state.scores[i] > 0); });
 		if (unrated.length) {
 			return __("Rate every question first. Still unrated: {0}", [unrated.map(function (q) { return esc(q.question); }).join(", ")]);
 		}
@@ -1247,13 +1267,13 @@ function init_interview_console(wrapper, page) {
 
 		var status = state.selected_applicant.status;
 		show_score(percentage);
-		$w('#ic-score-pill').css({ 'background': '#e0f2fe', 'color': '#0369a1' });
+		$w("#ic-score-pill").css({ "background": "#e0f2fe", "color": "#0369a1" });
 		if (percentage > 0 && status === "Open") status = "Replied";
 
 		if (saveTimeoutId !== null) clearTimeout(saveTimeoutId);
 		
 		pendingSaveFn = function() {
-			return prepare_save(percentage, status);
+			return prepare_save(status, false);
 		};
 
 		saveTimeoutId = setTimeout(flush_pending_save, delay_ms || SAVE_DEBOUNCE_MS);
@@ -1285,7 +1305,7 @@ function init_interview_console(wrapper, page) {
 		var $btn = $w('#' + active_id);
 		$btn.addClass('active-state disabled');
 		// Change text to past tense
-		var labels = { 'ic-reject-btn': 'Rejected', 'ic-hold-btn': 'On Hold', 'ic-save-btn': 'Accepted' };
+		const labels = { "ic-reject-btn": __("Rejected"), "ic-hold-btn": __("On Hold"), "ic-save-btn": __("Accepted") };
 		if (labels[active_id]) {
 			$btn.find('.btn-text').text(labels[active_id]);
 		}
@@ -1295,54 +1315,44 @@ function init_interview_console(wrapper, page) {
 		// Re-enable all buttons and restore original text
 		$w('#ic-reject-btn, #ic-hold-btn, #ic-save-btn')
 			.removeClass('disabled active-state');
-		$w('#ic-reject-btn .btn-text').text('Reject');
-		$w('#ic-hold-btn .btn-text').text('Hold');
-		$w('#ic-save-btn .btn-text').text('Accept');
+		$w("#ic-reject-btn .btn-text").text(__("Reject"));
+		$w("#ic-hold-btn .btn-text").text(__("Hold"));
+		$w("#ic-save-btn .btn-text").text(__("Accept"));
 	}
 	// Captures the applicant, round and scores on screen now and returns the function that saves them.
-	function prepare_save(score, status) {
-		// Build per-question scores detail for Interview summary
-		var scores_detail = [];
-		if (state.matrix && state.scores) {
-			for (var i = 0; i < state.matrix.length; i++) {
-				scores_detail.push({
-					question: state.matrix[i].question,
-					category: state.matrix[i].category || "General",
-					score: state.scores[i] || 0,
-					weight: state.matrix[i].weight || 0
-				});
-			}
-		}
-		var app = state.selected_applicant;
-		var args = {
+	function prepare_save(status, is_decision) {
+		const app = state.selected_applicant;
+		const scores_detail = state.matrix.map((q, i) => ({ question: q.question, score: state.scores[i] || 0 }));
+		const args = {
 			applicant: app.name,
-			score: score,
-			remarks: $w('#ic-remarks').val(),
+			remarks: $w("#ic-remarks").val(),
 			status: status,
 			scores_detail: JSON.stringify(scores_detail),
 			interview_round: state.interview_round || "",
-			height: $w('#ic-height').val() || "",
-			photo_data: app.photo_data_url || ""
+			height: $w("#ic-height").val() || "",
+			is_decision: is_decision ? 1 : 0
 		};
-		// Nothing changed since the last successful save, so the feedback is not rebuilt again
-		var payload = JSON.stringify(args);
+		const payload = JSON.stringify(args);
+		// The photo belongs to this save only, so a save queued behind it does not upload it again
+		const photo_data = app.photo_data_url || "";
+		app.photo_data_url = "";
 
-		return () => new Promise(function (resolve, reject) {
-			if (payload === state.last_saved_payload) return resolve();
+		return () => new Promise((resolve, reject) => {
+			if (!photo_data && payload === state.last_saved_payload) return resolve();
 			frappe.call({
 				method: "one_fm.one_fm.page.interview_console.interview_console.save_interview_data",
-				args: args,
-				callback: function (r) {
+				args: { ...args, photo_data: photo_data },
+				callback: (r) => {
 					state.last_saved_payload = payload;
-					app.photo_data_url = "";
 					if (r.message && r.message.score !== undefined) {
 						app.interview_score = r.message.score;
-						$w('.ic-item[data-name="' + app.name + '"] .ic-item-right span:last').text(r.message.score);
+						$w(`.ic-item[data-name="${app.name}"] .ic-item-right span:last`).text(r.message.score);
 					}
 					if (state.selected_applicant === app) refresh_counts(app.name);
 					resolve(r);
 				},
-				error: function (err) {
+				error: (err) => {
+					app.photo_data_url = app.photo_data_url || photo_data;
 					reject(err || new Error("save failed"));
 				}
 			});
@@ -1355,9 +1365,9 @@ function init_interview_console(wrapper, page) {
 			args: { applicant: applicant_name },
 			callback: function (r) {
 				if (!state.selected_applicant || state.selected_applicant.name !== applicant_name || !r.message) return;
-				if (r.message.interview_count !== undefined) $w('#ic-feedback-count').text(r.message.interview_count);
-				if (r.message.photo_count !== undefined) $w('#ic-photo-count').text(r.message.photo_count);
-				$w('#ic-job-offers-count').text(r.message.job_offers || 0);
+				if (r.message.interview_count !== undefined) $w("#ic-feedback-count").text(r.message.interview_count);
+				if (r.message.photo_count !== undefined) $w("#ic-photo-count").text(r.message.photo_count);
+				$w("#ic-job-offers-count").text(r.message.job_offers || 0);
 			}
 		});
 	}
@@ -1365,31 +1375,31 @@ function init_interview_console(wrapper, page) {
 	// Saves a decision and resolves only once the server has accepted it.
 	function update_status(status) {
 		if (!state.selected_applicant) return Promise.reject(new Error("no applicant"));
-		var app = state.selected_applicant;
+		const app = state.selected_applicant;
 
 		// Cancel any pending debounced save to prevent it from overwriting this hard save in the future
 		cancel_pending_save();
 
-		var score = parseInt($w('#ic-score-pill').text()) || 0;
-		var previous_status = app.status;
+		const score = parseInt($w("#ic-score-pill").text()) || 0;
+		const previous_status = app.status;
 		app.status = status;
-		var save = prepare_save(score, status);
+		const save = prepare_save(status, true);
 
 		return new Promise(function (resolve) {
 			run_serialized_save(function () {
 				return save().then(function () {
-					var display_status = status;
+					let display_status = status;
 					if (["Accepted", "Shortlisted", "Rejected", "Hold"].indexOf(status) === -1) {
 						display_status = (score > 0) ? "Scored" : "Not Scored";
 					}
-					var status_class = "status-not-scored";
+					let status_class = "status-not-scored";
 					if (display_status === "Scored") status_class = "status-scored";
 					if (display_status === "Rejected") status_class = "status-rejected";
 					if (display_status === "Hold") status_class = "status-hold";
 					if (display_status === "Accepted" || display_status === "Shortlisted") status_class = "status-accepted";
 
 					$w('.ic-item[data-name="' + app.name + '"] .ic-status-pill').text(display_status)
-						.removeClass('status-scored status-rejected status-hold status-accepted status-not-scored')
+						.removeClass("status-scored status-rejected status-hold status-accepted status-not-scored")
 						.addClass(status_class);
 					frappe.show_alert({ message: __("Status updated to {0}", [status]), indicator: (status === "Rejected" ? "red" : (status === "Hold" ? "orange" : "green")) });
 					resolve();
