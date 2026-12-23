@@ -6,7 +6,7 @@ def execute():
 	frappe.delete_doc("Workflow", "Timesheet", ignore_missing=True, ignore_permissions=True)
 	rules = frappe.get_all("Assignment Rule", filters={"document_type": "Timesheet"}, pluck="name")
 	if rules:
-		# A ToDo still linked to a deleted rule fails link validation, so it could never be closed.
+		# Unlink the rules from their ToDos before deleting the rules.
 		todo = DocType("ToDo")
 		frappe.qb.update(todo).set(todo.assignment_rule, None).where(todo.assignment_rule.isin(rules)).run()
 		for rule in rules:
