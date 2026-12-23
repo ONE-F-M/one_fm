@@ -4,9 +4,11 @@
 
 import json
 import re
+from html import unescape
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import strip_html
 
 from one_fm.tests.utils import make_employee
 
@@ -20,13 +22,7 @@ def _definition():
 def _text(html):
 	"""The letter as a reader sees it."""
 	html = re.sub(r"<style.*?</style>", "", html, flags=re.S)
-	html = (
-		html.replace("&ldquo;", "\u201c")
-		.replace("&rdquo;", "\u201d")
-		.replace("&laquo;", "\u00ab")
-		.replace("&raquo;", "\u00bb")
-	)
-	return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).replace("&amp;", "&").strip()
+	return re.sub(r"\s+", " ", unescape(strip_html(html))).strip()
 
 
 class TestTerminationNotice(FrappeTestCase):
