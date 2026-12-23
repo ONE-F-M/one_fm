@@ -1,7 +1,8 @@
 import frappe
 import pyotp
 from frappe.utils import getdate
-from frappe.twofactor import get_otpsecret_for_, process_2fa_for_sms, confirm_otp_token,get_email_subject_for_2fa,get_email_body_for_2fa
+from frappe.twofactor import get_otpsecret_for_, confirm_otp_token,get_email_subject_for_2fa,get_email_body_for_2fa
+from one_fm.sms_utils import process_2fa_for_sms
 from frappe.integrations.oauth2 import get_token
 from frappe.core.doctype.user.user import generate_keys
 from frappe.utils.background_jobs import enqueue

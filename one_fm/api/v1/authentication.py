@@ -1,7 +1,8 @@
 import frappe
 import pyotp
 from frappe.utils import getdate, cstr, strip_html, cint, get_datetime
-from frappe.twofactor import get_otpsecret_for_, process_2fa_for_sms, confirm_otp_token, get_email_subject_for_2fa,get_email_body_for_2fa, ExpiredLoginException
+from frappe.twofactor import get_otpsecret_for_, confirm_otp_token, get_email_subject_for_2fa,get_email_body_for_2fa, ExpiredLoginException
+from one_fm.sms_utils import process_2fa_for_sms
 from frappe.integrations.oauth2 import get_token
 from frappe.core.doctype.user.user import generate_keys, test_password_strength
 from frappe.utils.background_jobs import enqueue
@@ -209,6 +210,11 @@ def forgot_password(employee_id: str = None, otp_source: str = None, is_new: int
 		
 		if formatted_otp_source == "sms":
 			verification_obj = process_2fa_for_sms(employee_user_id, token, otp_secret)
+			if not verification_obj["token_delivery"]:
+				frappe.cache.delete(window_key)
+				return response(_("SMS Not Sent"), 503, None,
+					_("We could not send the code by SMS. Please choose Email or WhatsApp, or contact the IT Helpdesk."),
+					"SMS_NOT_SENT")
 			
 		elif formatted_otp_source == "email":
 			verification_obj = process_2fa_for_email(employee_user_id, token, otp_secret)
@@ -712,6 +718,10 @@ def get_otp(employee_user_id: str=None, otp_source: str=None):
 
 	if otp_source.lower() == "sms":
 		verification_obj = process_2fa_for_sms(employee_user_id, token, otp_secret)
+		if not verification_obj["token_delivery"]:
+			return response(_("SMS Not Sent"), 503, None,
+				_("We could not send the code by SMS. Please choose Email or WhatsApp, or contact the IT Helpdesk."),
+				"SMS_NOT_SENT")
 			
 	elif otp_source.lower() == "email":
 		verification_obj = process_2fa_for_email(employee_user_id, token, otp_secret)

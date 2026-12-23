@@ -108,6 +108,19 @@ class TestForgotPasswordLimit(FrappeTestCase):
 		self.assertEqual(self.token_count("TEST-FP-001"), 1)
 		self.assertEqual(self.token_count("TEST-FP-002"), 1)
 
+	def test_failed_sms_returns_503_and_does_not_start_the_window(self):
+		self.sms.return_value = {"token_delivery": False}
+
+		forgot_password("TEST-FP-001", "sms")
+		self.assertEqual(frappe.local.response["status_code"], 503)
+		self.assertEqual(frappe.local.response["error_code"], "SMS_NOT_SENT")
+		self.assertEqual(self.token_count("TEST-FP-001"), 0)
+
+		frappe.local.response = frappe._dict()
+		forgot_password("TEST-FP-001", "sms")
+		self.assertNotEqual(frappe.local.response["status_code"], 429)
+		self.assertEqual(self.sms.call_count, 2)
+
 
 LOGIN_EMPLOYEE_ID = "TEST-LOGIN-001"
 LOGIN_USER = "test_login_one@example.com"
