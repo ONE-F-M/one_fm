@@ -10,6 +10,9 @@ const ADGA_PILL_COLORS = {
 	"Passed": "green",
 	"Failed": "red",
 	"Not Checked": "gray",
+	// Riders on Day Off or approved leave for the ride: nobody to check.
+	"Day Off": "gray",
+	"Leave": "gray",
 	"Not Started": "gray",
 	"Completed": "green",
 };

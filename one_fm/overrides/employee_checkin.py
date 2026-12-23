@@ -156,12 +156,16 @@ class EmployeeCheckinOverride(EmployeeCheckin):
 
 	def after_insert(self):
 		try:
-			frappe.db.commit()
+			from_attendance_check = self.flags.get("from_attendance_check")
+			# Punches made inside an Attendance Check approval stay in its transaction
+			if not from_attendance_check:
+				frappe.db.commit()
 			self.reload()
+			enqueue_options = {"enqueue_after_commit": True} if from_attendance_check else {}
 			# if not (self.shift_assignment and self.shift_type and self.operations_shift and self.shift_actual_start and self.shift_actual_end):
-			frappe.enqueue(after_insert_background, employee_checkin=self.name, current_shift=self.shift_assignment)
+			frappe.enqueue(after_insert_background, employee_checkin=self.name, current_shift=self.shift_assignment, **enqueue_options)
 			if self.log_type == "IN":
-				frappe.enqueue(notify_supervisor_about_late_entry, checkin=self)
+				frappe.enqueue(notify_supervisor_about_late_entry, checkin=self, **enqueue_options)
 		except Exception as e:
 			frappe.log_error(message=frappe.get_traceback(), title='Employee Checkin')
 

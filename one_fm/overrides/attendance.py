@@ -360,7 +360,9 @@ def mark_for_shift_assignment(employee, att_date, roster_type='Basic'):
     )
     if shift_assignment:
         # checkin if any open shift permission and approve
-        shift_permissions = frappe.db.get_list("Shift Permission", filters={
+        # get_all, not get_list: this is a system lookup and must find the employee's pending
+        # Shift Permission whoever triggers the marking (WI-005808 restricts get_list per user).
+        shift_permissions = frappe.get_all("Shift Permission", filters={
             'employee':employee,
             'date':att_date,
             'docstatus':0,

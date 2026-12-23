@@ -77,6 +77,7 @@ class AttendanceCheck(Document):
             "shift_assignment": self.shift_assignment,
             "source": "Attendance Check"
         })
+        checkin.flags.from_attendance_check = True
         checkin.insert(ignore_permissions=True)
 
     def get_existing_employee_checkin(self, time, log_type):

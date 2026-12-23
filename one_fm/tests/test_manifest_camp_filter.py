@@ -85,6 +85,26 @@ class TestCampFilter(FrappeTestCase):
 		self.assertEqual(_run()["counters"]["boarding"], 3)
 		self.assertEqual(_run()["counters"]["trips"], 3)
 
+	def test_counters_leave_day_off_and_leave_riders_out(self):
+		"""HD 1990277: a Day Off / Leave rider keeps a row on the manifest but is not boarding."""
+		employees = dict(FIXTURE["shipmentEmployees"])
+		employees["a_0_X_OUTBOUND"] = [
+			dict(_emp("r1", "ACC-1"), off_duty_status="Day Off"),
+			dict(_emp("r2", "ACC-1"), off_duty_status="Leave"),
+		]
+		unmarked = _run(accommodation="ACC-1", shipmentEmployees=employees, checkerState={})
+		self.assertEqual(unmarked["counters"]["boarding"], 1)
+
+	def test_a_rider_checked_in_before_the_label_appeared_still_counts(self):
+		employees = dict(FIXTURE["shipmentEmployees"])
+		employees["a_0_X_OUTBOUND"] = [
+			dict(_emp("r1", "ACC-1"), off_duty_status="Day Off"),
+			dict(_emp("r2", "ACC-1"), off_duty_status="Leave"),
+		]
+		state = {"r1": {"attendance": "Present"}}
+		counters = _run(accommodation="ACC-1", shipmentEmployees=employees, checkerState=state)["counters"]
+		self.assertEqual(counters["boarding"], 2)
+
 	def test_counters_follow_checker_state(self):
 		state = {"r1": {"attendance": "Absent"}}
 		counters = _run(accommodation="ACC-1", checkerState=state)["counters"]

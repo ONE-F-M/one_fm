@@ -31,6 +31,7 @@ function extract(name) {
 }
 
 const window = { checkerState: {} };
+eval(extract("offDutyStatus"));
 eval(extract("uncheckedRowIds"));
 eval(extract("bulkPresentBtnHtml"));
 

@@ -748,7 +748,9 @@ def set_employee_name(doc, method):
 	method: validate
 	This method for getting the arabic full name and fetching children details from job applicant to employee record
 	"""
-	doc.employee_name_in_arabic = ' '.join(filter(lambda x: x, [doc.one_fm_first_name_in_arabic, doc.one_fm_second_name_in_arabic,doc.one_fm_third_name_in_arabic,doc.one_fm_fourth_name_in_arabic,doc.one_fm_last_name_in_arabic]))
+	# doc.get() so a name part whose Custom Field is not on this site yet is skipped instead of raising AttributeError
+	arabic_name_fields = ['one_fm_first_name_in_arabic', 'one_fm_second_name_in_arabic', 'one_fm_third_name_in_arabic', 'one_fm_fourth_name_in_arabic', 'one_fm_last_name_in_arabic']
+	doc.employee_name_in_arabic = ' '.join(filter(lambda x: x, [doc.get(field) for field in arabic_name_fields]))
 	if doc.employment_type == "Full-time":
 		doc.is_in_kuwait = 1
 	if doc.job_applicant:
