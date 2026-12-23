@@ -108,7 +108,8 @@ def set_missing_values(source, target):
     target.run_method("set_missing_values")
     target.run_method("calculate_taxes_and_totals")
     target.run_method("set_use_serial_batch_fields")
-    target.save()
+    # Return the receipt unsaved, as ERPNext does: the receiver picks batches on the form,
+    # and saving here ran validate_item_batch before a batch could be chosen.
     
 
 
