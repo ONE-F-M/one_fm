@@ -15,7 +15,6 @@ from one_fm.utils import (
 )
 from one_fm.utils import get_current_shift, cancel_assignment
 from one_fm.processor import sendemail
-from one_fm.operations.doctype.employee_schedule.employee_schedule import worked_shift_sql
 from one_fm.api.api import push_notification_for_checkin, push_notification_rest_api_for_checkin
 
 class DeltaTemplate(Template):
