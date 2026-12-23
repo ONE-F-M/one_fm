@@ -119,7 +119,7 @@ class AttendanceOverride(Attendance):
             "start_date": self.attendance_date,
             "roster_type": self.roster_type or "Basic",
             "docstatus": 1
-        })
+        }, order_by=None)
         if not shift_assignment:
             return
         values = frappe.db.get_value("Shift Assignment", shift_assignment, list(RELIEF_FLAG_FIELDS), as_dict=True) or {}
@@ -145,7 +145,7 @@ class AttendanceOverride(Attendance):
                 'status':'Active',
                 'roster_type':'Basic',
                 'docstatus':1
-            }, ['*'], as_dict=1)
+            }, ['*'], as_dict=1, order_by=None)
             if shift_assignment:
                 self.shift_assignment = shift_assignment.name
                 self.shift = shift_assignment.shift_type

@@ -466,6 +466,9 @@ doc_events = {
 		"on_update": "one_fm.one_fm.payroll_utils.on_update_employee_incentive",
 		"on_update_after_submit": "one_fm.one_fm.payroll_utils.on_update_after_submit_employee_incentive",
 	},
+	# "Payroll Entry": {
+	# 	"on_submit": "one_fm.api.doc_methods.payroll_entry.export_payroll",
+	# },
 	"Expense Claim": {
 		"on_submit": "one_fm.api.doc_methods.expense_claim.on_submit",
 	},
@@ -672,6 +675,8 @@ scheduler_events = {
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_day_process_task',
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_last_day_process_task',
 		'one_fm.fleet_management.vehicle_branding_expiry.notify_vehicle_branding_expiry',
+		# Yesterday's relay-drop emails, recovered vs still failed.
+		'one_fm.events.email_queue.report_relay_dropped_emails',
 	],
 	"hourly": [
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",
@@ -680,7 +685,8 @@ scheduler_events = {
 		"one_fm.api.tasks.validate_shift_assignment",
 		# Email rejected candidates once 48 hours have passed since their rejection.
 		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
-		"one_fm.operations.store_reviewer.fill_store_reviewer_shifts",
+		# WI-005234: requeue emails lost to a dropped SMTP relay connection.
+		"one_fm.events.email_queue.requeue_relay_dropped_emails",
 	],
 	"monthly": [
 		"one_fm.accommodation.utils.execute_monthly",
@@ -688,8 +694,7 @@ scheduler_events = {
 
 	],
 
-	# "15 12 * * *" below is a duplicate key that predates this line; merging it changes which jobs run, so it is fixed on its own.
-	"cron": {  # nosemgrep: frappe-semgrep-rules.rules.frappe-same-key-assigned-twice
+	"cron": {
 		"40 5 * * 0,1,2,3,4":[#run durring working days only “At 05:40 on Sunday, Monday, Tuesday, Wednesday, and Thursday.”
 			'one_fm.grd.doctype.work_permit.work_permit.system_remind_renewal_operator_to_apply',#wp
 			'one_fm.grd.doctype.work_permit.work_permit.system_remind_transfer_operator_to_apply',
@@ -718,6 +723,9 @@ scheduler_events = {
 		"45 10 * * *": [
 			'one_fm.utils.send_travel_agent_email'
 		],
+		"0 3 * * *": [ # WI-005236: 03:00, after the leave resumption job; clears rosters of Not Returned from Leave employees
+			'one_fm.overrides.employee.enqueue_clear_roster_for_non_returned_employees'
+		],
 		"15 6 * * *": [# Runs everyday at 6:15 am.
 			'one_fm.utils.send_gp_letter_attachment_reminder2',
 			'one_fm.utils.send_gp_letter_attachment_no_response',
@@ -734,6 +742,14 @@ scheduler_events = {
 		# "one_fm.one_fm.grd" doesnt find the module, only "one_fm.grd"
 		"30 12 * * *": [
             "one_fm.overrides.job_applicant.notify_hr_manager_about_local_transfer"
+		],
+		"00 01 24 * *": [
+			'one_fm.api.tasks.generate_site_allowance',
+			'one_fm.api.tasks.generate_ot_additional_salary',
+			'one_fm.api.tasks.generate_sick_leave_deduction'
+		],
+		"00 02 24 * *": [
+			'one_fm.api.tasks.generate_payroll'
 		],
 		"05 23 1-31 * *": [ #“At 23:05 on every day-of-month from 1 through 31.”
 			'one_fm.tasks.one_fm.daily.roster_projection_view_task',
@@ -873,16 +889,26 @@ override_doctype_dashboards = {
 required_apps = ['frappe', 'erpnext']
 
 # jinja env
+#
+# Only the "jinja" hook is loaded into the template environment.
+# frappe.utils.jinja.get_jinja_hooks() reads frappe.get_hooks("jinja") and nothing
+# else, so the "jenv" block further down has not been loaded since v13 and is kept
+# only as a record of intent. Register template helpers here, not there.
+#
+# A module entry exports every function in that module under its own __name__; a
+# function entry exports just that function. Aliases are not honoured either way.
 jinja = {
 		"methods": [
-			"one_fm.jinja.print_format.methods"
+			"one_fm.jinja.print_format.methods",
+			# The Employee ID QR helper, so print formats and the digital ID card can
+			# build a QR ad hoc instead of relying on the stored image link.
+			"one_fm.qr_code_generator.get_qr_code",
 		]
 		}
 
 jenv = {
     "methods": [
         "pf:one_fm.jinja.print_format.methods.pf",
-        "get_qrcode:one_fm.qr_code_generator.get_qrcode",
         # WI-001700: the Attendance Report print format is a per-employee day grid
         # grouped by Sale Item, which cannot be built from the document's child tables.
         "pow_attendance_report:one_fm.jinja.print_format.methods.pow_attendance_report",
