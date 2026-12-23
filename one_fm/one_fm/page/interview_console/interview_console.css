@@ -513,6 +513,18 @@ body[data-route="interview_console"] .ic-other-feedback summary { cursor: pointe
 body[data-route="interview_console"] .ic-other-feedback p { margin: 6px 0; }
 body[data-route="interview_console"] .ic-other-feedback ul { margin: 6px 0 0 0; padding-left: 18px; columns: 220px; }
 
+/* Failed saves keep their message and button until they are saved. */
+body[data-route="interview_console"] .ic-save-status { display: none; align-items: center; gap: 6px; flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; color: #64748b; }
+body[data-route="interview_console"] .ic-save-status[data-status]:not([data-status=""]) { display: inline-flex; }
+body[data-route="interview_console"] .ic-save-status[data-status="saved"] { color: #15803d; }
+body[data-route="interview_console"] .ic-save-status[data-status="failed"] { color: #b91c1c; }
+/* Under the score on a laptop, so the header does not move on every rating */
+body[data-route="interview_console"] .ic-score-field { position: relative; }
+body[data-route="interview_console"] .ic-score-field .ic-save-status:not([data-status="failed"]) { position: absolute; top: 100%; right: 0; width: 115px; justify-content: center; font-size: 11px; line-height: 14px; }
+body[data-route="interview_console"] .ic-save-text { overflow: hidden; max-width: 200px; text-overflow: ellipsis; }
+body[data-route="interview_console"] .ic-save-retry { display: none; padding: 6px 12px; border: none; border-radius: 16px; background: #b91c1c; color: #ffffff; font-size: 12px; font-weight: 600; }
+body[data-route="interview_console"] .ic-save-status[data-status="failed"] .ic-save-retry { display: block; }
+
 /* Read-only view for accepted or hired candidates and those with a job offer. */
 body[data-route="interview_console"] #ic-root.is-locked .ic-cell { cursor: not-allowed; }
 body[data-route="interview_console"] #ic-root.is-locked .ic-cell:not(.selected) { opacity: 0.55; }
@@ -564,6 +576,7 @@ body[data-route="interview_console"] .ic-compact-label { display: none; }
     body[data-route="interview_console"] .ic-topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 10px; flex: none; min-height: 52px; padding: 0 14px; background: #ffffff; border-bottom: 1px solid #e5e7eb; }
     body[data-route="interview_console"] #ic-root:not(.has-selection) .ic-topbar { display: none; }
     body[data-route="interview_console"] .ic-topbar-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; color: #1e293b; }
+    body[data-route="interview_console"] .ic-save-retry { min-height: 44px; border-radius: 22px; }
     body[data-route="interview_console"] .ic-topbar-score { font-size: 16px; font-weight: 700; color: #075985; }
     body[data-route="interview_console"] .ic-topbar-btn { min-height: 44px; padding: 0 14px; border: none; border-radius: 22px; background: #eaf5fd; color: #075985; font-size: 14px; font-weight: 600; white-space: nowrap; }
     body[data-route="interview_console"] .ic-phone-only,
@@ -645,6 +658,10 @@ body[data-route="interview_console"] .ic-compact-label { display: none; }
 @media (max-width: 600px), (max-width: 1280px) and (max-height: 500px) {
     body[data-route="interview_console"] .ic-topbar .ic-phone-only { display: block !important; }
     body[data-route="interview_console"] .ic-topbar-name { font-size: 15px; }
+    body[data-route="interview_console"] .ic-topbar { flex-wrap: wrap; row-gap: 0; }
+    body[data-route="interview_console"] .ic-topbar .ic-save-status { order: 1; }
+    body[data-route="interview_console"] .ic-topbar .ic-save-status[data-status="failed"] { flex: 1 1 100%; justify-content: space-between; padding-bottom: 6px; }
+    body[data-route="interview_console"] .ic-topbar .ic-save-status:not([data-status="failed"]) { order: 0; font-size: 11px; }
     body[data-route="interview_console"] .ic-main,
     body[data-route="interview_console"] #ic-root.has-selection .ic-main { width: 100%; }
     /* Before a candidate is chosen the list fills the screen; after that it slides in from the left. */

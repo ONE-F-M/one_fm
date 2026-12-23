@@ -58,6 +58,7 @@
         <div class="ic-topbar">
             <button id="ic-menu-btn" class="ic-topbar-btn ic-phone-only" title="{{ __("Candidates") }}" aria-label="{{ __("Candidates") }}"><i class="fa fa-bars"></i></button>
             <a id="ic-topbar-name" class="ic-topbar-name" target="_blank" title="{{ __("Open Job Applicant") }}"></a>
+            <span class="ic-save-status" aria-live="polite"><span class="ic-save-text"></span><button class="ic-save-retry">{{ __("Try again") }}</button></span>
             <span id="ic-topbar-score" class="ic-topbar-score"></span>
             <button id="ic-details-btn" class="ic-topbar-btn ic-phone-only" aria-expanded="false">{{ __("Details") }}</button>
         </div>
@@ -97,6 +98,7 @@
             <div class="ic-header-field ic-score-field" title="{{ __("Total Score") }}">
                 <i class="fa fa-star" style="color: #f59e0b; font-size: 16px; text-shadow: 0 1px 2px rgba(0,0,0,0.1)"></i>
                 <div id="ic-score-pill" class="ic-score-pill">0/100</div>
+                <span class="ic-save-status" aria-live="polite"><span class="ic-save-text"></span><button class="ic-save-retry">{{ __("Try again") }}</button></span>
             </div>
             
             <div class="ic-dashboard-link ic-photo-pill" style="margin-left: 8px; padding-left: 14px; padding-right: 8px; gap: 10px; background: #f8fafc; border-color: #e2e8f0; cursor: default;">

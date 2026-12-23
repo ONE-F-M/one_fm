@@ -77,6 +77,8 @@ function init_interview_console(wrapper, page) {
 		load_seq: 0,
 		list_seq: 0,
 		rated_by_others: false,
+		queued_saves: 0,
+		failed_saves: new Map(),
 		last_saved_payload: null,
 		search: "",
 		list_start: 0
@@ -94,14 +96,56 @@ function init_interview_console(wrapper, page) {
 
 	// Runs saves one at a time, in order. Resolves to false when the save failed.
 	function run_serialized_save(saveFn) {
+		state.queued_saves++;
 		last_save = last_save.then(saveFn).then(
-			function () { return true; },
 			function () {
+				state.queued_saves--;
+				return true;
+			},
+			function () {
+				state.queued_saves--;
 				frappe.show_alert({ message: __("The interview was not saved. Check the message and try again."), indicator: "red" }, 8);
 				return false;
 			}
 		);
 		return last_save;
+	}
+
+	function save_key(applicant_name, interview_round) {
+		return `${applicant_name}|${interview_round || ""}`;
+	}
+
+	// Failed saves stay on screen, whichever candidate is open, until they are saved.
+	function show_save_status(status) {
+		const failed = [...state.failed_saves.values()];
+		let text = { saving: __("Saving..."), saved: __("Saved") }[status] || "";
+		if (failed.length && status !== "saving") {
+			status = "failed";
+			const names = new Set(failed.map((entry) => entry.app.name));
+			const is_open = names.size === 1 && failed[0].app === state.selected_applicant;
+			text = __("Not saved: {0}", [names.size === 1 ? failed[0].app.applicant_name : __("{0} candidates", [names.size])]);
+			if (is_open) text = __("Not saved");
+		}
+		$w(".ic-save-status").attr("data-status", status || "");
+		$w(".ic-save-text").text(text);
+	}
+
+	// Saves again what failed, for one candidate or for all. What is still on screen is read again.
+	function retry_failed_saves(applicant_name) {
+		const open_key = !state.loading && state.selected_applicant && save_key(state.selected_applicant.name, state.interview_round);
+		const failed = [...state.failed_saves].filter(([, entry]) => !applicant_name || entry.app.name === applicant_name);
+		failed.forEach(([key, entry]) => {
+			if (key !== open_key) run_serialized_save(entry.save);
+			else if (entry.repeat_decision) entry.repeat_decision();
+			else run_serialized_save(prepare_save(entry.app.status, false));
+		});
+		return failed.length ? last_save : Promise.resolve(true);
+	}
+
+	function forget_failed_saves(applicant_name) {
+		[...state.failed_saves].forEach(([key, entry]) => {
+			if (entry.app.name === applicant_name) state.failed_saves.delete(key);
+		});
 	}
 
 	function cancel_pending_save() {
@@ -362,7 +406,7 @@ function init_interview_console(wrapper, page) {
 		flush_pending_save();
 		state.loading = true;
 		const seq = ++state.load_seq;
-		frappe.call({
+		retry_failed_saves(applicant_name).then(() => frappe.call({
 			method: "one_fm.one_fm.page.interview_console.interview_console.get_applicant_data",
 			args: { applicant: applicant_name, interview_round_name: round_name },
 			callback: function (r) {
@@ -386,7 +430,7 @@ function init_interview_console(wrapper, page) {
 			error: function () {
 				if (is_current_load(seq, applicant_name)) state.loading = false;
 			}
-		});
+		}));
 	}
 
 	function render_list(list) {
@@ -490,7 +534,8 @@ function init_interview_console(wrapper, page) {
 		set_action_buttons(app.status, LOCKED_STATUSES.indexOf(app.status) !== -1);
 
 		const seq = ++state.load_seq;
-		frappe.call({
+		show_save_status();
+		retry_failed_saves(app.name).then(() => frappe.call({
 			method: "one_fm.one_fm.page.interview_console.interview_console.get_applicant_data",
 			args: { applicant: app.name },
 			callback: function (r) {
@@ -571,8 +616,12 @@ function init_interview_console(wrapper, page) {
 					.addClass(status_class);
 
 				set_action_buttons(data.status, !!data.locked);
+				if (data.locked) {
+					forget_failed_saves(app.name);
+					show_save_status();
+				}
 			}
-		});
+		}));
 	}
 
 	// Ignores an applicant load that finished after the interviewer moved to another applicant.
@@ -637,7 +686,7 @@ function init_interview_console(wrapper, page) {
 				// Scores still waiting to be saved go first; the reload after the change would lose them
 				flush_pending_save().then(function (saved) {
 					if (!saved) {
-						frappe.msgprint({ title: __("ERF not changed"), message: __("The scores on screen could not be saved, so the ERF was left as it is. Fix the problem, or open the candidate again to drop the unsaved scores."), indicator: "red" });
+						frappe.msgprint({ title: __("ERF not changed"), message: __("The scores on screen could not be saved, so the ERF was left as it is. Fix the problem and press Try again."), indicator: "red" });
 						return;
 					}
 					run_serialized_save(function () { return change_erf(app, new_erf); });
@@ -806,6 +855,7 @@ function init_interview_console(wrapper, page) {
 		});
 
 		$w("#ic-change-erf-btn").off("click").on("click", show_change_erf_dialog);
+		$w(".ic-save-retry").off("click").on("click", () => retry_failed_saves());
 
 		$w('#ic-reset-btn').on('click', function () {
 			if (!state.selected_applicant || still_loading()) return;
@@ -821,6 +871,8 @@ function init_interview_console(wrapper, page) {
 						callback: function () {
 							app.status = "Open";
 							app.interview_score = 0;
+							forget_failed_saves(app.name);
+							show_save_status();
 							if (state.selected_applicant === app) {
 								apply_saved_scores([]);
 								render_other_feedback({});
@@ -1277,6 +1329,7 @@ function init_interview_console(wrapper, page) {
 		};
 
 		saveTimeoutId = setTimeout(flush_pending_save, delay_ms || SAVE_DEBOUNCE_MS);
+		show_save_status("saving");
 
 		state.selected_applicant.interview_score = percentage;
 		state.selected_applicant.status = status;
@@ -1320,7 +1373,7 @@ function init_interview_console(wrapper, page) {
 		$w("#ic-save-btn .btn-text").text(__("Accept"));
 	}
 	// Captures the applicant, round and scores on screen now and returns the function that saves them.
-	function prepare_save(status, is_decision) {
+	function prepare_save(status, is_decision, decision = {}) {
 		const app = state.selected_applicant;
 		const scores_detail = state.matrix.map((q, i) => ({ question: q.question, score: state.scores[i] || 0 }));
 		const args = {
@@ -1333,30 +1386,52 @@ function init_interview_console(wrapper, page) {
 			is_decision: is_decision ? 1 : 0
 		};
 		const payload = JSON.stringify(args);
+		const key = save_key(app.name, args.interview_round);
 		// The photo belongs to this save only, so a save queued behind it does not upload it again
 		const photo_data = app.photo_data_url || "";
 		app.photo_data_url = "";
+		show_save_status("saving");
 
-		return () => new Promise((resolve, reject) => {
-			if (!photo_data && payload === state.last_saved_payload) return resolve();
+		const save = () => new Promise((resolve, reject) => {
+			const on_saved = (r) => {
+				state.last_saved_payload = payload;
+				state.failed_saves.delete(key);
+				if (app.photo_data_url === photo_data) app.photo_data_url = "";
+				if (r && r.message && r.message.score !== undefined) {
+					app.interview_score = r.message.score;
+					$w(`.ic-item[data-name="${app.name}"] .ic-item-right span:last`).text(r.message.score);
+				}
+				if (decision.on_saved) decision.on_saved();
+				show_save_status(state.queued_saves > 1 || pendingSaveFn ? "saving" : "saved");
+				resolve(r);
+			};
+			if (!photo_data && payload === state.last_saved_payload) return on_saved();
+
+			let is_done = false;
+			const on_failed = () => {
+				if (is_done) return;
+				is_done = true;
+				app.photo_data_url = app.photo_data_url || photo_data;
+				if (decision.on_failed) decision.on_failed();
+				// The server may have saved before the reply was lost, so nothing counts as saved
+				state.last_saved_payload = null;
+				state.failed_saves.set(key, { app, save, repeat_decision: decision.repeat });
+				show_save_status("failed");
+				reject(new Error("save failed"));
+			};
+			show_save_status("saving");
+			// Frappe skips the error callback when the session has ended or the browser is offline
 			frappe.call({
 				method: "one_fm.one_fm.page.interview_console.interview_console.save_interview_data",
 				args: { ...args, photo_data: photo_data },
 				callback: (r) => {
-					state.last_saved_payload = payload;
-					if (r.message && r.message.score !== undefined) {
-						app.interview_score = r.message.score;
-						$w(`.ic-item[data-name="${app.name}"] .ic-item-right span:last`).text(r.message.score);
-					}
+					is_done = true;
+					on_saved(r);
 					if (state.selected_applicant === app) refresh_counts(app.name);
-					resolve(r);
-				},
-				error: (err) => {
-					app.photo_data_url = app.photo_data_url || photo_data;
-					reject(err || new Error("save failed"));
 				}
-			});
+			}).then(on_failed, on_failed);
 		});
+		return save;
 	}
 
 	function refresh_counts(applicant_name) {
@@ -1377,38 +1452,33 @@ function init_interview_console(wrapper, page) {
 		if (!state.selected_applicant) return Promise.reject(new Error("no applicant"));
 		const app = state.selected_applicant;
 
-		// Cancel any pending debounced save to prevent it from overwriting this hard save in the future
-		cancel_pending_save();
-
-		const score = parseInt($w("#ic-score-pill").text()) || 0;
-		const previous_status = app.status;
-		app.status = status;
-		const save = prepare_save(status, true);
-
-		return new Promise(function (resolve) {
-			run_serialized_save(function () {
-				return save().then(function () {
-					let display_status = status;
-					if (["Accepted", "Shortlisted", "Rejected", "Hold"].indexOf(status) === -1) {
-						display_status = (score > 0) ? "Scored" : "Not Scored";
+		return new Promise((resolve) => {
+			const decide = () => {
+				// Cancel any pending debounced save to prevent it from overwriting this hard save in the future
+				cancel_pending_save();
+				const previous_status = app.status;
+				app.status = status;
+				run_serialized_save(prepare_save(status, true, {
+					repeat: decide,
+					on_failed: () => { app.status = previous_status; },
+					on_saved: () => {
+						app.status = status;
+						show_decision(app, status);
+						resolve();
 					}
-					let status_class = "status-not-scored";
-					if (display_status === "Scored") status_class = "status-scored";
-					if (display_status === "Rejected") status_class = "status-rejected";
-					if (display_status === "Hold") status_class = "status-hold";
-					if (display_status === "Accepted" || display_status === "Shortlisted") status_class = "status-accepted";
-
-					$w('.ic-item[data-name="' + app.name + '"] .ic-status-pill').text(display_status)
-						.removeClass("status-scored status-rejected status-hold status-accepted status-not-scored")
-						.addClass(status_class);
-					frappe.show_alert({ message: __("Status updated to {0}", [status]), indicator: (status === "Rejected" ? "red" : (status === "Hold" ? "orange" : "green")) });
-					resolve();
-				}, function (err) {
-					app.status = previous_status;
-					throw err;
-				});
-			});
+				}));
+			};
+			decide();
 		});
+	}
+
+	function show_decision(app, status) {
+		const status_class = { Rejected: "status-rejected", Hold: "status-hold" }[status] || "status-accepted";
+		const indicator = { Rejected: "red", Hold: "orange" }[status] || "green";
+		$w(`.ic-item[data-name="${app.name}"] .ic-status-pill`).text(status)
+			.removeClass("status-scored status-rejected status-hold status-accepted status-not-scored")
+			.addClass(status_class);
+		frappe.show_alert({ message: __("Status updated to {0}", [status]), indicator: indicator });
 	}
 
 	init();
