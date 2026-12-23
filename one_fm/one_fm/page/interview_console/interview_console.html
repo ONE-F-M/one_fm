@@ -52,7 +52,15 @@
         <div id="ic-list" class="ic-list"></div>
     </div>
 
+    <div id="ic-drawer-shade" class="ic-drawer-shade"></div>
+
     <div class="ic-main">
+        <div class="ic-topbar">
+            <button id="ic-menu-btn" class="ic-topbar-btn ic-phone-only" title="Candidates" aria-label="Candidates"><i class="fa fa-bars"></i></button>
+            <a id="ic-topbar-name" class="ic-topbar-name" target="_blank" title="Open Job Applicant"></a>
+            <span id="ic-topbar-score" class="ic-topbar-score"></span>
+            <button id="ic-details-btn" class="ic-topbar-btn ic-phone-only" aria-expanded="false">Details</button>
+        </div>
         <div class="ic-header">
             <div class="ic-header-left">
                 <div id="ic-feedbacks-pill" class="ic-dashboard-link" title="View Interviews" style="margin-left: 0; padding-right: 6px; cursor: default;">
@@ -77,13 +85,16 @@
             
             <div class="ic-header-field" style="display: flex; align-items: center; gap: 6px; margin-left: 12px;" title="Age">
                 <i class="fa fa-calendar" style="color: #334155; font-size: 16px;"></i>
+                <span class="ic-compact-label">Age</span>
                 <div id="ic-age" class="ic-header-value-box">-</div>
             </div>
-            <div class="ic-header-field" style="display: flex; align-items: center; gap: 6px; margin-left: 4px;" title="Height (cm)">
+            <div class="ic-header-field ic-height-field" style="display: flex; align-items: center; gap: 6px; margin-left: 4px;" title="Height (cm)">
                 <i class="fa fa-male" style="color: #334155; font-size: 19px;"></i>
+                <span class="ic-compact-label">Height</span>
                 <input type="number" id="ic-height" class="ic-header-value-box" style="width:70px;text-align:center;border:1px solid #e2e8f0;outline:none;" placeholder="cm" min="100" max="250" step="1">
+                <span class="ic-compact-label">cm</span>
             </div>
-            <div class="ic-header-field" style="display: flex; align-items: center; gap: 6px; margin-left: 8px;" title="Total Score">
+            <div class="ic-header-field ic-score-field" style="display: flex; align-items: center; gap: 6px; margin-left: 8px;" title="Total Score">
                 <i class="fa fa-star" style="color: #f59e0b; font-size: 16px; text-shadow: 0 1px 2px rgba(0,0,0,0.1)"></i>
                 <div id="ic-score-pill" class="ic-score-pill">0/100</div>
             </div>
@@ -91,6 +102,7 @@
             <div class="ic-dashboard-link ic-photo-pill" style="margin-left: 8px; padding-left: 14px; padding-right: 8px; gap: 10px; background: #f8fafc; border-color: #e2e8f0; cursor: default;">
                 <div id="ic-camera-btn" style="cursor: pointer; display: flex; align-items: center; justify-content: center; height: 100%;" title="Take Candidate Photo">
                     <i class="fa fa-camera" style="font-size: 16px; color: #475569;"></i>
+                    <span class="ic-compact-label">Photo</span>
                 </div>
                 <div id="ic-photo-count-btn" style="cursor: pointer; display: flex; align-items: center; height: 100%;" title="View Photos">
                     <span class="count-circle" id="ic-photo-count">0</span>
@@ -98,7 +110,7 @@
             </div>
 
             <div class="ic-header-field" style="display: flex; align-items: center; margin-left: 8px;" title="Reset Console">
-                <div id="ic-reset-btn" class="ic-clear-btn" title="Reset">↻</div>
+                <div id="ic-reset-btn" class="ic-clear-btn" title="Reset"><span class="ic-reset-icon">↻</span><span class="ic-compact-label">Reset</span></div>
             </div>
 
             <button id="ic-change-erf-btn" class="ic-dashboard-link ic-change-erf-btn" title="Change ERF">
@@ -106,24 +118,25 @@
                 <span class="link-text">Change ERF</span>
             </button>
             
-            <div class="ic-actions-right">
-                <button id="ic-reject-btn" class="ic-btn-circular btn-reject" title="Reject Candidate">
-                    <i class="fa fa-user-times"></i>
-                    <span class="btn-text">Reject</span>
-                </button>
-                <button id="ic-hold-btn" class="ic-btn-circular btn-hold" title="Hold Candidate">
-                    <i class="fa fa-clock-o"></i>
-                    <span class="btn-text">Hold</span>
-                </button>
-                <button id="ic-save-btn" class="ic-btn-circular btn-accept" title="Accept Candidate">
-                    <i class="fa fa-check"></i>
-                    <span class="btn-text">Accept</span>
-                </button>
+            <div class="ic-header-end">
+                <div class="ic-actions-right">
+                    <button id="ic-reject-btn" class="ic-btn-circular btn-reject" title="Reject Candidate">
+                        <i class="fa fa-user-times"></i>
+                        <span class="btn-text">Reject</span>
+                    </button>
+                    <button id="ic-hold-btn" class="ic-btn-circular btn-hold" title="Hold Candidate">
+                        <i class="fa fa-clock-o"></i>
+                        <span class="btn-text">Hold</span>
+                    </button>
+                    <button id="ic-save-btn" class="ic-btn-circular btn-accept" title="Accept Candidate">
+                        <i class="fa fa-check"></i>
+                        <span class="btn-text">Accept</span>
+                    </button>
+                </div>
                 <div id="ic-job-offers-pill" class="ic-dashboard-link" title="View Job Offers">
                     <span class="link-text">Job Offers</span>
                     <span class="count-circle" id="ic-job-offers-count">0</span>
                 </div>
-
             </div>
         </div>
 
@@ -136,6 +149,16 @@
                 </table>
             </div>
             
+            <div class="ic-question-progress">
+                <span id="ic-question-position"></span>
+                <progress id="ic-question-bar" value="0" max="1"></progress>
+            </div>
+            <div id="ic-sections" class="ic-sections"></div>
+            <div class="ic-question-nav">
+                <button id="ic-question-back" class="ic-topbar-btn">Back</button>
+                <button id="ic-question-next" class="ic-topbar-btn">Next</button>
+            </div>
+
             <div id="ic-no-matrix-msg" class="ic-empty-state">
                 
                 <!-- Background Boundary SVG overlay mapping mathematically to Header X origins -->

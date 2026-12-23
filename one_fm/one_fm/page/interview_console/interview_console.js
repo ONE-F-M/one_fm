@@ -83,6 +83,9 @@ function init_interview_console(wrapper, page) {
 	const REMARKS_DEBOUNCE_MS = 1500;
 	const LIST_PAGE_LENGTH = 200;
 	const LOCKED_STATUSES = ["Accepted", "Job Offer Issued", "Hired"];
+	// Same condition as the phone rules in interview_console.css
+	const PHONE_SCREEN = window.matchMedia("(max-width: 600px), (max-width: 1280px) and (max-height: 500px)");
+	const NEXT_QUESTION_DELAY_MS = 300;
 	let saveTimeoutId = null;
 	let pendingSaveFn = null;
 	let last_save = Promise.resolve(true);
@@ -141,6 +144,8 @@ function init_interview_console(wrapper, page) {
 	}
 
 	function render_dynamic_matrix(matrix, errorMsg) {
+		$w("#ic-root").toggleClass("no-matrix", !matrix || matrix.length === 0);
+		$w("#ic-sections").empty();
 		if (!matrix || matrix.length === 0) {
 			$w('.ic-table-scroll').hide();
 			$w('.ic-remarks-area').hide();
@@ -176,14 +181,16 @@ function init_interview_console(wrapper, page) {
 			"CULTURE / ATTITUDE": "#fff9c4",
 			"MOTIVATION": "#f3e8ff",
 			"KNOWLEDGE / SKILLSET": "#fee2e2",
-			"COMMUNICATION": "#e0f2fe"
+			"COMMUNICATION": "#e0f2fe",
+			"COMMUNICATION SKILLS": "#e0f2fe"
 		};
 		var categoryTextColors = {
 			"PHYSICAL": "#166534",
 			"CULTURE / ATTITUDE": "#854d0e",
 			"MOTIVATION": "#6b21a8",
 			"KNOWLEDGE / SKILLSET": "#991b1b",
-			"COMMUNICATION": "#0369a1"
+			"COMMUNICATION": "#0369a1",
+			"COMMUNICATION SKILLS": "#0369a1"
 		};
 
 		var categoryClassMap = {
@@ -191,7 +198,8 @@ function init_interview_console(wrapper, page) {
 			"CULTURE / ATTITUDE": "ic-category-culture",
 			"MOTIVATION": "ic-category-motivation",
 			"KNOWLEDGE / SKILLSET": "ic-category-knowledge",
-			"COMMUNICATION": "ic-category-communication"
+			"COMMUNICATION": "ic-category-communication",
+			"COMMUNICATION SKILLS": "ic-category-communication"
 		};
 
 		for (var j = 0; j < categories.length; j++) {
@@ -231,6 +239,7 @@ function init_interview_console(wrapper, page) {
 			bodyHtml += '</tr>';
 		}
 		$w('#ic-tbody').html(bodyHtml);
+		render_sections(categories, categoryClassMap);
 		
 		// Initialize scores array if not set
 		if (state.scores.length !== matrix.length) {
@@ -238,16 +247,65 @@ function init_interview_console(wrapper, page) {
 		}
 	}
 
+	// The tablet and phone view of the same matrix. CSS decides whether this or the table is shown.
+	function render_sections(categories, class_map) {
+		let index = 0;
+		const sections = categories.map((category) => {
+			const name = category.name.trim();
+			const questions = category.questions.map((q) => {
+				const answers = [5, 4, 3, 2, 1].map((score) => {
+					const text = esc((q.ratings[5 - score] || "").trim()).replace(/\n/g, "<br>");
+					return `<button type="button" class="ic-cell ic-answer" data-score="${score}" data-index="${index}"><b>${score}</b><span>${text}</span></button>`;
+				}).join("");
+				return `<div class="ic-question" data-question="${index++}"><h4>${esc(q.question)}</h4><div class="ic-answers">${answers}</div></div>`;
+			}).join("");
+			const colour_class = class_map[name.toUpperCase()] || "ic-category-default";
+			return `<div class="ic-section"><button type="button" class="ic-section-head ${colour_class}"><span>${esc(name)}</span><span class="ic-section-count"></span></button><div class="ic-section-body">${questions}</div></div>`;
+		});
+		$w("#ic-sections").html(sections.join(""));
+	}
+
+	function open_section($section) {
+		$w(".ic-section").removeClass("open").find(".ic-section-head").attr("aria-expanded", "false");
+		$section.addClass("open").find(".ic-section-head").attr("aria-expanded", "true");
+	}
+
+	function show_question(index) {
+		if (index < 0 || index >= state.matrix.length) return;
+		state.current_question = index;
+		$w(".ic-question, .ic-section").removeClass("current");
+		const $section = $w(`.ic-question[data-question="${index}"]`).addClass("current").closest(".ic-section").addClass("current");
+		open_section($section);
+		$w("#ic-question-position").text(__("Question {0} of {1}", [index + 1, state.matrix.length]));
+		$w("#ic-question-bar").attr({ value: index + 1, max: state.matrix.length });
+		$w("#ic-question-back").prop("disabled", index === 0);
+		$w("#ic-question-next").prop("disabled", index === state.matrix.length - 1);
+		$w(".ic-main").scrollTop(0);
+	}
+
+	// Marks one question in both the table and the sections, so turning the screen keeps the ratings.
+	function mark_answer(index, score) {
+		$w(`.ic-cell[data-index="${index}"]`).removeClass("selected").filter(`[data-score="${score}"]`).addClass("selected");
+	}
+
+	function update_section_counts() {
+		$w(".ic-section").each(function () {
+			const $questions = $(this).find(".ic-question");
+			$(this).find(".ic-section-count").text(`${$questions.has(".ic-cell.selected").length}/${$questions.length}`);
+		});
+	}
+
+	function show_score(score) {
+		$w("#ic-score-pill, #ic-topbar-score").text(`${score}/100`);
+	}
+
 	// Marks the cells saved for this applicant so a graded matrix reopens as it was left.
 	function apply_saved_scores(saved_scores) {
 		saved_scores = saved_scores || [];
 		state.scores = state.matrix.map(function (q, i) { return parseInt(saved_scores[i]) || 0; });
-		$w('.ic-cell').removeClass('selected');
-		state.scores.forEach(function (score, i) {
-			if (score > 0) {
-				$w('.ic-cell[data-index="' + i + '"][data-score="' + score + '"]').addClass('selected');
-			}
-		});
+		state.scores.forEach(function (score, i) { mark_answer(i, score); });
+		update_section_counts();
+		show_question(Math.max(0, state.scores.indexOf(0)));
 	}
 
 	function fetch_applicants(auto_select_name, append) {
@@ -302,7 +360,7 @@ function init_interview_console(wrapper, page) {
 					state.interview_round = data.interview_round || null;
 					render_dynamic_matrix(state.matrix, data.matrix_error || null);
 					apply_saved_scores(data.saved_scores);
-					$w('#ic-score-pill').text((data.saved_scores && data.saved_scores.length ? data.score : 0) + '/100');
+					show_score(data.saved_scores && data.saved_scores.length ? data.score : 0);
 					
 					// Flash visual feedback that round changed
 					frappe.show_alert({message: __('Switched to round: {0}', [round_name]), indicator: "blue"});
@@ -390,7 +448,8 @@ function init_interview_console(wrapper, page) {
 		last_save = last_save.then(function () { return true; });
 		state.selected_applicant = app;
         
-        $w('#ic-root').addClass('has-selection');
+        $w('#ic-root').addClass('has-selection').removeClass('drawer-open');
+		$w("#ic-topbar-name").text(app.applicant_name).attr("href", `/app/job-applicant/${encodeURIComponent(app.name)}`);
 		$w('.ic-item').removeClass('selected');
 		var $selected_item = $w('.ic-item[data-name="' + app.name + '"]');
 		$selected_item.addClass("selected");
@@ -424,7 +483,7 @@ function init_interview_console(wrapper, page) {
 				$w('#ic-age').text(data.age);
 				$w('#ic-height').val(data.height || "");
 				$w('#ic-remarks').val(data.remarks);
-				$w('#ic-score-pill').text(data.score + '/100');
+				show_score(data.score);
 				
 				// Reset photo thumbnail and data
 				$w('#ic-photo-thumbnail-container').hide();
@@ -629,7 +688,7 @@ function init_interview_console(wrapper, page) {
 		$w('#ic-root').removeClass('has-selection');
 		$w('#ic-age').text('-');
 		$w('#ic-height, #ic-remarks').val('');
-		$w('#ic-score-pill').text('0/100');
+		show_score(0);
 		$w('#ic-feedback-count, #ic-photo-count, #ic-job-offers-count').text('0');
 		$w('#ic-interview-dropdown-list').empty();
 		render_dynamic_matrix([]);
@@ -686,7 +745,7 @@ function init_interview_console(wrapper, page) {
 		});
 
 		// Cell Click Handler (Delegated since matrix is dynamic)
-		$w('#ic-tbody').off('click', '.ic-cell').on('click', '.ic-cell', function () {
+		$w('#ic-matrix-wrapper').off('click', '.ic-cell').on('click', '.ic-cell', function () {
 			if (!state.selected_applicant) {
 				frappe.show_alert({ message: __("Select a candidate first"), indicator: "orange" });
 				return;
@@ -696,15 +755,36 @@ function init_interview_console(wrapper, page) {
 			var score = $(this).data('score'); // 1-5
 			var index = $(this).data('index'); // column index
 
-			if (state.scores[index] === score) {
-				state.scores[index] = 0;
-				$(this).removeClass('selected');
-			} else {
-				$w('.ic-cell[data-index="' + index + '"]').removeClass('selected');
-				$(this).addClass('selected');
-				state.scores[index] = score;
-			}
+			const first_rating = !state.scores[index];
+			state.scores[index] = state.scores[index] === score ? 0 : score;
+			mark_answer(index, state.scores[index]);
+			update_section_counts();
 			update_and_save();
+			if (first_rating && PHONE_SCREEN.matches) {
+				const seq = state.load_seq;
+				setTimeout(() => {
+					if (seq === state.load_seq && state.current_question === index) show_question(index + 1);
+				}, NEXT_QUESTION_DELAY_MS);
+			}
+		});
+
+		$w("#ic-sections").off("click", ".ic-section-head").on("click", ".ic-section-head", function () {
+			const $section = $(this).closest(".ic-section");
+			if ($section.hasClass("open")) {
+				$section.removeClass("open");
+				$(this).attr("aria-expanded", "false");
+				return;
+			}
+			open_section($section);
+			$section[0].scrollIntoView({ block: "start" });
+		});
+
+		$w("#ic-question-back").off("click").on("click", () => show_question(state.current_question - 1));
+		$w("#ic-question-next").off("click").on("click", () => show_question(state.current_question + 1));
+		$w("#ic-menu-btn, #ic-drawer-shade").off("click").on("click", () => $w("#ic-root").toggleClass("drawer-open"));
+		$w("#ic-details-btn").off("click").on("click", function () {
+			const is_open = $w("#ic-root").toggleClass("details-open").hasClass("details-open");
+			$(this).attr("aria-expanded", String(is_open)).text(is_open ? __("Hide") : __("Details"));
 		});
 
 		$w('#ic-change-erf-btn').off('click').on('click', show_change_erf_dialog);
@@ -724,11 +804,10 @@ function init_interview_console(wrapper, page) {
 							app.status = 'Open';
 							app.interview_score = 0;
 							if (state.selected_applicant === app) {
-								state.scores = new Array(state.matrix.length).fill(0);
+								apply_saved_scores([]);
 								state.last_saved_payload = null;
-								$w('.ic-cell').removeClass('selected');
 								set_action_buttons('Open', false);
-								$w("#ic-score-pill").text("0/100");
+								show_score(0);
 							}
 							fetch_applicants();
 							resolve();
@@ -1081,6 +1160,7 @@ function init_interview_console(wrapper, page) {
 			var missing = decision_blocker();
 			if (missing) {
 				frappe.msgprint({ title: __("Not ready to accept"), message: missing, indicator: "orange" });
+				show_first_unrated();
 				return;
 			}
 
@@ -1112,6 +1192,13 @@ function init_interview_console(wrapper, page) {
 			});
 			d.show();
 		});
+	}
+
+	function show_first_unrated() {
+		const index = state.scores.indexOf(0);
+		if (index === -1) return;
+		show_question(index);
+		$w(".ic-question.current")[0].scrollIntoView({ block: "center" });
 	}
 
 	// Returns why the candidate cannot be accepted yet, or an empty string when they can.
@@ -1159,7 +1246,8 @@ function init_interview_console(wrapper, page) {
 		}
 
 		var status = state.selected_applicant.status;
-		$w('#ic-score-pill').text(percentage + '/100').css({ 'background': '#e0f2fe', 'color': '#0369a1' });
+		show_score(percentage);
+		$w('#ic-score-pill').css({ 'background': '#e0f2fe', 'color': '#0369a1' });
 		if (percentage > 0 && status === "Open") status = "Replied";
 
 		if (saveTimeoutId !== null) clearTimeout(saveTimeoutId);

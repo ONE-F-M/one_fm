@@ -183,7 +183,8 @@ body[data-route="interview_console"] .ic-clear-btn:active,
 body[data-route="interview_console"] .ic-clear-btn.expanded { transform: scale(0.9); transition-duration: 0.1s; }
 
 /* ── Action Buttons (Reject / Hold / Accept) ─────────────────────────── */
-body[data-route="interview_console"] .ic-actions-right { margin-left: auto; display: flex; gap: 12px; align-items: center; }
+body[data-route="interview_console"] .ic-header-end { margin-left: auto; display: flex; gap: 12px; align-items: center; }
+body[data-route="interview_console"] .ic-actions-right { display: flex; gap: 12px; align-items: center; }
 body[data-route="interview_console"] .ic-btn-circular {
     width: 38px; min-width: 38px; max-width: 38px;
     height: 38px !important; min-height: 38px !important; max-height: 38px !important;
@@ -525,24 +526,84 @@ body[data-route="interview_console"] .ic-camera-view video {
     transform: translate(-50%, -50%);
 }
 
-/* Tablet: the matrix keeps readable columns and scrolls sideways */
-@media (max-width: 1280px) {
+/* Tablet and phone only: hidden while the full table is shown */
+body[data-route="interview_console"] .ic-topbar,
+body[data-route="interview_console"] .ic-sections,
+body[data-route="interview_console"] .ic-question-nav,
+body[data-route="interview_console"] .ic-question-progress,
+body[data-route="interview_console"] .ic-drawer-shade,
+body[data-route="interview_console"] .ic-compact-label { display: none; }
+
+/* Tablet: folding sections, decision buttons fixed at the bottom. Large tablets are as wide as laptops, so touch decides there. */
+@media (max-width: 1280px), (max-width: 1600px) and (pointer: coarse) {
+    body[data-route="interview_console"] .layout-main { margin: 0; }
+    body[data-route="interview_console"] .layout-main-section-wrapper { padding: 0; }
+    body[data-route="interview_console"] #ic-root { position: relative; height: calc(100vh - 48px); height: calc(100dvh - 48px); padding: 0 0 62px 0 !important; }
     body[data-route="interview_console"] .ic-sidebar,
-    body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar {
-        width: 220px; min-width: 220px; max-width: 220px; flex: 0 0 220px;
-    }
-    body[data-route="interview_console"] .ic-header { padding: 8px 12px; gap: 10px; }
-    body[data-route="interview_console"] .ic-matrix-container { margin: 8px 12px 12px 12px; padding: 10px; }
-    body[data-route="interview_console"] table.ic-table { width: max-content; min-width: 100%; height: auto; }
-    body[data-route="interview_console"] table.ic-table td,
-    body[data-route="interview_console"] .ic-table th { width: 104px; min-width: 104px; }
-    body[data-route="interview_console"] table.ic-table td.ic-row-num { width: 24px; min-width: 24px; }
-    body[data-route="interview_console"] .ic-table th[rowspan] { width: 24px; min-width: 24px; }
-    body[data-route="interview_console"] table.ic-table td { height: auto; }
-    body[data-route="interview_console"] table.ic-table td .ic-cell { min-height: 72px; max-height: 110px; font-size: 11px; }
-    body[data-route="interview_console"] tr:nth-child(2) th { font-size: 10px !important; }
-    body[data-route="interview_console"] .ic-row-num { position: sticky; left: 0; background: #ffffff; z-index: 1; }
-    body[data-route="interview_console"] .ic-remarks-row { margin-left: 4px; }
+    body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar { width: 220px; min-width: 220px; max-width: 220px; flex: 0 0 220px; border-radius: 0; }
+    /* A tap anywhere on a candidate opens the interview; the name in the top bar links to the form. */
+    body[data-route="interview_console"] .ic-name-link,
+    body[data-route="interview_console"] .ic-job-link { pointer-events: none; color: inherit !important; text-decoration: none !important; }
+    body[data-route="interview_console"] .ic-item { min-height: 48px; justify-content: center; }
+    body[data-route="interview_console"] .ic-main,
+    body[data-route="interview_console"] #ic-root.has-selection .ic-main { overflow-y: auto; border-radius: 0; padding-left: 0; }
+    body[data-route="interview_console"] .ic-topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 10px; flex: none; min-height: 52px; padding: 0 14px; background: #ffffff; border-bottom: 1px solid #e5e7eb; }
+    body[data-route="interview_console"] #ic-root:not(.has-selection) .ic-topbar { display: none; }
+    body[data-route="interview_console"] .ic-topbar-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; color: #1e293b; }
+    body[data-route="interview_console"] .ic-topbar-score { font-size: 16px; font-weight: 700; color: #075985; }
+    body[data-route="interview_console"] .ic-topbar-btn { min-height: 44px; padding: 0 14px; border: none; border-radius: 22px; background: #eaf5fd; color: #075985; font-size: 14px; font-weight: 600; white-space: nowrap; }
+    body[data-route="interview_console"] .ic-phone-only,
+    body[data-route="interview_console"] .ic-score-field { display: none !important; }
+    body[data-route="interview_console"] .ic-header { padding: 10px 14px; gap: 8px; border-bottom: none; }
+    body[data-route="interview_console"] .ic-header-field,
+    body[data-route="interview_console"] .ic-header .ic-dashboard-link { margin-left: 0 !important; }
+    /* Words instead of icons for the candidate details */
+    body[data-route="interview_console"] .ic-compact-label { display: inline; font-size: 14px; font-weight: 400; color: #1e293b; }
+    body[data-route="interview_console"] .ic-header-field > i,
+    body[data-route="interview_console"] .ic-photo-pill .fa-camera,
+    body[data-route="interview_console"] .ic-change-erf-btn .fa,
+    body[data-route="interview_console"] .ic-reset-icon { display: none; }
+    body[data-route="interview_console"] #ic-root #ic-age.ic-header-value-box { width: auto !important; min-width: 0 !important; max-width: none !important; padding: 0 6px 0 0; border: none; background: transparent; font-size: 14px; }
+    body[data-route="interview_console"] .ic-height-field { height: 38px; padding: 0 14px; border: 1px solid #d9e2ec; border-radius: 20px; background: #ffffff; }
+    body[data-route="interview_console"] #ic-root #ic-height.ic-header-value-box { width: 52px !important; min-width: 52px !important; max-width: 52px !important; height: 28px !important; min-height: 28px !important; max-height: 28px !important; padding: 0; border: none !important; border-bottom: 1.5px solid #94a3b8 !important; border-radius: 0; background: transparent; appearance: textfield; }
+    body[data-route="interview_console"] #ic-height::placeholder { color: transparent; }
+    body[data-route="interview_console"] #ic-height::-webkit-inner-spin-button { appearance: none; margin: 0; }
+    body[data-route="interview_console"] #ic-root .ic-photo-pill { background: #f0f9ff !important; border-color: #e0f2fe !important; }
+    body[data-route="interview_console"] #ic-root .ic-clear-btn { width: auto !important; padding: 0 16px; background: #f0f9ff; border-color: #e0f2fe; }
+    body[data-route="interview_console"] .ic-clear-btn:hover { transform: none; }
+    body[data-route="interview_console"] .ic-photo-pill .ic-compact-label,
+    body[data-route="interview_console"] .ic-clear-btn .ic-compact-label { font-size: 13px; font-weight: 600; color: #0369a1; }
+    /* The name gets the full first row; status and score sit on the second */
+    body[data-route="interview_console"] .ic-item { border-radius: 14px; }
+    body[data-route="interview_console"] .ic-item-name { padding-right: 0; flex: none; }
+    body[data-route="interview_console"] .ic-item-sub { padding-right: 96px; min-height: 16px; }
+    body[data-route="interview_console"] .ic-item-right { top: auto; bottom: 8px; transform: none; flex-direction: row; align-items: center; gap: 6px; }
+    body[data-route="interview_console"] .ic-header-end { display: contents; }
+    body[data-route="interview_console"] .ic-actions-right { position: absolute; left: 0; right: 0; bottom: 0; z-index: 11; justify-content: center; gap: 8px; margin: 0; padding: 8px 12px; background: #ffffff; border-top: 1px solid #e5e7eb; }
+    body[data-route="interview_console"] #ic-root .ic-btn-circular,
+    body[data-route="interview_console"] #ic-root .ic-btn-circular.active-state.disabled { flex: 1 1 0; width: auto; min-width: 0; max-width: 190px; height: 45px !important; min-height: 45px !important; max-height: 45px !important; border-radius: 23px; font-size: 15px; transform: none; }
+    body[data-route="interview_console"] #ic-root .ic-btn-circular .btn-text { display: inline; max-width: none; margin-left: 8px; opacity: 1; font-size: 15px; }
+    body[data-route="interview_console"] #ic-root .btn-accept { background: #15803d; color: #ffffff; }
+    body[data-route="interview_console"] .ic-matrix-container { flex: 1 0 auto; margin: 0; padding: 4px 14px 14px 14px; overflow: visible; border-radius: 0; transform: none; background: transparent; }
+    body[data-route="interview_console"] #ic-root.has-selection .ic-matrix-container { box-shadow: none; }
+    body[data-route="interview_console"] .ic-table-scroll { display: none !important; }
+    body[data-route="interview_console"] .ic-sections { display: block; }
+    body[data-route="interview_console"] .ic-section { margin-bottom: 10px; scroll-margin-top: 60px; }
+    body[data-route="interview_console"] .ic-section-head { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 52px; padding: 0 16px; border: none; border-radius: 14px; font-size: 15px; font-weight: 700; text-align: left; }
+    body[data-route="interview_console"] .ic-section-count::after { content: "\25BE"; margin-left: 8px; }
+    body[data-route="interview_console"] .ic-section.open .ic-section-count::after { content: "\25B4"; }
+    body[data-route="interview_console"] .ic-section-body { display: none; padding-top: 10px; }
+    body[data-route="interview_console"] .ic-section.open .ic-section-body { display: block; }
+    body[data-route="interview_console"] .ic-question { margin-bottom: 10px; padding: 12px; background: #ffffff; border: 1px solid #d9e2ec; border-radius: 14px; }
+    body[data-route="interview_console"] .ic-question h4 { margin: 0 0 10px 0; font-size: 16px; font-weight: 600; line-height: 1.3; color: #1e293b; }
+    body[data-route="interview_console"] .ic-answers { display: flex; flex-direction: column; gap: 8px; }
+    body[data-route="interview_console"] .ic-answer { flex-direction: row; justify-content: flex-start; gap: 12px; height: auto; max-height: none; min-height: 48px; padding: 8px 12px; border: 2px solid #cbd5e1; border-radius: 10px; font-size: 14px; line-height: 1.35; text-align: left; overflow: visible; }
+    body[data-route="interview_console"] .ic-answer b { flex: none; width: 16px; font-size: 18px; text-align: center; color: #075985; }
+    body[data-route="interview_console"] .ic-answer.selected { font-weight: 500; }
+    body[data-route="interview_console"] .ic-answer.selected b { color: #14532d; }
+    body[data-route="interview_console"] .ic-answer.selected::after { border-radius: 8px; }
+    body[data-route="interview_console"] .ic-remarks-row { margin: 0; padding: 10px 12px; background: #ffffff; }
+    body[data-route="interview_console"] .ic-remarks-input { height: 64px; font-size: 16px; }
     body[data-route="interview_console"] .ic-empty-state { flex-direction: column; justify-content: center; min-height: 0; padding: 24px; }
     body[data-route="interview_console"] .ic-empty-text { margin-left: 0 !important; max-width: none !important; text-align: center !important; }
     body[data-route="interview_console"] .ic-empty-arrow { display: none; }
@@ -552,30 +613,53 @@ body[data-route="interview_console"] .ic-camera-view video {
     body[data-route="interview_console"] #ic-no-matrix-msg-text { font-size: 15px !important; }
 }
 
-/* Phone: candidate list on top, console below, whole page scrolls */
-@media (max-width: 768px) {
-    body[data-route="interview_console"] #ic-root {
-        flex-direction: column; height: auto; min-height: calc(100vh - 60px);
-        overflow: visible; padding: 8px !important;
-    }
-    body[data-route="interview_console"] .ic-sidebar,
-    body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar {
-        width: 100%; min-width: 0; max-width: none; flex: 0 0 auto;
-        max-height: 38vh; border-radius: 16px; padding: 10px 0 10px 10px;
-    }
-    body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar { max-height: 28vh; }
+/* Tablet held sideways: the five answers sit side by side */
+@media (min-width: 1000px) and (max-width: 1280px) and (min-height: 501px),
+    (min-width: 1000px) and (max-width: 1600px) and (min-height: 501px) and (pointer: coarse) {
+    body[data-route="interview_console"] .ic-answers { flex-direction: row; }
+    body[data-route="interview_console"] .ic-answer { flex: 1 1 0; flex-direction: column; gap: 4px; padding: 8px; text-align: center; }
+}
+
+/* Keeps the chat bubble clear of the decision buttons */
+@media (max-width: 800px), (max-width: 1280px) and (max-height: 500px) {
+    body[data-route="interview_console"] #chatToggleBtn { bottom: 74px !important; }
+}
+
+/* Phone, upright or sideways: one question at a time, candidates in a slide-out menu */
+@media (max-width: 600px), (max-width: 1280px) and (max-height: 500px) {
+    body[data-route="interview_console"] .ic-topbar .ic-phone-only { display: block !important; }
+    body[data-route="interview_console"] .ic-topbar-name { font-size: 15px; }
     body[data-route="interview_console"] .ic-main,
-    body[data-route="interview_console"] #ic-root.has-selection .ic-main {
-        overflow: visible; border-radius: 16px; padding-left: 0; margin-top: 8px;
-    }
-    body[data-route="interview_console"] .ic-header { padding: 8px 4px; gap: 8px; }
-    body[data-route="interview_console"] .ic-header-field,
-    body[data-route="interview_console"] .ic-header .ic-dashboard-link { margin-left: 0 !important; }
-    body[data-route="interview_console"] .ic-actions-right { margin-left: 0; width: 100%; justify-content: space-between; gap: 8px; }
-    body[data-route="interview_console"] .ic-matrix-container {
-        margin: 8px 0 0 0; padding: 8px; overflow: visible; transform: none;
-    }
-    body[data-route="interview_console"] .ic-table-scroll { flex: none; max-height: 70vh; }
+    body[data-route="interview_console"] #ic-root.has-selection .ic-main { width: 100%; }
+    /* Before a candidate is chosen the list fills the screen; after that it slides in from the left. */
+    body[data-route="interview_console"] #ic-root:not(.has-selection) .ic-sidebar { width: 100%; min-width: 0; max-width: none; flex: 1 1 auto; padding-top: 12px; }
+    body[data-route="interview_console"] #ic-root:not(.has-selection) .ic-main { display: none; }
+    body[data-route="interview_console"] #ic-root:not(.has-selection) { padding-bottom: 0 !important; }
+    body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar { position: absolute; top: 0; bottom: 0; left: 0; z-index: 21; width: 290px; min-width: 0; max-width: 85%; visibility: hidden; transform: translateX(-100%); transition: transform 0.2s ease, visibility 0.2s; }
+    body[data-route="interview_console"] #ic-root.drawer-open .ic-sidebar { visibility: visible; transform: none; box-shadow: 8px 0 30px rgba(0,0,0,0.3); }
+    body[data-route="interview_console"] #ic-root.drawer-open .ic-drawer-shade { display: block; position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,0.4); }
+    body[data-route="interview_console"] .ic-search-input { font-size: 16px; }
+    /* Details stay folded, except the round picker while there is no matrix to rate. */
+    body[data-route="interview_console"] #ic-root:not(.details-open) .ic-header { padding: 0; }
+    body[data-route="interview_console"] #ic-root:not(.details-open) .ic-header > *:not(.ic-header-end),
+    body[data-route="interview_console"] #ic-root:not(.details-open) #ic-job-offers-pill { display: none !important; }
+    body[data-route="interview_console"] #ic-root.no-matrix:not(.details-open) .ic-header { padding: 10px 14px 0 14px; }
+    body[data-route="interview_console"] #ic-root.no-matrix:not(.details-open) .ic-header > .ic-header-left { display: flex !important; }
+    body[data-route="interview_console"] .ic-matrix-container { padding-top: 10px; padding-bottom: 76px; }
+    body[data-route="interview_console"] #ic-root:not(.no-matrix) .ic-question-progress { display: block; margin-bottom: 10px; font-size: 13px; color: #475569; }
+    body[data-route="interview_console"] .ic-question-progress progress { display: block; width: 100%; height: 8px; margin-top: 4px; accent-color: #0b66a0; }
+    body[data-route="interview_console"] .ic-section,
+    body[data-route="interview_console"] .ic-question { display: none; }
+    body[data-route="interview_console"] .ic-section.current,
+    body[data-route="interview_console"] .ic-question.current { display: block; }
+    body[data-route="interview_console"] .ic-section.current .ic-section-body { display: block; }
+    body[data-route="interview_console"] .ic-section-head { min-height: 36px; border-radius: 10px; font-size: 13px; pointer-events: none; }
+    body[data-route="interview_console"] .ic-section .ic-section-count::after,
+    body[data-route="interview_console"] .ic-section.open .ic-section-count::after { content: none; }
+    body[data-route="interview_console"] .ic-question h4 { font-size: 18px; }
+    body[data-route="interview_console"] #ic-root:not(.no-matrix) .ic-question-nav { display: flex; gap: 8px; margin-bottom: 12px; }
+    body[data-route="interview_console"] .ic-question-nav .ic-topbar-btn { flex: 1 1 0; }
+    body[data-route="interview_console"] .ic-question-nav .ic-topbar-btn:disabled { opacity: 0.45; }
     body[data-route="interview_console"] .ic-camera-card { padding: 16px; }
     body[data-route="interview_console"] .ic-camera-view,
     body[data-route="interview_console"] .ic-camera-preview { height: 52vh; }
