@@ -297,4 +297,3 @@ class TestTheRamboManifestLeavesThemAlone(FrappeTestCase):
 	def test_one_with_no_state_at_all_still_does(self):
 		"""Every ordinary Basic reliever row the roster writes is this one."""
 		self.assertIn(self.reliever, self._picked_up(None))
-
