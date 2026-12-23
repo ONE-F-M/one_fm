@@ -756,8 +756,7 @@ scheduler_events = {
 		"00 08 * * *": [ # runs at 8:00 am
 			'one_fm.tasks.one_fm.daily.notify_for_employee_docs_expiry'
 		],
-		"0 * * * *":[ # Creates the missing checkin record per shift, runs every hour
-			"one_fm.one_fm.doctype.missing_checkin.missing_checkin.create_missing_checkin_record",
+		"0 * * * *":[
 			"one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_hourly"
 		],
         "* * * * *": [ # Runs every minute
