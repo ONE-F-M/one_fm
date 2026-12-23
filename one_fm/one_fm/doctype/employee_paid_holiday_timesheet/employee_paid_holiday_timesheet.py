@@ -6,7 +6,7 @@ from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
 from frappe import _
-from frappe.utils import now_datetime, add_to_date
+from frappe.utils import now_datetime
 from one_fm.processor import sendemail
 
 class EmployeePaidHolidayTimesheet(Document):
@@ -69,37 +69,11 @@ class EmployeePaidHolidayTimesheet(Document):
 		if self.status == "Approved":
 			if self.hours_per_day == 0:
 				frappe.throw(_("Only Employee Paid Holiday Timesheet with hour per day greater than zero can be Approved"))
-			self.create_timesheet_for_items()
 		self.notify_employee()
 		self.reload()
 
 	def on_cancel(self):
-		self.cancel_timesheets()
 		frappe.db.set_value('Employee Paid Holiday Timesheet', self.name, 'status', 'Cancelled')
 		self.notify_employee('Cancelled')
 		self.reload()
 
-	def cancel_timesheets(self):
-		for item in self.items:
-			if item.timesheet:
-				frappe.get_doc('Timesheet', item.timesheet).cancel()
-
-	def create_timesheet_for_items(self):
-		for item in self.items:
-			if not item.timesheet:
-				ts = frappe.new_doc('Timesheet')
-				ts.employee = self.employee
-				time_logs = ts.append('time_logs')
-				activity_type = frappe.db.exists('Activity Type', {'name': 'Paid Holiday Timesheet'})
-				if not activity_type:
-					activity_type = frappe.new_doc('Activity Type')
-					activity_type.activity_type = "Paid Holiday Timesheet"
-					activity_type.save(ignore_permissions = True)
-					time_logs.activity_type = activity_type.name
-				else:
-					time_logs.activity_type = activity_type
-				time_logs.from_time = add_to_date(item.date, as_datetime=True)
-				time_logs.hours = self.hours_per_day
-				time_logs.to_time = add_to_date(item.date, hours=self.hours_per_day, as_datetime=True)
-				ts.submit()
-				frappe.db.set_value('Employee Paid Holiday Timesheet Item', item.name, 'timesheet', ts.name)
