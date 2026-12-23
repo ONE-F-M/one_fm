@@ -102,6 +102,8 @@ body[data-route="interview_console"] .ic-item-name:hover { text-decoration: unde
 body[data-route="interview_console"] .ic-item-sub { font-size: 10px; font-weight: 400; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color 0.3s ease; line-height: 1.4; }
 body[data-route="interview_console"] .ic-item-link { color: #1a73e8; cursor: pointer; font-size: inherit; }
 body[data-route="interview_console"] .ic-item-link:hover { text-decoration: underline; }
+body[data-route="interview_console"] .ic-item-name,
+body[data-route="interview_console"] .ic-item-sub { padding-right: 64px; }
 body[data-route="interview_console"] .ic-item-right { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 
 /* ── Status Pills ────────────────────────────────────────────────────── */
@@ -321,6 +323,7 @@ body[data-route="interview_console"] #ic-root.has-selection .ic-matrix-container
 }
 
 /* ── Table ────────────────────────────────────────────────────────────── */
+body[data-route="interview_console"] .ic-table-scroll { flex: 1 1 0%; min-height: 0; overflow: auto; }
 body[data-route="interview_console"] table.ic-table {
     width: 100%; height: 100%; border-collapse: separate;
     border-spacing: 6px 6px; table-layout: fixed;
@@ -465,12 +468,119 @@ body[data-route="interview_console"] .ic-camera-overlay {
 }
 
 body[data-route="interview_console"] .ic-camera-card {
-    background: #fff; padding: 20px 24px; border-radius: 16px;
-    box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); width: 450px; text-align: center;
+    background: #fff; padding: 20px 24px; border-radius: 18px;
+    box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); width: 600px; max-width: 94vw;
+    max-height: 96vh; overflow-y: auto; box-sizing: border-box; text-align: left;
 }
+body[data-route="interview_console"] .ic-camera-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; }
+body[data-route="interview_console"] .ic-camera-title { margin: 0 0 4px 0; color: #1e293b; font-size: 20px; font-weight: 700; }
+body[data-route="interview_console"] .ic-camera-subtitle { margin: 0; color: #64748b; font-size: 14px; }
 
 /* Shown by JS only when more than one usable camera exists. */
-body[data-route="interview_console"] .ic-camera-flip-btn {
-    display: none; flex: 1; border-radius: 8px; font-weight: 600;
+body[data-route="interview_console"] .ic-camera-flip-btn { display: none; }
+body[data-route="interview_console"] .ic-camera-actions { display: flex; align-items: center; gap: 12px; }
+body[data-route="interview_console"] .ic-camera-tools { display: flex; gap: 10px; margin-right: auto; }
+body[data-route="interview_console"] .ic-camera-btn {
+    height: 38px; padding: 0 14px; border-radius: 10px;
+    font-family: 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 500; letter-spacing: 0.01em;
+    white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
 }
-body[data-route="interview_console"] .ic-camera-flip-btn i { margin-right: 6px; }
+body[data-route="interview_console"] .ic-camera-btn.btn-default {
+    background: #ffffff; border: 1px solid #e2e8f0; color: #334155; box-shadow: none;
+}
+body[data-route="interview_console"] .ic-camera-btn.btn-default:hover { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
+body[data-route="interview_console"] .ic-camera-btn.btn-default i { color: #64748b; font-size: 13px; }
+body[data-route="interview_console"] .ic-camera-tools { gap: 8px; }
+body[data-route="interview_console"] .ic-camera-primary { min-width: 140px; font-weight: 500; }
+body[data-route="interview_console"] #ic-camera-capture-btn { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+body[data-route="interview_console"] #ic-camera-capture-btn:hover { background: #0284c7; border-color: #0284c7; }
+
+/* Shown by JS only to users who may change the ERF of a selected applicant. */
+body[data-route="interview_console"] .ic-change-erf-btn { display: none; font-family: inherit; }
+
+/* Read-only view for accepted or hired candidates and those with a job offer. */
+body[data-route="interview_console"] #ic-root.is-locked .ic-cell { cursor: not-allowed; }
+body[data-route="interview_console"] #ic-root.is-locked .ic-cell:not(.selected) { opacity: 0.55; }
+body[data-route="interview_console"] #ic-root.is-locked .ic-clear-btn,
+body[data-route="interview_console"] #ic-root.is-locked #ic-camera-btn { opacity: 0.35; cursor: not-allowed; }
+body[data-route="interview_console"] .ic-list-note { padding: 10px; font-size: 11px; color: #94a3b8; }
+body[data-route="interview_console"] .ic-load-more { display: block; width: calc(100% - 12px); margin: 8px 0 4px 0; border-radius: 50px; font-size: 12px; }
+
+/* Live preview frame; the video is sized and turned by JS so a rotated feed still fills it. */
+body[data-route="interview_console"] .ic-camera-view {
+    position: relative; width: 100%; height: min(400px, 52vh); overflow: hidden;
+    border-radius: 14px; background: #0f172a; margin-bottom: 18px;
+}
+body[data-route="interview_console"] .ic-camera-preview {
+    width: 100%; height: min(400px, 52vh); object-fit: contain; display: block;
+    border-radius: 14px; background: #0f172a; margin-bottom: 18px;
+}
+body[data-route="interview_console"] .ic-camera-unavailable {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; color: #cbd5e1; font-size: 14px; text-align: center; padding: 20px;
+}
+body[data-route="interview_console"] .ic-camera-unavailable i { font-size: 28px; }
+body[data-route="interview_console"] .ic-camera-view video {
+    position: absolute; top: 50%; left: 50%; object-fit: cover;
+    transform: translate(-50%, -50%);
+}
+
+/* Tablet: the matrix keeps readable columns and scrolls sideways */
+@media (max-width: 1024px) {
+    body[data-route="interview_console"] .ic-sidebar,
+    body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar {
+        width: 220px; min-width: 220px; max-width: 220px; flex: 0 0 220px;
+    }
+    body[data-route="interview_console"] .ic-header { padding: 8px 12px; gap: 10px; }
+    body[data-route="interview_console"] .ic-matrix-container { margin: 8px 12px 12px 12px; padding: 10px; }
+    body[data-route="interview_console"] table.ic-table { width: max-content; min-width: 100%; height: auto; }
+    body[data-route="interview_console"] table.ic-table td,
+    body[data-route="interview_console"] .ic-table th { width: 104px; min-width: 104px; }
+    body[data-route="interview_console"] table.ic-table td.ic-row-num { width: 24px; min-width: 24px; }
+    body[data-route="interview_console"] .ic-table th[rowspan] { width: 24px; min-width: 24px; }
+    body[data-route="interview_console"] table.ic-table td { height: auto; }
+    body[data-route="interview_console"] table.ic-table td .ic-cell { min-height: 72px; max-height: 110px; font-size: 11px; }
+    body[data-route="interview_console"] tr:nth-child(2) th { font-size: 10px !important; }
+    body[data-route="interview_console"] .ic-row-num { position: sticky; left: 0; background: #ffffff; z-index: 1; }
+    body[data-route="interview_console"] .ic-remarks-row { margin-left: 4px; }
+    body[data-route="interview_console"] .ic-empty-state { flex-direction: column; justify-content: center; min-height: 0; padding: 24px; }
+    body[data-route="interview_console"] .ic-empty-text { margin-left: 0 !important; max-width: none !important; text-align: center !important; }
+    body[data-route="interview_console"] .ic-empty-arrow { display: none; }
+    body[data-route="interview_console"] .ic-empty-image { justify-content: center !important; }
+    body[data-route="interview_console"] .ic-empty-image img { max-width: 220px !important; }
+    body[data-route="interview_console"] #ic-begin-title { font-size: 24px !important; }
+    body[data-route="interview_console"] #ic-no-matrix-msg-text { font-size: 15px !important; }
+}
+
+/* Phone: candidate list on top, console below, whole page scrolls */
+@media (max-width: 768px) {
+    body[data-route="interview_console"] #ic-root {
+        flex-direction: column; height: auto; min-height: calc(100vh - 60px);
+        overflow: visible; padding: 8px !important;
+    }
+    body[data-route="interview_console"] .ic-sidebar,
+    body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar {
+        width: 100%; min-width: 0; max-width: none; flex: 0 0 auto;
+        max-height: 38vh; border-radius: 16px; padding: 10px 0 10px 10px;
+    }
+    body[data-route="interview_console"] #ic-root.has-selection .ic-sidebar { max-height: 28vh; }
+    body[data-route="interview_console"] .ic-main,
+    body[data-route="interview_console"] #ic-root.has-selection .ic-main {
+        overflow: visible; border-radius: 16px; padding-left: 0; margin-top: 8px;
+    }
+    body[data-route="interview_console"] .ic-header { padding: 8px 4px; gap: 8px; }
+    body[data-route="interview_console"] .ic-header-field,
+    body[data-route="interview_console"] .ic-header .ic-dashboard-link { margin-left: 0 !important; }
+    body[data-route="interview_console"] .ic-actions-right { margin-left: 0; width: 100%; justify-content: space-between; gap: 8px; }
+    body[data-route="interview_console"] .ic-matrix-container {
+        margin: 8px 0 0 0; padding: 8px; overflow: visible; transform: none;
+    }
+    body[data-route="interview_console"] .ic-table-scroll { flex: none; max-height: 70vh; }
+    body[data-route="interview_console"] .ic-camera-card { padding: 16px; }
+    body[data-route="interview_console"] .ic-camera-view,
+    body[data-route="interview_console"] .ic-camera-preview { height: 52vh; }
+    body[data-route="interview_console"] .ic-camera-actions { flex-wrap: wrap; }
+    body[data-route="interview_console"] .ic-camera-tools { margin-right: 0; flex: 1 1 100%; order: -1; }
+    body[data-route="interview_console"] .ic-camera-tools .ic-camera-btn,
+    body[data-route="interview_console"] .ic-camera-actions > .ic-camera-btn { flex: 1 1 0; min-width: 0; padding: 0 12px; }
+}
