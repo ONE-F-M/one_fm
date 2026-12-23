@@ -926,14 +926,6 @@ def create_shift_assignment(roster, date, time):
 		msg = frappe.render_template('one_fm/templates/emails/missing_shift_assignment.html', context={"rosters": roster})
 		sendemail(sender=sender, recipients= recipient, content=msg, subject="Shift Assignment Failed", delayed=False)
 
-def missing_shift_assignment_support_email(roster, is_scheduler_email=False):
-	sender = frappe.get_value("Email Account", filters = {"default_outgoing": 1}, fieldname = "email_id") or None
-	recipient = frappe.get_value("Email Account", {"name":"Support"}, ["email_id"])
-	if not recipient:
-		return
-	msg = frappe.render_template('one_fm/templates/emails/missing_shift_assignment.html', context={"rosters": roster})
-	sendemail(sender=sender, recipients= recipient, content=msg, subject="Missed Shift Assignments List", delayed=False, is_scheduler_email=is_scheduler_email)
-
 def create_overtime_shift_assignment(schedule, date):
 		try:
 			# Idempotency guard: the scheduler runs every 5 minutes, so skip if an
