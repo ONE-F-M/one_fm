@@ -758,7 +758,6 @@ scheduler_events = {
 		],
 		"0 * * * *":[ # Creates the missing checkin record per shift, runs every hour
 			"one_fm.one_fm.doctype.missing_checkin.missing_checkin.create_missing_checkin_record",
-			"one_fm.api.tasks.notify_approver_about_pending_shift_request",
 			"one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_hourly"
 		],
         "* * * * *": [ # Runs every minute
