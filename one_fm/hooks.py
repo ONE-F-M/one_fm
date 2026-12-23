@@ -237,6 +237,10 @@ has_permission = {
 	"Shift Permission": "one_fm.permissions.shift_permission_has_permission"
 }
 
+# A Temporary Access Request item names a document through a Dynamic Link. Without this, any
+# document listed on a draft or submitted TAR could no longer be deleted.
+ignore_links_on_delete = ["Temporary Access Request Item"]
+
 standard_queries = {
 	"Operations Role": "one_fm.operations.doctype.operations_role.operations_role.get_operations_role_list",
 	"Warehouse": "one_fm.overrides.queries.warehouse_query",
@@ -248,6 +252,13 @@ doc_events = {
 	"*":{
 		"on_trash":[
 			"one_fm.overrides.todo.delete_linked_todos"
+		],
+		# Temporary Access Request: both return at once for users without a TAR grant.
+		"before_print":[
+			"one_fm.one_fm.doctype.temporary_access_request.access.deny_print_through_tar"
+		],
+		"onload":[
+			"one_fm.one_fm.doctype.temporary_access_request.access.log_read_through_tar"
 		]
 	},
 	# Each of these carries the Preparation that opened it. Its own save, cancel and delete
@@ -675,11 +686,10 @@ scheduler_events = {
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",
 		'one_fm.utils.send_gp_letter_attachment_reminder3',
 		'one_fm.utils.send_gp_letter_reminder',
-        "one_fm.overrides.attendance.run_attendance_marking_hourly",
 		"one_fm.api.tasks.validate_shift_assignment",
-		'one_fm.overrides.employee_checkin.auto_generate_checkin',
 		# Email rejected candidates once 48 hours have passed since their rejection.
 		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
+		"one_fm.operations.store_reviewer.fill_store_reviewer_shifts",
 		# WI-005234: requeue emails lost to a dropped SMTP relay connection.
 		"one_fm.events.email_queue.requeue_relay_dropped_emails",
 	],
@@ -695,8 +705,6 @@ scheduler_events = {
 			'one_fm.grd.doctype.work_permit.work_permit.system_remind_transfer_operator_to_apply',
 			'one_fm.grd.doctype.medical_insurance.medical_insurance.system_remind_renewal_operator_to_apply_mi',#mi
 			'one_fm.grd.doctype.medical_insurance.medical_insurance.system_remind_transfer_operator_to_apply_mi',
-			'one_fm.grd.doctype.residency.residency.system_remind_renewal_operator_to_apply',#moi
-			'one_fm.grd.doctype.residency.residency.system_remind_transfer_operator_to_apply',
 			'one_fm.grd.doctype.paci.paci.system_remind_renewal_operator_to_apply',#paci
 			'one_fm.grd.doctype.paci.paci.system_remind_transfer_operator_to_apply',
 			'one_fm.grd.doctype.paci.paci.notify_operator_to_take_hawiyati_renewal',#paci hawiyati
@@ -705,22 +713,14 @@ scheduler_events = {
 			# refusal. On this schedule because it only counts working days anyway.
 			'one_fm.grd.doctype.work_permit.work_permit.auto_reject_unanswered_previous_company'
 		],
-		"0/15 * * * *": [ #At every 15th minute from 0 through 59.”
-			# 'one_fm.api.tasks.process_attendance',
-			"one_fm.api.tasks.update_shift_type"
-		],
 		"0/5 * * * *": [
-			"one_fm.api.tasks.run_checkin_reminder",
 			# "one_fm.api.tasks.checkin_checkout_supervisor_reminder",
 			# "one_fm.api.tasks.checkin_checkout_initial_reminder",
 			# "one_fm.api.tasks.checkin_checkout_final_reminder",
 			# "one_fm.api.tasks.checkin_deadline",
-			"one_fm.api.tasks.overtime_shift_assignment",
 			#"one_fm.api.tasks.automatic_checkout",
 			"one_fm.one_fm.doctype.password_reset_token.password_reset_token.revoke_password_tokens",
-		],
-		"37 23 * * *": [  #“At 23:37.”
-			'one_fm.api.tasks.issue_penalties'
+			"one_fm.one_fm.doctype.temporary_access_request.access.sync_all_temporary_access",
 		],
 		"30 10 * * *": [
 			'one_fm.utils.create_gp_letter_request'
@@ -759,35 +759,14 @@ scheduler_events = {
 		"05 23 1-31 * *": [ #“At 23:05 on every day-of-month from 1 through 31.”
 			'one_fm.tasks.one_fm.daily.roster_projection_view_task',
 		],
-		"15 0 * * *": [ # create shift assignment
-			'one_fm.api.tasks.assign_am_shift'
-		],
-		"45 1 * * *": [ # validate shift assignment
-			'one_fm.api.tasks.validate_am_shift_assignment'
-		],
 		"15 13 * * *":[ # Attendance Check
 			'one_fm.one_fm.doctype.attendance_check.attendance_check.attendance_check_pending_approval_check'
 		],
         "0 6 * * *": [ # update currency exchange rates daily at 6 am
 			"one_fm.tasks.one_fm.currency_exchange.update_currency_exchange_rates"
 		],
-		"15 12 * * *": [
-			# create shift assignment
-			'one_fm.api.tasks.assign_pm_shift',
-			# Roster Day Off Checker: 12:15 pm, preponed from 01:30 pm (WI-001704); runs after
-			# attendance is marked. Kept in this list rather than in its own "15 12 * * *"
-			# key, because scheduler_events is a plain dict: a duplicate cron key silently
-			# drops the earlier entry, and bench migrate then deletes the Scheduled Job Type.
-			'one_fm.operations.doctype.roster_day_off_checker.roster_day_off_checker.generate_checker',
-		],
-		"45 13 * * *": [ # validate shift assignmet
-			'one_fm.api.tasks.validate_pm_shift_assignment'
-		],
 		"45 12 * * *": [ # mark all attendance for previous day at 12:45 pm today
 			'one_fm.overrides.attendance.mark_all_attendance'
-		],
-        "45 00 * * *": [ # mark all days off for previous day at 12:45 am today
-			'one_fm.overrides.attendance.mark_day_off_for_yesterday'
 		],
         "55 12 * * *": [ # mark attendance for previous day mark_for_active_employees at 12:45 pm today
 			'one_fm.overrides.attendance.schedule_mark_for_active_employees'

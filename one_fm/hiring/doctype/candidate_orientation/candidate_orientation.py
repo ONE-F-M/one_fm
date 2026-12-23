@@ -58,10 +58,7 @@ class CandidateOrientation(Document):
 				frappe.throw(_("Please mark all Done in Check List to Complete the Orientation"))
 
 	def on_cancel(self):
-		if self.workflow_state == 'Cancelled':
-			update_onboarding_doc(self, cancel_oe = True)
-		else:
-			update_onboarding_doc(self, True)
+		update_onboarding_doc(self, True)
 
 	def on_trash(self):
 		if self.docstatus == 0:

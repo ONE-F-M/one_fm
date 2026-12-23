@@ -183,3 +183,24 @@ class TestCompleteResidency(FrappeTestCase):
 		run("Complete Residency", a_residency(employee=self.employee, renewal_or_extend="Renewal Expat", category="Renewal",
 			new_residency_expiry_date=today(), damj_is_applicable=1, original_civil_id="299999999999"))
 		self.assertEqual(frappe.db.get_value("Employee", self.employee, "one_fm_civil_id"), "299999999999")
+
+
+class TestResidencyReminderJobsRemoved(FrappeTestCase):
+	REMOVED = (
+		"system_remind_renewal_operator_to_apply",
+		"system_remind_transfer_operator_to_apply",
+		"notification_reminder",
+		"email_notification_reminder",
+	)
+
+	def test_no_residency_reminder_is_scheduled(self):
+		from one_fm import hooks
+
+		scheduled = [method for methods in hooks.scheduler_events["cron"].values() for method in methods]
+		self.assertFalse([m for m in scheduled if "residency.residency.system_remind" in m])
+		self.assertIn("one_fm.grd.doctype.paci.paci.system_remind_renewal_operator_to_apply", scheduled)
+
+	def test_the_reminder_functions_are_gone(self):
+		from one_fm.grd.doctype.residency import residency
+
+		self.assertFalse([name for name in self.REMOVED if hasattr(residency, name)])

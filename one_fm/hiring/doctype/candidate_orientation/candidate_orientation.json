@@ -165,7 +165,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2021-06-20 14:02:36.395350",
+ "modified": "2026-12-15 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Hiring",
  "name": "Candidate Orientation",
@@ -181,6 +181,18 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "write": 1
+  },
+  {
+   "amend": 1,
+   "cancel": 1,
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "role": "Onboarding Officer",
+   "select": 1,
+   "submit": 1,
    "write": 1
   }
  ],

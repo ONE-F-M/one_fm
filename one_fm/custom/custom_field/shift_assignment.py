@@ -64,14 +64,16 @@ def get_shift_assignment_custom_fields():
                 "fieldtype": "Datetime",
                 "label": "End Datetime",
                 "insert_after": "start_datetime",
-                "read_only": 1
+                "read_only": 1,
+                "search_index": 1
             },
             {
                 "fieldname": "start_datetime",
                 "fieldtype": "Datetime",
                 "label": "Start Datetime",
                 "insert_after": "end_date",
-                "read_only": 1
+                "read_only": 1,
+                "search_index": 1
             },
             {
                 "fieldname": "check_out_site",
