@@ -677,7 +677,6 @@ scheduler_events = {
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",
 		'one_fm.utils.send_gp_letter_attachment_reminder3',
 		'one_fm.utils.send_gp_letter_reminder',
-		"one_fm.api.tasks.validate_shift_assignment",
 		# Email rejected candidates once 48 hours have passed since their rejection.
 		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
 		"one_fm.operations.store_reviewer.fill_store_reviewer_shifts",
