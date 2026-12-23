@@ -216,11 +216,12 @@ permission_query_conditions = {
 	"Penalty Issuance": "one_fm.legal.doctype.penalty_issuance.penalty_issuance.get_permission_query_conditions",
 	"HR Enquiry": "one_fm.legal.doctype.hr_enquiry.hr_enquiry.get_permission_query_conditions",
 	"Issue": "one_fm.utils.get_issue_permission_query_conditions",
-    "Leave Application": "one_fm.permissions.leave_application_list_",
+    "Leave Application": "one_fm.permissions.leave_application_query",
+	"Shift Permission": "one_fm.permissions.shift_permission_query",
     "Roster Post Actions":"one_fm.one_fm.doctype.roster_post_actions.roster_post_actions.get_permission_query_conditions",
 	"Roster Employee Actions": "one_fm.one_fm.doctype.roster_employee_actions.roster_employee_actions.get_permission_query_conditions",
 	"Warehouse": "one_fm.permissions.warehouse_list",
-	"Attendance Request": "one_fm.overrides.attendance_request.get_permission_query_conditions"
+	"Attendance Request": "one_fm.permissions.attendance_request_query"
 }
 
 has_permission = {
@@ -230,7 +231,10 @@ has_permission = {
 	"Issue": "one_fm.utils.has_permission_to_issue",
 	"Notification Settings":'one_fm.overrides.notification_settings.has_permission_',
 	"Contracts": "one_fm.operations.doctype.contracts.contracts.contracts_has_permission",
-	"Arrival and Deployment": "one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment.has_permission"
+	"Arrival and Deployment": "one_fm.one_fm.doctype.arrival_and_deployment.arrival_and_deployment.has_permission",
+	"Leave Application": "one_fm.permissions.leave_application_has_permission",
+	"Attendance Request": "one_fm.permissions.attendance_request_has_permission",
+	"Shift Permission": "one_fm.permissions.shift_permission_has_permission"
 }
 
 standard_queries = {

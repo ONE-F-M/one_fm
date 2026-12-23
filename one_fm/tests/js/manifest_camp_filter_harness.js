@@ -27,7 +27,7 @@ const parsed = args.parsed || [];
 let counters = "";
 const $container = { find: () => ({ html: (h) => { counters = h; } }) };
 
-["buildTrips", "tripHasCamp", "campTrips", "renderCounters", "tripDirection", "slotVehicleLine"]
+["offDutyStatus", "buildTrips", "tripHasCamp", "campTrips", "renderCounters", "tripDirection", "slotVehicleLine"]
 	.forEach((name) => eval(extract(name).replace(`function ${name}(`, `globalThis.${name} = function (`)));
 
 renderCounters();

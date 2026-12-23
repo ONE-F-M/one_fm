@@ -161,7 +161,13 @@ class FakeManifest:
 		self.active_stop_sequence = 0
 		self.trip_direction = ""
 		self.trip_group = ""
+		self.driver_name = None
+		self.flags = frappe._dict()
 		self.saves = 0
+		# Day Off / Leave labels (HD 1990277): what the next stamp reports, and whether the
+		# user may write. The real stamp reads the roster, which this fake has no part in.
+		self.label_change = False
+		self.can_write = True
 
 	def is_new(self):
 		return False
@@ -177,6 +183,14 @@ class FakeManifest:
 
 	def check_permission(self, *_a, **_k):
 		pass
+
+	def has_permission(self, *_a, **_k):
+		return self.can_write
+
+	def stamp_off_duty_status(self, *_a, **_k):
+		self.stamped_with = _a
+		changed, self.label_change = self.label_change, False
+		return changed
 
 	def save(self, *_a, **_k):
 		self.saves += 1
@@ -407,6 +421,41 @@ class TestManifestPayloadParity(FrappeTestCase):
 		changed = dict(EMPLOYEES, **{"EMP-1": ("Alice B", "111")})
 		self._call(manifest, employees=changed)
 		self.assertEqual(manifest.saves, 1)
+
+	def _loaded_twice(self):
+		manifest = FakeManifest([])
+		self._call(manifest)
+		for n, row in enumerate(manifest.transportation_manifest_details):
+			row.name = f"ROW-{n}"
+			row.scheduled_time = to_timedelta(row.scheduled_time)
+		manifest.saves = 0
+		return manifest
+
+	def test_a_changed_day_off_label_alone_is_saved(self):
+		"""HD 1990277: a roster change during the day relabels a rider on the next load."""
+		manifest = self._loaded_twice()
+		manifest.label_change = True
+		self._call(manifest)
+		self.assertEqual(manifest.saves, 1)
+
+	def test_a_changed_label_is_not_saved_for_a_reader(self):
+		"""Somebody who may only read the manifest sees the label but stores nothing."""
+		manifest = self._loaded_twice()
+		manifest.label_change = True
+		manifest.can_write = False
+		self._call(manifest)
+		self.assertEqual(manifest.saves, 0)
+
+	def test_a_row_on_a_card_the_plan_dropped_is_judged_like_validate(self):
+		"""Its night-shift card still decides the roster day, as it does on any other save."""
+		manifest = self._loaded_twice()
+		manifest.transportation_manifest_details.append(frappe._dict(
+			name="ROW-KEPT", employee="EMP-9", transportation_shipment="TS-OLD",
+			attendance_status="Present", employee_action="Boarding",
+		))
+		with patch.object(_ts, "overnight_return_cards", side_effect=lambda cards: {c for c in cards if c == "TS-OLD"}):
+			self._call(manifest)
+		self.assertIn("TS-OLD", manifest.stamped_with[1])
 
 
 
