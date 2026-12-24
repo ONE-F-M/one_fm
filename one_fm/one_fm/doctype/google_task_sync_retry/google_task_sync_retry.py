@@ -136,7 +136,9 @@ def process_due_retries():
 		pluck="name",
 	):
 		run_retry(name)
-		frappe.db.commit()  # one row per transaction, so one bad row cannot undo the others
+		# Scheduler job: commit after each row so one failing retry cannot roll back the rows
+		# already sent to Google (their Google side cannot be rolled back).
+		frappe.db.commit()  # nosemgrep
 
 
 def run_retry(name: str):
