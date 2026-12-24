@@ -46,8 +46,16 @@ from hrms.hr.doctype.leave_policy_assignment.leave_policy_assignment import Leav
 from hrms.hr.doctype.goal.goal import get_children
 from erpnext.controllers.stock_controller import StockController
 from one_fm.overrides.stock_controller import make_batches_with_supplier_batch_id
+from frappe.automation.doctype.assignment_rule import assignment_rule as core_assignment_rule
 from frappe.automation.doctype.assignment_rule.assignment_rule import AssignmentRule
-from one_fm.overrides.assignment_rule import do_assignment, get_user_based_on_process_task, get_user
+from one_fm.overrides.assignment_rule import (
+    do_assignment,
+    get_user_based_on_process_task,
+    get_user,
+    clear_assignment,
+    get_assignments,
+    reopen_closed_assignment,
+)
 from one_fm.overrides.goal import get_childrens
 from frappe.core.doctype.user_permission import user_permission
 from one_fm.permissions import get_custom_user_permissions
@@ -98,6 +106,10 @@ ShiftAssignment = ShiftAssignmentOverride
 AssignmentRule.do_assignment = do_assignment
 AssignmentRule.get_user_based_on_process_task = get_user_based_on_process_task
 AssignmentRule.get_user = get_user
+AssignmentRule.clear_assignment = clear_assignment
+# apply() looks these up on the module at call time
+core_assignment_rule.get_assignments = get_assignments
+core_assignment_rule.reopen_closed_assignment = reopen_closed_assignment
 
 from one_fm.overrides.reports.stock_balance_override import override_stock_balance
 override_stock_balance()
