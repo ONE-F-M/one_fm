@@ -1,6 +1,6 @@
 import json
 import frappe
-from frappe.utils import get_url_to_form, getdate
+from frappe.utils import convert_utc_to_system_timezone, get_datetime, get_url_to_form, getdate
 from bs4 import BeautifulSoup
 from datetime import datetime,timezone, timedelta
 from one_fm.processor import is_user_id_company_prefred_email_in_employee, sendemail
@@ -129,8 +129,33 @@ def get_mapped_status_from_google_task(task):
         return "Closed"
     return "Open"
 
-@frappe.whitelist()
+def is_erp_origin_todo(todo):
+    """WI-004989: a ToDo made in ERP (it has a reference, or its source is not Google Task) owns its own fields."""
+    return bool(todo.reference_type) or todo.custom_source != "Google Task"
+
+
+def resolve_status_for_terminal_todo(todo, google_task, mapped_status):
+    """WI-004989: the status the sync may give a ToDo, read before anything is written to it.
+
+    A Closed or Cancelled ToDo keeps its status when its Google Task was deleted, or was not
+    changed after the ToDo (Google "updated" is UTC, ToDo "modified" is system time).
+    """
+    if todo.status not in ("Closed", "Cancelled"):
+        return mapped_status
+    if google_task.get("deleted"):
+        return todo.status
+    google_updated = convert_utc_to_system_timezone(
+        datetime.fromisoformat(google_task["updated"].replace("Z", "+00:00"))
+    ).replace(tzinfo=None)
+    if google_updated <= get_datetime(todo.modified):
+        return todo.status
+    return mapped_status
+
+
+@frappe.whitelist(methods=["POST"])
 def sync_google_tasks_with_todos():
+    # WI-004989: the ONEFM General Setting button; it syncs every user, so only a System Manager may run it
+    frappe.only_for("System Manager")
     try:
         # Skip if general trigger is not enabled
         if not is_google_task_synchronization_enabled():
@@ -152,14 +177,16 @@ def sync_google_tasks_with_todos():
         return { "error": True, "message" : str(e) }
 
 
-@frappe.whitelist()
-def sync_google_tasks_for_users(user_emails=[], timedelta_kwargs=None):
+def sync_google_tasks_for_users(user_emails=None, timedelta_kwargs=None):
+    # WI-004989: not whitelisted; it runs only as the background job queued above, or from a patch
     all_google_tasks = []
 
     # Iterate through user emails having google account and fetch each user's tasks
-    for user_email in user_emails:
+    for user_email in user_emails or []:
         try:
             service = get_google_task_service(user_email)
+            if not service:
+                continue
 
             if timedelta_kwargs is None:
                 timedelta_kwargs = {"minutes": 5}
@@ -195,10 +222,14 @@ def sync_google_tasks_for_users(user_emails=[], timedelta_kwargs=None):
             if todos:
                 # If ToDo already exists
                 todo = frappe.get_doc("ToDo", todos[0]["name"])
-                todo.db_set("description", task_description)
-                todo.db_set("custom_google_task_title", task_title)
-                todo.db_set("date", due_date)
-                todo.db_set("allocated_to", allocated_to)
+                # WI-004989: same rules as the Processa sync scripts. Decide the status first,
+                # because the field writes below change todo.modified.
+                mapped_status = resolve_status_for_terminal_todo(todo, google_task, mapped_status)
+                if not is_erp_origin_todo(todo):
+                    todo.db_set("description", task_description)
+                    todo.db_set("custom_google_task_title", task_title)
+                    todo.db_set("date", due_date)
+                    todo.db_set("allocated_to", allocated_to)
 
                 # If status doesnot match
                 if mapped_status != todo.status:
@@ -214,6 +245,9 @@ def sync_google_tasks_for_users(user_emails=[], timedelta_kwargs=None):
                     else:
                         todo.db_set("status", mapped_status)
             else:
+                # A deleted or hidden Google Task has nothing to bring into ERP
+                if google_task.get("deleted") or google_task.get("hidden"):
+                    continue
                 # If ToDo doesn't exist, create a new ToDo with google task details
                 new_todo = frappe.get_doc({
                     "doctype": "ToDo",

@@ -197,3 +197,106 @@ class TestToDoProcessModelOwnership(FrappeTestCase):
             "create_google_task_on_todo_creation_in_erp",
         ):
             self.assertFalse(hasattr(todo_mod, name), name)
+
+
+class TestLegacyGoogleTaskSync(FrappeTestCase):
+    """WI-004989: the old Python sync (ONEFM General Setting button) follows the same rules as the Processa sync."""
+
+    USER = "Administrator"
+
+    def make_todo(self, status="Open", source="Google Task", reference_type=None, minutes_ago=0):
+        import frappe
+        from frappe.utils import add_to_date, now_datetime
+
+        task_id = "gtask-" + frappe.generate_hash(length=10)
+        todo = frappe.get_doc({
+            "doctype": "ToDo",
+            "name": frappe.generate_hash(length=10),
+            "status": status,
+            "description": "ERP description",
+            "custom_google_task_title": "ERP title",
+            "custom_google_task_id": task_id,
+            "allocated_to": self.USER,
+            "custom_source": source,
+            "reference_type": reference_type,
+        })
+        todo.set_user_and_timestamp()
+        todo.db_insert()
+        frappe.db.set_value("ToDo", todo.name, "modified", add_to_date(now_datetime(), minutes=-minutes_ago), update_modified=False)
+        return todo.name, task_id
+
+    def google_task(self, task_id, status="needsAction", deleted=False, updated_minutes=0):
+        from datetime import datetime, timedelta, timezone
+
+        updated = datetime.now(timezone.utc) + timedelta(minutes=updated_minutes)
+        task = {"id": task_id, "title": "Google title", "notes": "Google notes", "status": status,
+                "updated": updated.strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+        if deleted:
+            task["deleted"] = True
+        return task
+
+    def run_sync(self, *tasks):
+        service = MagicMock()
+        service.tasks.return_value.list.return_value.execute.return_value = {"items": list(tasks)}
+        with patch("one_fm.overrides.todo.get_google_task_service", return_value=service):
+            todo_mod.sync_google_tasks_for_users(user_emails=[self.USER])
+        return service
+
+    def value(self, name, field):
+        import frappe
+        return frappe.db.get_value("ToDo", name, field)
+
+    def test_closed_todo_keeps_status_when_google_task_is_older(self):
+        name, task_id = self.make_todo(status="Closed")
+        self.run_sync(self.google_task(task_id, updated_minutes=-30))
+        self.assertEqual(self.value(name, "status"), "Closed")
+
+    def test_closed_todo_takes_status_when_google_task_is_newer(self):
+        name, task_id = self.make_todo(status="Closed", minutes_ago=60)
+        self.run_sync(self.google_task(task_id, updated_minutes=0))
+        self.assertEqual(self.value(name, "status"), "Open")
+
+    def test_deleted_google_task_does_not_flip_closed_todo(self):
+        name, task_id = self.make_todo(status="Closed", minutes_ago=60)
+        self.run_sync(self.google_task(task_id, deleted=True))
+        self.assertEqual(self.value(name, "status"), "Closed")
+
+    def test_erp_origin_todo_keeps_its_fields(self):
+        for source, reference_type in (("ERPNext", None), ("Google Task", "Task")):
+            name, task_id = self.make_todo(source=source, reference_type=reference_type)
+            self.run_sync(self.google_task(task_id))
+            self.assertEqual(self.value(name, "description"), "ERP description")
+            self.assertEqual(self.value(name, "custom_google_task_title"), "ERP title")
+
+    def test_google_origin_todo_takes_google_fields(self):
+        name, task_id = self.make_todo(source="Google Task")
+        self.run_sync(self.google_task(task_id))
+        self.assertEqual(self.value(name, "description"), "Google notes")
+        self.assertEqual(self.value(name, "custom_google_task_title"), "Google title")
+
+    def test_deleted_unknown_google_task_creates_no_todo(self):
+        import frappe
+        self.run_sync(self.google_task("gtask-unknown-deleted", deleted=True))
+        self.assertFalse(frappe.db.exists("ToDo", {"custom_google_task_id": "gtask-unknown-deleted"}))
+
+    def test_missing_service_is_skipped(self):
+        with patch("one_fm.overrides.todo.get_google_task_service", return_value=None), \
+                patch("frappe.log_error") as log_error:
+            todo_mod.sync_google_tasks_for_users(user_emails=[self.USER])
+        log_error.assert_not_called()
+
+    def test_per_user_sync_is_not_whitelisted(self):
+        import frappe
+        self.assertNotIn(todo_mod.sync_google_tasks_for_users, frappe.whitelisted)
+
+    def test_settings_button_needs_system_manager(self):
+        import frappe
+        self.assertIn(todo_mod.sync_google_tasks_with_todos, frappe.whitelisted)
+        # frappe.only_for lets every caller through while a test runs, so switch that off here
+        frappe.flags.in_test = False
+        try:
+            with self.set_user("Guest"), patch("one_fm.overrides.todo.frappe.enqueue") as enqueue:
+                self.assertRaises(frappe.PermissionError, todo_mod.sync_google_tasks_with_todos)
+            enqueue.assert_not_called()
+        finally:
+            frappe.flags.in_test = True
