@@ -5,7 +5,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, now_datetime
 
-from one_fm.scripts.reclassify_rule_cancelled_todos import execute
+from one_fm.patches.v15_0.reclassify_finished_todo_statuses import reclassify
 
 ASSIGNEE = "reclassify-assignee@example.com"
 OTHER = "reclassify-other@example.com"
@@ -61,7 +61,7 @@ class TestReclassifyRuleCancelledToDos(FrappeTestCase):
 		frappe.db.rollback()
 
 	def run_script(self, *todos, apply=True):
-		return execute(apply=apply, todos=[t.name for t in todos])
+		return reclassify(apply=apply, todos=[t.name for t in todos])
 
 	def status_of(self, todo):
 		return frappe.db.get_value("ToDo", todo.name, "status")

@@ -1,5 +1,5 @@
 """
-One-off correction: give every finished ToDo the status its own history supports.
+Give every finished ToDo the status its own history supports.
 
 DocType: ToDo. Field changed: status (Closed <-> Cancelled only). A Version row is
 added for every ToDo touched so its timeline shows the correction.
@@ -27,24 +27,17 @@ Rule, for each ToDo whose status is Closed or Cancelled
 	Version rows store the status as shown to the user, so translated or older
 	spellings ("Canceled", Arabic labels) are normalised first.
 
-Running it
-	Dry run (default, changes nothing, prints counts):
-		bench execute one_fm.scripts.reclassify_rule_cancelled_todos.execute
-	Apply:
-		bench execute one_fm.scripts.reclassify_rule_cancelled_todos.execute --kwargs "{'apply': True}"
-	Only some ToDos:
-		bench execute one_fm.scripts.reclassify_rule_cancelled_todos.execute --kwargs "{'todos': ['nqdbeojm8e']}"
-
-	Pages through ToDos by name and commits after each page when applying. Uses
-	update_modified=False and never saves the ToDo, so no hooks, Processa maps or
-	Google calls run. A second run finds nothing to change.
+Pages through ToDos by name: one status UPDATE and one bulk insert of Version
+rows per page, then a commit. The ToDo's modified is not touched and no ToDo is
+saved, so no hooks, Processa maps or Google calls run. Rerunning it finds nothing to change. reclassify(apply=False)
+reports the counts without changing anything.
 """
 
 import json
 from collections import Counter
 
 import frappe
-from frappe.utils import add_to_date, cint
+from frappe.utils import add_to_date, cint, now_datetime
 
 TERMINAL = ("Closed", "Cancelled")
 ACTION_WINDOW_SECONDS = 10
@@ -119,17 +112,31 @@ def correct_status(todo, version, recorded):
 	return recorded
 
 
-def add_timeline_entry(todo_name, old_status, new_status):
-	frappe.get_doc(
-		{
-			"doctype": "Version",
-			"ref_doctype": "ToDo",
-			"docname": todo_name,
-			"data": frappe.as_json(
-				{"changed": [["status", old_status, new_status]], "added": [], "removed": [], "row_changed": []}
-			),
-		}
-	).insert(ignore_permissions=True)
+VERSION_FIELDS = ["name", "owner", "modified_by", "creation", "modified", "docstatus", "ref_doctype", "docname", "data"]
+
+
+def timeline_row(todo_name, old_status, new_status, when):
+	"""A Version row recording the correction, written as Administrator."""
+	data = frappe.as_json(
+		{"changed": [["status", old_status, new_status]], "added": [], "removed": [], "row_changed": []}
+	)
+	return [frappe.generate_hash(length=10), "Administrator", "Administrator", when, when, 0, "ToDo", todo_name, data]
+
+
+def write_page(status_changes, timeline_rows):
+	"""
+	One UPDATE per target status and one bulk insert of Version rows per page.
+	Saving each ToDo or Version would run every document hook tens of thousands
+	of times inside migrate.
+	"""
+	ToDo = frappe.qb.DocType("ToDo")
+	by_target = {}
+	for name, target in status_changes:
+		by_target.setdefault(target, []).append(name)
+	for target, names in by_target.items():
+		frappe.qb.update(ToDo).set(ToDo.status, target).where(ToDo.name.isin(names)).run()
+	if timeline_rows:
+		frappe.db.bulk_insert("Version", fields=VERSION_FIELDS, values=timeline_rows)
 
 
 def get_versions(names):
@@ -145,7 +152,11 @@ def get_versions(names):
 	return by_todo
 
 
-def execute(apply=False, todos=None, page_size=500, limit=None, verbose=False):
+def execute():
+	reclassify(apply=True)
+
+
+def reclassify(apply=False, todos=None, page_size=500, limit=None, verbose=False):
 	apply = bool(cint(apply))
 	page_size = cint(page_size) or 500
 	limit = cint(limit)
@@ -173,6 +184,7 @@ def execute(apply=False, todos=None, page_size=500, limit=None, verbose=False):
 			break
 
 		versions = get_versions([todo.name for todo in page])
+		status_changes, timeline_rows, now = [], [], now_datetime()
 		for todo in page:
 			seen += 1
 			version, recorded = last_status_change(versions.get(todo.name, []))
@@ -198,12 +210,12 @@ def execute(apply=False, todos=None, page_size=500, limit=None, verbose=False):
 			if verbose:
 				print(todo.name, key, "(history:", recorded, "by", version.owner + ")")
 
-			if apply:
-				if target != todo.status:
-					frappe.db.set_value("ToDo", todo.name, "status", target, update_modified=False)
-				add_timeline_entry(todo.name, recorded if target == todo.status else todo.status, target)
+			if target != todo.status:
+				status_changes.append((todo.name, target))
+			timeline_rows.append(timeline_row(todo.name, recorded if target == todo.status else todo.status, target, now))
 
 		if apply:
+			write_page(status_changes, timeline_rows)
 			frappe.db.commit()
 
 		if todos or (limit and seen >= limit):
