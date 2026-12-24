@@ -300,3 +300,89 @@ class TestLegacyGoogleTaskSync(FrappeTestCase):
             enqueue.assert_not_called()
         finally:
             frappe.flags.in_test = True
+
+
+class TestGoogleTaskService(FrappeTestCase):
+    """A Google refusal is found once, skips the user for an hour and is logged at most once a day."""
+
+    def setUp(self):
+        import frappe
+        frappe.cache.delete_keys("one_fm:google_tasks:")
+        self.addCleanup(frappe.cache.delete_keys, "one_fm:google_tasks:")
+        patches = {
+            "has_account": patch("one_fm.overrides.todo.is_user_id_company_prefred_email_in_employee", return_value=True),
+            "get_credentials": patch("one_fm.one_fm.google_credentials.get_credentials"),
+            "build": patch("googleapiclient.discovery.build", return_value="SERVICE"),
+            "info": patch("one_fm.one_fm.google_credentials.load_service_account_info",
+                          return_value={"client_email": "sa@example.iam.gserviceaccount.com", "client_id": "1234567890"}),
+            "log_error": patch("frappe.log_error"),
+        }
+        self.m = {name: p.start() for name, p in patches.items()}
+        for p in patches.values():
+            self.addCleanup(p.stop)
+
+    def refuse_with(self, error):
+        self.m["get_credentials"].return_value.refresh.side_effect = error
+
+    def log_titles(self):
+        return [c.kwargs.get("title") for c in self.m["log_error"].call_args_list]
+
+    def test_token_ok_returns_the_service(self):
+        self.assertEqual(todo_mod.get_google_task_service("a@one-fm.com"), "SERVICE")
+        self.m["get_credentials"].assert_called_once_with([todo_mod.GOOGLE_TASKS_SCOPE], subject="a@one-fm.com")
+        self.m["log_error"].assert_not_called()
+
+    def test_everyone_refused_gives_one_admin_message_a_day(self):
+        from google.auth.exceptions import RefreshError
+        self.refuse_with(RefreshError("unauthorized_client: Client is unauthorized to retrieve access tokens"))
+        for user in ("a@one-fm.com", "b@one-fm.com", "c@one-fm.com"):
+            self.assertIsNone(todo_mod.get_google_task_service(user))
+        self.assertEqual(self.log_titles(), ["Google Tasks: permission missing for the ONE FM service account"])
+        message = self.m["log_error"].call_args.kwargs["message"]
+        self.assertIn("1234567890", message)
+        self.assertIn(todo_mod.GOOGLE_TASKS_SCOPE, message)
+
+    def test_refused_user_is_skipped_for_the_pause(self):
+        from google.auth.exceptions import RefreshError
+        self.refuse_with(RefreshError("unauthorized_client"))
+        todo_mod.get_google_task_service("a@one-fm.com")
+        self.m["get_credentials"].reset_mock()
+        self.assertIsNone(todo_mod.get_google_task_service("a@one-fm.com"))
+        self.m["get_credentials"].assert_not_called()
+
+    def test_one_refused_user_after_others_synced_is_logged_once_for_that_user(self):
+        import frappe
+        from google.auth.exceptions import RefreshError
+        todo_mod.get_google_task_service("ok@one-fm.com")
+        self.refuse_with(RefreshError("invalid_grant: Invalid email or User ID"))
+        todo_mod.get_google_task_service("gone@one-fm.com")
+        frappe.cache.delete_value(todo_mod._google_cache_key("refused", "gone@one-fm.com"))
+        todo_mod.get_google_task_service("gone@one-fm.com")
+        self.assertEqual(self.log_titles(), ["Google Tasks: Google refused gone@one-fm.com"])
+
+    def test_unauthorized_client_after_someone_synced_is_a_user_problem(self):
+        from google.auth.exceptions import RefreshError
+        todo_mod.get_google_task_service("ok@one-fm.com")
+        self.refuse_with(RefreshError("unauthorized_client"))
+        todo_mod.get_google_task_service("other-domain@armor-services.com")
+        self.assertEqual(self.log_titles(), ["Google Tasks: Google refused other-domain@armor-services.com"])
+
+    def test_google_temporarily_down_still_returns_the_service(self):
+        from google.auth.exceptions import RefreshError, TransportError
+        for error in (RefreshError("internal_failure", retryable=True), TransportError("connection reset")):
+            self.refuse_with(error)
+            self.assertEqual(todo_mod.get_google_task_service("a@one-fm.com"), "SERVICE")
+        self.m["log_error"].assert_not_called()
+
+    def test_user_without_google_account_is_logged_once_a_day(self):
+        self.m["has_account"].return_value = False
+        for _ in range(3):
+            self.assertIsNone(todo_mod.get_google_task_service("x@one-fm.com"))
+        self.assertEqual(len(self.m["log_error"].call_args_list), 1)
+        self.m["get_credentials"].assert_not_called()
+
+    def test_missing_key_is_logged_once_a_day(self):
+        self.m["get_credentials"].side_effect = Exception("No Google service account is configured")
+        for user in ("a@one-fm.com", "b@one-fm.com"):
+            self.assertIsNone(todo_mod.get_google_task_service(user))
+        self.assertEqual(self.log_titles(), ["Error reading Google credentials"])
