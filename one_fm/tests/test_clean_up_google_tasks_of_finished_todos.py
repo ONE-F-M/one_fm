@@ -1,3 +1,4 @@
+import fnmatch
 import importlib
 from unittest.mock import patch
 
@@ -487,8 +488,25 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 			self.allowance_patch.start()
 
 	def test_state_is_kept_per_site(self):
-		self.assertTrue(cleanup.plan_key(USER).startswith(frappe.local.site + "|"))
-		self.assertTrue(cleanup.running_key().startswith(frappe.local.site + "|"))
+		for key in (cleanup.plan_key(USER), cleanup.running_key(), cleanup.state_key("writes:2026-12-24")):
+			self.assertIn(":" + frappe.local.site + ":", key)
+
+	def test_state_keys_are_allowed_for_the_rq_redis_user(self):
+		# With use_rq_auth on, the bench's Redis user may only use keys matching
+		# Frappe's own ACL rules; anything else fails with "No permissions".
+		from frappe.utils.redis_queue import RedisQueue
+
+		rules = [rule.replace("[^", "[!") for rule in RedisQueue.get_acl_key_rules()]  # Redis glob to fnmatch
+		for key in (cleanup.plan_key(USER), cleanup.running_key(), cleanup.state_key("writes:2026-12-24")):
+			self.assertTrue(any(fnmatch.fnmatchcase(key, rule) for rule in rules), key)
+
+	def test_patch_never_fails_migrate(self):
+		with patch.object(cleanup, "state", side_effect=RuntimeError("No permissions to access a key")):
+			cleanup.execute()
+
+		(log,) = self.logs_titled("Google Tasks cleanup not started")
+		self.assertIn("No permissions to access a key", log["message"])
+		self.assertEqual(self.queue.jobs, [])
 
 	def test_quota_day_follows_pacific_time(self):
 		# 10:30 in Kuwait on the 25th is still the 24th in California.

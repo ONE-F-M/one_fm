@@ -349,7 +349,11 @@ def state():
 
 
 def state_key(name):
-	return f"{frappe.local.site}|google_tasks_cleanup:{name}"
+	"""
+	Under "rq:": with use_rq_auth on, the Redis user every site's jobs use may only
+	touch keys matching Frappe's ACL rules (rq:[^q]*, rq:queues, rq:queue:<bench>:*).
+	"""
+	return f"rq:one_fm:google_tasks_cleanup:{frappe.local.site}:{name}"
 
 
 def plan_key(user):
@@ -629,7 +633,12 @@ def enqueue_cleanup(users=None):
 
 
 def execute():
-	queued = enqueue_cleanup()
+	# The patch must never fail migrate, and with it the deploy: whatever goes
+	# wrong is logged and the cleanup can be started again later.
+	try:
+		queued = enqueue_cleanup()
+	except Exception:
+		queued = not_started("Starting failed:\n" + frappe.get_traceback()[-1500:])
 	print(f"Google Tasks cleanup: {queued} users queued")
 
 
