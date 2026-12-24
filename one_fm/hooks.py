@@ -347,7 +347,6 @@ doc_events = {
 		"validate": "one_fm.utils.validate_job_applicant",
 		"onload": "one_fm.utils.validate_pam_file_number_and_pam_designation",
 		"on_update": [
-			"one_fm.one_fm.utils.send_notification_to_grd_or_recruiter",
 			"one_fm.utils.on_update_job_applicant",
 			# Stamp the rejection time when the application is rejected. The candidate is
 			# emailed 48 hours later by the hourly send_due_rejection_emails job. on_update
@@ -719,9 +718,6 @@ scheduler_events = {
 			'one_fm.hiring.doctype.transfer_paper.transfer_paper.check_signed_workContract_employee_completed',
 		],
 		# "one_fm.one_fm.grd" doesnt find the module, only "one_fm.grd"
-		"30 12 * * *": [
-            "one_fm.overrides.job_applicant.notify_hr_manager_about_local_transfer"
-		],
 		"05 23 1-31 * *": [ #“At 23:05 on every day-of-month from 1 through 31.”
 			'one_fm.tasks.one_fm.daily.roster_projection_view_task',
 		],

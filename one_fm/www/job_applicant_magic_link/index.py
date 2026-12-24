@@ -7,6 +7,7 @@ from mindee import ClientV2, InferenceParameters, PathInput
 
 
 from dateutil.parser import parse
+from urllib.parse import parse_qs, urlparse
 from frappe import _
 from frappe.utils.password import decrypt
 from frappe.model.document import Document
@@ -436,8 +437,37 @@ def delete_existing_files(reference_doctype,reference_docname, file_url_filter, 
         frappe.log_error(message=frappe.get_traceback(), title="Error deleting existing files")
 
 
+def _get_request_magic_link():
+    """The encrypted link from the request, or from the query of the Referer page address."""
+    if frappe.form_dict.magic_link:
+        return frappe.form_dict.magic_link
+
+    referer = frappe.get_request_header("Referer") or ""
+    return parse_qs(urlparse(referer).query).get("magic_link", [""])[0]
+
+
+def _check_update_allowed(data):
+    """Refuse unless the request link was issued for the applicant being written."""
+    encrypted_magic_link = _get_request_magic_link()
+    if not encrypted_magic_link:
+        frappe.throw(_("A magic link is required"), frappe.PermissionError)
+
+    magic_link = authorize_magic_link(encrypted_magic_link, "Job Applicant", "Job Applicant")
+    link = frappe.db.get_value(
+        "Magic Link", magic_link, ["reference_doctype", "reference_docname"], as_dict=True
+    ) or frappe._dict()
+    if (
+        link.reference_doctype != "Job Applicant"
+        or data.doctype != "Job Applicant"
+        or data.docname != link.reference_docname
+    ):
+        frappe.throw(_("This magic link cannot update this record"), frappe.PermissionError)
+
+
 @frappe.whitelist(allow_guest=True)
 def update_job_applicant():
+    _check_update_allowed(frappe.form_dict)
+
     try:
         data = frappe.form_dict
 

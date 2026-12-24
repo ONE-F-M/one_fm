@@ -422,7 +422,6 @@ class TestHowItIsWiredUp(FrappeTestCase):
 	def test_the_existing_handlers_are_still_registered(self):
 		hooks = frappe.read_file(frappe.get_app_path("one_fm", "hooks.py"))
 		applicant = hooks.split('"Job Applicant": {', 1)[1].split("\n\t}", 1)[0]
-		self.assertIn("one_fm.one_fm.utils.send_notification_to_grd_or_recruiter", applicant)
 		self.assertIn("one_fm.utils.on_update_job_applicant", applicant)
 		self.assertIn("one_fm.utils.validate_job_applicant", applicant)
 
