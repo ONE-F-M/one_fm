@@ -317,16 +317,6 @@ doc_events = {
 			"one_fm.grd.utils.validate_nationality_attestation_rules"
 		]
 	},
-	"Stock Entry": {
-		"validate": [
-			"one_fm.overrides.stock_entry.alert_item_multiple_entry",
-			"one_fm.api.doc_methods.stock_entry.validate_stock_entry_items"
-		],
-		"on_submit": [
-			"one_fm.api.doc_methods.stock_entry.validate_budget",
-			"one_fm.one_fm.doctype.transit_log.transit_log_utils.update_transit_log_from_stock_entry"
-		],
-	},
 	"Purchase Order": {
 		"before_insert": "one_fm.purchase.utils.set_purchase_type_from_rfp",
 		"validate":[
@@ -623,7 +613,6 @@ override_doctype_class = {
     "HD Ticket": "one_fm.overrides.hd_ticket.HDTicketOverride",
     "Task": "one_fm.overrides.task.TaskOverride",
     "Loan": "one_fm.overrides.loan.LoanOverride",
-    "Stock Entry": "one_fm.overrides.stock_entry.StockEntryOverride",
     "Sales Invoice": "one_fm.overrides.sales_invoice.SalesInvoiceOverride",
     "Purchase Invoice": "one_fm.overrides.purchase_invoice.PurchaseInvoiceOverride",
     "Asset": "one_fm.overrides.asset.AssetOverride",
