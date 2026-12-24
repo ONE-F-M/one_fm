@@ -51,78 +51,11 @@ def get_salary_structure_list(doctype, txt, searchfield, start, page_len, filter
             }
         )
 
-@frappe.whitelist()
-def send_notification_to_grd_or_recruiter(doc, method):
-    if doc.one_fm_nationality != "Kuwaiti":
-        if doc.one_fm_is_transferable == 'Yes' and doc.one_fm_cid_number and doc.one_fm_passport_number:
-            notify_grd_to_check_applicant_documents(doc)
-
-        if doc.one_fm_has_issue and doc.one_fm_notify_recruiter == 0:
-            notify_recruiter_after_checking(doc)
-
-def notify_grd_to_check_applicant_documents(doc):
-    """
-    This method is notifying operator with applicant's cid and passport to check on PAM,
-    This method runs on update and it checkes notification log list.
-    """
-    if not doc.one_fm_grd_operator:
-        doc.one_fm_grd_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator_transfer")
-
-    dt = frappe.get_doc('Job Applicant',doc.name)
-    if dt:
-        email = [doc.one_fm_grd_operator]
-        page_link = get_url(dt.get_url())
-        message = "<p>Check If Transferable.<br>Civil id:{0} - Passport Number:{1}<a href='{2}'></a>.</p>".format(dt.one_fm_cid_number,dt.one_fm_passport_number,page_link)
-        subject = 'Check If Transferable.<br>Civil id:{0} - Passport Number:{1}'.format(dt.one_fm_cid_number,dt.one_fm_passport_number)
-        # send_email(dt, email, message, subject)
-
-        if not frappe.db.exists("Notification Log",{'subject':subject,'document_type':"Job Applicant"}):
-        #check if the notification have been sent before.
-            create_notification_log(subject, message, email, dt)
-
 # def deleteNotification():
 #     docs = frappe.db.get_list('Notification Log')
 #     for doc in docs:
 #         frappe.delete_doc("Notification Log", doc.name, ignore_permissions=True)
 #         print("Done")
-
-def notify_recruiter_after_checking(doc):
-    """
-    This method is notifying all recruiters with applicant status once,
-    and changing document status into Checked By GRD.
-    """
-
-    users = get_users_with_role('Recruiter')
-    seniour_users = get_users_with_role('Senior Recruiter')
-    users.extend(seniour_users)
-    if users and len(users)>0:
-        dt = frappe.get_doc('Job Applicant',doc.name)
-        if dt:
-            if dt.one_fm_has_issue == "Yes" and dt.one_fm_notify_recruiter == 0:
-                email = users
-                page_link = get_url(dt.get_url())
-                message="<p>Transfer for {0} has issue, but you can still print the paper<a href='{1}'></a>.</p>".format(dt.applicant_name,page_link)
-                subject='Transfer for {0} has issue, but you can still print the paper'.format(dt.applicant_name)
-                create_notification_log(subject,message,email,dt)#remove [email] to check if will fix hashable issue
-                dt.db_set('one_fm_notify_recruiter', 1)
-                dt.db_set('one_fm_applicant_status', "Checked By GRD")
-
-            if dt.one_fm_has_issue == "No" and dt.one_fm_notify_recruiter == 0:
-                email = users
-                page_link = get_url(dt.get_url())
-                message="<p>Transfer for {0} has no issue<a href='{1}'></a>.</p>".format(dt.applicant_name,page_link)
-                subject='Transfer for {0} has no issues'.format(dt.applicant_name)
-                create_notification_log(subject,message,email,dt)#remove [email]
-                dt.db_set('one_fm_notify_recruiter', 1)
-                dt.db_set('one_fm_applicant_status', "Checked By GRD")
-                notify_pam_authorized_signature(doc)#Inform Authorized signature
-
-def notify_pam_authorized_signature(doc):
-    user = frappe.db.get_value('PAM Authorized Signatory Table',{'authorized_signatory_name_arabic':doc.one_fm_signatory_name},['user'])
-    page_link = get_url(doc.get_url())
-    subject = _("Attention: Your E-Signature will be used for Transfer Paper")
-    message = "<p>Please note that your E-Signature will be used on Transfer Paper: <a href='{0}'></a></p>.".format(page_link)
-    create_notification_log(subject, message, [user], doc)
 
 
 @frappe.whitelist()
