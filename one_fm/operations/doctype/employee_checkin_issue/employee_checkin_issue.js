@@ -2,13 +2,6 @@
 // For license information, please see license.txt
 
 frappe.ui.form.on('Employee Checkin Issue', {
-	refresh: function(frm) {
-		if(!frm.doc.ticket && frm.doc.workflow_state == 'Approved'){
-			frm.add_custom_button(__('Create Ticket'), function() {
-				create_ticket(frm);
-			}).addClass('btn-primary');
-		}
-	},
 	onload: function(frm) {
 		set_employee_from_the_session_user(frm);
 	},
@@ -46,15 +39,6 @@ function set_employee_from_the_session_user(frm) {
 			}
 		});
 	}
-};
-
-function create_ticket(frm) {
-	frappe.call({
-		method: 'create_hd_ticket',
-		doc: frm.doc,
-		freeze: true,
-		freeze_message: __("Creating the Ticket!")
-	})
 };
 
 function get_shift_assignment(frm){
