@@ -39,5 +39,5 @@ class TestStockEntryProcessaRemoval(FrappeTestCase):
 	def test_stock_entry_js_alerts_on_duplicate_items(self):
 		js_path = Path(frappe.get_app_path("one_fm", "public", "js", "doctype_js", "stock_entry.js"))
 		source = js_path.read_text()
-		self.assertIn("Same item entered multiple times.", source)
-		self.assertIn("validate(frm)", source)
+		self.assertTrue("Same item entered multiple times." in source, "duplicate item alert missing")
+		self.assertTrue("validate(frm)" in source, "validate(frm) handler missing")
