@@ -50,5 +50,25 @@ def get_stock_entry_custom_fields():
                 "options": "Request for Material",
                 "read_only": 1
             },
+            {
+                "fieldname": "workflow_state",
+                "fieldtype": "Link",
+                "label": "Workflow State",
+                "insert_after": "stock_entry_type",
+                "options": "Workflow State",
+                "hidden": 1,
+                "allow_on_submit": 1,
+                "no_copy": 1
+            },
+            {
+                "fieldname": "custom_source",
+                "fieldtype": "Select",
+                "label": "Source",
+                "insert_after": "workflow_state",
+                "options": "\nManual",
+                "hidden": 1,
+                "read_only": 1,
+                "no_copy": 1
+            },
         ]
     }

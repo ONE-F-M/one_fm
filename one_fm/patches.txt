@@ -773,3 +773,4 @@ one_fm.patches.v15_0.remove_enrollment_status_job #2026-12-22 the enrollment ema
 one_fm.patches.v15_0.remove_process_roadmap #2026-12-23 the Process Roadmap doctype and its Meeting Attendee child table are removed
 one_fm.patches.v15_0.move_timesheet_lifecycle_to_processa #2026-12-24 Timesheet Lifecycle map drives the record; Workflow and assignment rules off
 one_fm.patches.v15_0.move_employee_checkin_issue_lifecycle_to_processa #2026-12-25 Employee Checkin Issue Lifecycle map drives the record; Workflow, assignment rule and its tasks removed
+one_fm.patches.v15_0.add_stock_entry_processa_fields #2026-12-26 Stock Entry maps need a workflow state and a source marker
