@@ -1,6 +1,10 @@
 import re
 
 import frappe
+import pyotp
+import requests
+from frappe import _
+from frappe.twofactor import get_rendered_otp_message
 
 # Kuwaiti mobile numbers are 8 digits and begin with 5, 6 or 9.
 KW_MOBILE_PREFIXES = ("5", "6", "9")
@@ -67,3 +71,44 @@ def normalize_user_mobile_no(doc, method=None):
 		return
 
 	doc.mobile_no = normalized
+
+
+def process_2fa_for_sms(user, token, otp_secret):
+	"""Send the verification code by SMS now and log the gateway reason when it fails."""
+	phone = frappe.db.get_value("User", user, ["phone", "mobile_no"], as_dict=1)
+	number = normalize_kw_mobile(phone.mobile_no or phone.phone)
+	settings = frappe.get_cached_doc("SMS Settings")
+	status = bool(number and settings.sms_gateway_url)
+
+	if status:
+		otp = str(pyotp.HOTP(otp_secret).at(int(token)))
+		status = _send_sms(settings, number, otp)
+
+	return {
+		"token_delivery": status,
+		"prompt": status and _("Enter verification code sent to {0}").format(number[:4] + "******" + number[-3:]),
+		"method": "SMS",
+		"setup": status,
+	}
+
+
+def _send_sms(settings, number, otp):
+	args = {settings.message_parameter: get_rendered_otp_message(otp)}
+	for row in settings.get("parameters"):
+		args[row.parameter] = row.value
+	args[settings.receiver_parameter] = number
+
+	try:
+		if settings.use_post:
+			result = requests.post(settings.sms_gateway_url, data=args, timeout=10)
+		else:
+			result = requests.get(settings.sms_gateway_url, params=args, timeout=10)
+		result.raise_for_status()
+	except requests.RequestException as e:
+		status = e.response.status_code if e.response is not None else None
+		reason = e.response.text[:300] if e.response is not None else type(e).__name__
+		reason = reason.replace(otp, "******").replace(number, "******")
+		frappe.log_error(title="SMS not sent", message=f"{status} {reason} number ******{number[-4:]}")
+		return False
+
+	return True
