@@ -793,4 +793,4 @@ one_fm.patches.v15_0.remove_attendance_check_creation_job #2026-12-21 attendance
 one_fm.patches.v15_0.add_checkin_and_shift_assignment_lookup_indexes #2026-12-21 indexes for the check-in and Shift Assignment lookups of attendance marking and the check-in reminders
 one_fm.patches.v15_0.disable_google_task_sync_process_task #2026-12-24 stop the old Python Google Task sync cron; the Processa map runs the same sync
 one_fm.patches.v15_0.reclassify_finished_todo_statuses #2026-12-24 finished ToDos take the status their history supports: actioned by the assignee = Closed, withdrawn = Cancelled
-one_fm.patches.v15_0.clean_up_google_tasks_of_finished_todos #2026-12-24 queue the cleanup of Google Tasks for finished ToDos; needs the Google key to be accepted
+one_fm.patches.v15_0.clean_up_google_tasks_of_finished_todos #2026-12-25 clean up the Google Tasks of finished ToDos for the users in PATCH_USERS (abdullah@one-fm.com); needs the Google key to be accepted

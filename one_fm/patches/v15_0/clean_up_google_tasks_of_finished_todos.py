@@ -11,8 +11,9 @@ Why
 	(over 100 for some users). The old sync also prefixed some titles with
 	"[Hey!! You cant do that, Close the task in ERPNext]".
 
-For each user who has ToDos linked to Google, every task in their default list is
-matched to a ToDo by custom_google_task_id:
+Only for the users in PATCH_USERS, who asked for it through a helpdesk ticket,
+so the rest of the Google quota stays with the live sync. For each of them,
+every task in their default list is matched to a ToDo by custom_google_task_id:
 	ToDo Cancelled                      -> delete the task, clear the link
 	ToDo Closed, task still pending     -> mark the task completed
 	ToDo Open                           -> leave it
@@ -45,8 +46,7 @@ How it runs
 	never has more than one job queued. Each step either plans one user (reads
 	their list once, clears links to tasks already gone, keeps the changes in
 	batches of BATCH_SIZE) or makes one batch of Google writes, then queues the
-	next step at the back of the default queue. Users go fewest linked ToDos
-	first, so the heaviest cannot hold everyone else back by a day.
+	next step at the back of the default queue.
 
 	Plans, the daily count and the running marker live in the job queue's Redis,
 	not the cache Redis, which every deploy empties (bench migrate, build and
@@ -56,7 +56,7 @@ How it runs
 
 	Google's quota is shared with the live ToDo sync, so the cleanup makes at most
 	DAILY_WRITE_LIMIT writes per Google quota day (Pacific time); listing tasks is
-	not counted, about 1,700 reads for every user together. On a per minute rate
+	not counted, one read per 100 tasks. On a per minute rate
 	limit a batch waits and retries. On the daily limit (Google's or ours), or a
 	rate limit that does not clear, the chain pauses and logs what is left; a
 	rerun the next day plans again and picks it up.
@@ -79,7 +79,7 @@ import time
 from collections import Counter
 
 import frappe
-from frappe.query_builder.functions import Count, Max
+from frappe.query_builder.functions import Max
 
 WARNING_PREFIX = re.compile(r"^\s*\[Hey!! You cant do that, Close the task in ERPNext\]\s*-?\s*")
 CHUNK = 500
@@ -123,25 +123,6 @@ def strip_warning(title):
 
 def has_warning(title):
 	return bool(WARNING_PREFIX.match(title or ""))
-
-
-def get_users():
-	"""
-	Users with ToDos linked to Google, fewest linked ToDos first: most users are
-	cleaned up on the first day and the heaviest, who could use a whole day's
-	DAILY_WRITE_LIMIT alone, come last.
-	"""
-	ToDo = frappe.qb.DocType("ToDo")
-	return (
-		frappe.qb.from_(ToDo)
-		.select(ToDo.allocated_to)
-		.where(ToDo.custom_google_task_id.isnotnull())
-		.where(ToDo.custom_google_task_id != "")
-		.where(ToDo.allocated_to.isnotnull())
-		.groupby(ToDo.allocated_to)
-		.orderby(Count("*"))
-		.orderby(ToDo.allocated_to)
-	).run(pluck=True)
 
 
 def get_service(user):
@@ -616,14 +597,14 @@ def not_started(reason):
 	return 0
 
 
-def enqueue_cleanup(users=None):
+def enqueue_cleanup(users):
 	"""
-	Start the chain, if this is production, the queue is up, Google accepts the
-	key and no chain is running. Returns how many users it will go through.
+	Start the chain for these users, if this is production, the queue is up,
+	Google accepts the key and no chain is running. Returns how many users it
+	will go through. There is no "everyone": each user is named on purpose.
 	"""
 	if isinstance(users, str):
 		users = frappe.parse_json(users)
-	users = users or get_users()
 	if not users:
 		return 0
 
@@ -650,11 +631,18 @@ def enqueue_cleanup(users=None):
 	return len(users)
 
 
+# Users who asked for their old Google Tasks to be cleaned up (HD 1831834 for the
+# first). For another ticket, add the user here and change this patch's comment
+# in patches.txt so it runs again; a user already cleaned up only has their list
+# read again, nothing changes for them.
+PATCH_USERS = ["abdullah@one-fm.com"]
+
+
 def execute():
 	# The patch must never fail migrate, and with it the deploy: whatever goes
 	# wrong is logged and the cleanup can be started again later.
 	try:
-		queued = enqueue_cleanup()
+		queued = enqueue_cleanup(PATCH_USERS)
 	except Exception:
 		queued = not_started("Starting failed:\n" + frappe.get_traceback()[-1500:])
 	print(f"Google Tasks cleanup: {queued} users queued")

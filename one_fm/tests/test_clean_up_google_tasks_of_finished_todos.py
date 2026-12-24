@@ -596,24 +596,21 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertIn("2 of 2 users not finished", self.chain_messages()[-1])
 		self.assertFalse(cleanup.is_running())
 
-	def test_users_go_fewest_linked_todos_first(self):
-		heavy, light, middle = (
-			"order-heavy@example.com",
-			"order-light@example.com",
-			"order-middle@example.com",
-		)
-		for i in range(3):
-			make_todo("Closed", f"h-{i}", user=heavy)
-		make_todo("Closed", "l-0", user=light)
-		make_todo("Closed", None, user=light)  # not linked: not counted
-		make_todo("Closed", None, user=light)
-		make_todo("Closed", None, user=light)
-		for i in range(2):
-			make_todo("Closed", f"m-{i}", user=middle)
+	def test_patch_runs_only_for_the_named_users(self):
+		with patch.object(cleanup, "google_accepts_key", return_value=True):
+			cleanup.execute()
 
-		users = [user for user in cleanup.get_users() if user.startswith("order-")]
+		(job,) = self.queue.jobs
+		self.assertEqual(job[2]["users"], ["abdullah@one-fm.com"])
+		self.assertEqual(cleanup.PATCH_USERS, ["abdullah@one-fm.com"])
 
-		self.assertEqual(users, [light, middle, heavy])
+	def test_no_users_means_nothing_not_everyone(self):
+		with patch.object(cleanup, "google_accepts_key", return_value=True):
+			self.assertEqual(cleanup.enqueue_cleanup([]), 0)
+			self.assertEqual(cleanup.enqueue_cleanup(None), 0)
+
+		self.assertEqual(self.queue.jobs, [])
+		self.assertFalse(cleanup.is_running())
 
 	def test_nothing_queued_while_google_refuses_the_key(self):
 		cancelled = make_todo("Cancelled", "t-cancelled")
