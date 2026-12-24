@@ -72,7 +72,7 @@ def make_todo(status="Open", task_id=None):
 	todo = frappe.get_doc(
 		{
 			"doctype": "ToDo",
-			"description": "WI-004500 retry test",
+			"description": "Google Task retry test",
 			"status": status,
 			"allocated_to": "Administrator",
 			"custom_google_task_id": task_id,

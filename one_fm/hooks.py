@@ -721,7 +721,7 @@ scheduler_events = {
 			#"one_fm.api.tasks.automatic_checkout",
 			"one_fm.one_fm.doctype.password_reset_token.password_reset_token.revoke_password_tokens",
 			"one_fm.one_fm.doctype.temporary_access_request.access.sync_all_temporary_access",
-			# WI-004500: retry Google Tasks actions that failed while Google was unavailable
+			# Retry Google Tasks actions that failed while Google was unavailable
 			"one_fm.one_fm.doctype.google_task_sync_retry.google_task_sync_retry.process_due_retries",
 		],
 		"30 10 * * *": [
