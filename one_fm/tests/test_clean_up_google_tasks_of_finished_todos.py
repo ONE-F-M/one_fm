@@ -140,7 +140,9 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 
 	def run_cleanup(self, tasks_api, users=(USER,)):
 		service = FakeService(tasks_api) if tasks_api is not None else None
-		with patch.object(cleanup, "get_service", return_value=service), patch("frappe.enqueue", side_effect=run_now):
+		with patch.object(cleanup, "get_service", return_value=service), patch.object(
+			cleanup, "google_accepts_key", return_value=True
+		), patch("frappe.enqueue", side_effect=run_now):
 			return cleanup.enqueue_cleanup(users=list(users))
 
 	def link_of(self, todo):
@@ -256,11 +258,49 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertEqual(self.link_of(cancelled), "t-cancelled")
 		self.assertEqual(len(self.logs_titled("Google Tasks cleanup not started")), 1)
 
+	def test_service_without_a_token_does_not_prove_the_key(self):
+		# get_google_task_service returns a service when Google is unreachable;
+		# only its success marker for the day proves the key is accepted.
+		api = FakeService(FakeTasks([]))
+		with patch.object(cleanup, "get_service", return_value=api):
+			with patch.object(frappe.cache, "get_value", return_value=None):
+				self.assertFalse(cleanup.google_accepts_key([USER]))
+			with patch.object(frappe.cache, "get_value", return_value=1):
+				self.assertTrue(cleanup.google_accepts_key([USER]))
+		with patch.object(cleanup, "get_service", return_value=None), patch.object(
+			frappe.cache, "get_value", return_value=1
+		):
+			self.assertFalse(cleanup.google_accepts_key([USER]))
+
+	def test_todo_changed_after_planning_is_left_alone(self):
+		reopened = make_todo("Cancelled", "t-reopened")
+		relinked = make_todo("Cancelled", "t-relinked")
+		closed = make_todo("Cancelled", "t-still-cancelled")
+		api = FakeTasks([task("t-reopened"), task("t-relinked"), task("t-still-cancelled")])
+		service = FakeService(api)
+		_, changes, _ = cleanup.plan_user(USER, service)
+
+		frappe.db.set_value("ToDo", reopened.name, "status", "Open", update_modified=False)
+		frappe.db.set_value("ToDo", relinked.name, "custom_google_task_id", "t-new", update_modified=False)
+		with patch.object(cleanup, "get_service", return_value=service):
+			cleanup.apply_batch_job(USER, changes)
+
+		self.assertIn("t-reopened", api.tasks)
+		self.assertEqual(self.link_of(reopened), "t-reopened")
+		self.assertIn("t-relinked", api.tasks)
+		self.assertEqual(self.link_of(relinked), "t-new")
+		self.assertNotIn("t-still-cancelled", api.tasks)
+		self.assertIsNone(self.link_of(closed))
+		self.assertEqual(
+			self.logs_titled("Google Tasks cleanup: " + USER)[-1]["counts"],
+			{"delete done": 1, "skipped: ToDo changed since planning": 2},
+		)
+
 	def test_patch_only_queues_one_planning_job_per_user(self):
 		api = FakeTasks([])
-		with patch.object(cleanup, "get_service", return_value=FakeService(api)), patch(
-			"frappe.enqueue"
-		) as enqueue:
+		with patch.object(cleanup, "get_service", return_value=FakeService(api)), patch.object(
+			cleanup, "google_accepts_key", return_value=True
+		), patch("frappe.enqueue") as enqueue:
 			queued = cleanup.enqueue_cleanup(users=[USER, "other-cleanup@example.com"])
 
 		self.assertEqual(queued, 2)
@@ -282,7 +322,9 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 
 		with patch.object(cleanup, "BATCH_SIZE", 2), patch.object(
 			cleanup, "get_service", return_value=FakeService(api)
-		), patch("frappe.enqueue", side_effect=capture):
+		), patch.object(cleanup, "google_accepts_key", return_value=True), patch(
+			"frappe.enqueue", side_effect=capture
+		):
 			cleanup.enqueue_cleanup(users=[USER])
 
 		self.assertEqual(jobs, [("plan_user_job", 0), ("apply_batch_job", 2), ("apply_batch_job", 2), ("apply_batch_job", 1)])

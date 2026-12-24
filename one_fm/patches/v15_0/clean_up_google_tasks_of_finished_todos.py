@@ -168,7 +168,9 @@ def plan_user(user, service):
 		action, new_title = plan_for_task(task, todo)
 		counts[action] += 1
 		if action in ("delete", "complete", "retitle"):
-			changes.append({"task": task["id"], "action": action, "title": new_title, "todo": todo.name})
+			changes.append(
+				{"task": task["id"], "action": action, "title": new_title, "todo": todo.name, "status": todo.status}
+			)
 
 	listed = {t.get("id") for t in tasks}
 	gone = [
@@ -257,14 +259,53 @@ def plan_user_job(user):
 	log_result(user, f"planned, {len(changes)} Google changes queued", counts)
 
 
+def still_planned(changes):
+	"""
+	Drop changes whose ToDo moved on since planning (reopened, closed or relinked),
+	since the batch can run a while after the user's list was read.
+	"""
+	current = {
+		todo.name: todo
+		for todo in frappe.get_all(
+			"ToDo",
+			filters={"name": ["in", [c["todo"] for c in changes]]},
+			fields=["name", "status", "custom_google_task_id"],
+		)
+	}
+	keep = []
+	for change in changes:
+		todo = current.get(change["todo"])
+		if todo and todo.status == change["status"] and todo.custom_google_task_id == change["task"]:
+			keep.append(change)
+	return keep
+
+
 def apply_batch_job(user, changes):
 	service = get_service(user)
 	if not service:
 		log_result(user, "batch skipped: no Google service", {"left for a rerun": len(changes)})
 		return
-	counts, errors = apply_changes(service, changes)
+	valid = still_planned(changes)
+	counts, errors = apply_changes(service, valid)
+	if len(valid) < len(changes):
+		counts["skipped: ToDo changed since planning"] += len(changes) - len(valid)
 	frappe.db.commit()
 	log_result(user, "batch done", counts, errors)
+
+
+def google_accepts_key(users):
+	"""
+	True once Google has issued a token for one of these users today.
+	get_google_task_service still returns a service when Google is unreachable, so
+	a service alone does not prove the key works; its success marker for the day does.
+	"""
+	from one_fm.overrides.todo import _google_cache_key
+
+	marker = _google_cache_key("ok", frappe.utils.today())
+	for user in users:
+		if get_service(user) and frappe.cache.get_value(marker, expires=True):
+			return True
+	return False
 
 
 def enqueue_cleanup(users=None):
@@ -273,8 +314,7 @@ def enqueue_cleanup(users=None):
 		users = frappe.parse_json(users)
 	users = users or get_users()
 
-	# get_google_task_service refreshes a token, so one success proves the key works.
-	if users and not any(get_service(user) for user in users):
+	if users and not google_accepts_key(users):
 		frappe.log_error(
 			title="Google Tasks cleanup not started",
 			message=(
