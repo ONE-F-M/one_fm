@@ -4,8 +4,7 @@
 from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
-from frappe.utils import getdate, get_datetime, add_to_date, format_date
-from frappe import _
+from frappe.utils import getdate
 from one_fm.api.notification import get_employee_user_id
 from hrms.hr.doctype.shift_assignment.shift_assignment import get_shift_details
 from one_fm.api.v1.utils import response
@@ -13,92 +12,8 @@ from one_fm.utils import (
 	workflow_approve_reject, send_workflow_action_email, get_approver
 )
 
-class ExistAttendance(frappe.ValidationError):
-	pass
-
-class ExistCheckin(frappe.ValidationError):
-	pass
-
-class ShiftDetailsMissing(frappe.ValidationError):
-	pass
-
 class EmployeeCheckinIssue(Document):
-	def validate(self):
-		self.check_shift_details_value()
-		self.validate_attendance()
-		self.validate_employee_checkin()
-		self.validate_duplicate_record()
-		self.validate_date()
-
-	# This method validates the shift details availability for employee
-	def check_shift_details_value(self):
-		if not self.assigned_shift or not self.shift or not self.shift_supervisor or not self.shift_type:
-			frappe.throw(_("Shift details are missing. Please make sure that the correct date is set."), exc=ShiftDetailsMissing)
-
-	def validate_attendance(self):
-		attendance = frappe.db.exists(
-			"Attendance",
-			{
-				"attendance_date": self.date,
-				"employee": self.employee,
-				"docstatus": 1,
-				"roster_type": self.roster_type
-			}
-		)
-		if attendance:
-			frappe.throw(
-				_("Attendance record {0} already exists for {1} having Roster Type {2} on {3}.".format
-					(
-						attendance, self.employee_name, self.roster_type, format_date(self.date)
-					)
-				),
-				exc=ExistAttendance
-			)
-
-	def validate_employee_checkin(self):
-		start_date = get_datetime(self.date)
-		end_date = add_to_date(start_date, hours=23.9998)
-		employee_checkin = frappe.db.exists(
-			"Employee Checkin",
-			{
-				"log_type": self.log_type,
-				"time": ["between", [start_date, end_date]],
-				"shift_assignment": self.assigned_shift,
-				"employee": self.employee
-			}
-		)
-		if employee_checkin:
-			frappe.throw(
-				_("Employee Checkin {0} of type {1} already exists for the shift assignment {2}".format(
-						employee_checkin, self.log_type, self.assigned_shift
-					)
-				),
-				exc=ExistCheckin
-			)
-
-	# This method validates any dublicate ECI for the employee on same day
-	def validate_duplicate_record(self):
-		if frappe.db.exists(
-			"Employee Checkin Issue",
-			{
-				"employee": self.employee,
-				"assigned_shift": self.assigned_shift,
-				"log_type": self.log_type,
-				"name": ["not in", [self.name]],
-				"date": self.date
-			}
-		):
-			msg = _(
-				"{employee} has already created Employee Checkin Issue for {log_type} against the same Shift Assignment".format(
-					employee=self.employee_name, log_type=self.log_type
-				)
-			)
-			frappe.throw(msg)
-
-	# This method validates the ECI date and avoid creating ECI for previous days
-	def validate_date(self):
-		if self.docstatus == 0 and getdate(self.date) < getdate() and self.is_new():
-			frappe.throw(_("Oops! You cannot create Employee Checkin Issue for a previous date."))
+	pass
 
 @frappe.whitelist()
 def fetch_approver(employee, date=None):
