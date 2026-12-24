@@ -31,7 +31,7 @@ How it runs
 	attendance, the live Google sync and imports all depend on, so the cleanup
 	never has more than one job queued: each step either plans one user (reads
 	their list once, clears links to tasks already gone, keeps the changes in
-	Redis in batches of BATCH_SIZE) or makes one batch of Google writes, then
+	the job queue's Redis in batches of BATCH_SIZE) or makes one batch of Google writes, then
 	queues the next step at the back of the default queue.
 
 	Google's quota is shared with the live ToDo sync, so the cleanup makes at most
@@ -81,7 +81,6 @@ DAILY_WRITE_LIMIT = 15000
 GOOGLE_QUOTA_TIMEZONE = "America/Los_Angeles"
 DAY_SECONDS = 24 * 60 * 60
 # Each step refreshes the running marker; it lapses on its own if the chain dies.
-RUNNING_KEY = "google_tasks_cleanup_running"
 RUNNING_SECONDS = 60 * 60
 PLAN_SECONDS = 3 * DAY_SECONDS
 # A batch whose rate limit does not clear goes back to the end of the queue this often before the chain pauses.
@@ -266,10 +265,10 @@ def google_quota_day():
 
 def use_daily_allowance():
 	"""Count one Google write for the quota day; False once DAILY_WRITE_LIMIT is spent."""
-	key = frappe.cache.make_key("google_tasks_cleanup_writes:" + google_quota_day())
-	used = frappe.cache.incr(key)
+	redis, key = state(), state_key("writes:" + google_quota_day())
+	used = redis.incr(key)
 	if used == 1:
-		frappe.cache.expire(key, 2 * DAY_SECONDS)
+		redis.expire(key, 2 * DAY_SECONDS)
 	return used <= DAILY_WRITE_LIMIT
 
 
@@ -337,30 +336,50 @@ def log_result(user, stage, counts, errors=None):
 	)
 
 
+def state():
+	"""
+	Where the cleanup keeps its plans, daily count and running marker: the job
+	queue's Redis. Every deploy empties the cache Redis (bench migrate and
+	clear-cache delete the site's keys, bench build flushes it), which would lose
+	them mid cleanup; the queue's Redis holds the chain's own jobs and is left alone.
+	"""
+	from frappe.utils.background_jobs import get_redis_conn
+
+	return get_redis_conn()
+
+
+def state_key(name):
+	return f"{frappe.local.site}|google_tasks_cleanup:{name}"
+
+
 def plan_key(user):
-	return "google_tasks_cleanup_plan:" + user
+	return state_key("plan:" + user)
+
+
+def running_key():
+	return state_key("running")
 
 
 def save_plan(user, changes):
 	"""Keep the user's changes in Redis, one list entry per batch, so job payloads stay small."""
-	key = plan_key(user)
-	frappe.cache.delete_value(key)
+	redis, key = state(), plan_key(user)
+	redis.delete(key)
 	for i in range(0, len(changes), BATCH_SIZE):
-		frappe.cache.rpush(key, frappe.as_json(changes[i : i + BATCH_SIZE]))
+		redis.rpush(key, frappe.as_json(changes[i : i + BATCH_SIZE]))
 	if changes:
-		frappe.cache.expire(frappe.cache.make_key(key), PLAN_SECONDS)
+		redis.expire(key, PLAN_SECONDS)
 
 
 def next_batch(user):
-	raw = frappe.cache.lpop(plan_key(user))
+	raw = state().lpop(plan_key(user))
 	return json.loads(raw) if raw else None
 
 
 def put_back(user, changes):
 	"""Return unmade changes to the front of the plan. Taking its last batch removed the list, so set the expiry again."""
-	key = plan_key(user)
-	frappe.cache.lpush(key, frappe.as_json(changes))
-	frappe.cache.expire(frappe.cache.make_key(key), PLAN_SECONDS)
+	redis, key = state(), plan_key(user)
+	redis.lpush(key, frappe.as_json(changes))
+	redis.expire(key, PLAN_SECONDS)
 
 
 def plan_user_step(user):
@@ -419,11 +438,15 @@ def apply_batch(user, changes):
 
 
 def mark_running():
-	frappe.cache.set_value(RUNNING_KEY, 1, expires_in_sec=RUNNING_SECONDS)
+	state().set(running_key(), 1, ex=RUNNING_SECONDS)
 
 
 def is_running():
-	return bool(frappe.cache.get_value(RUNNING_KEY, expires=True))
+	return bool(state().exists(running_key()))
+
+
+def clear_running():
+	state().delete(running_key())
 
 
 def log_chain(message):
@@ -441,7 +464,7 @@ def run_step(users, index=0, planned=False, rate_limited=0):
 	holds more than one job and other jobs run in between.
 	"""
 	if index >= len(users):
-		frappe.cache.delete_value(RUNNING_KEY)
+		clear_running()
 		log_chain(f"Finished: {len(users)} users done.")
 		return
 	mark_running()
@@ -452,7 +475,7 @@ def run_step(users, index=0, planned=False, rate_limited=0):
 		# One user's problem must not end the chain for everyone after them.
 		frappe.db.rollback()
 		log_result(user, "skipped: step failed", {}, [{"error": frappe.get_traceback()[-1000:]}])
-		frappe.cache.delete_value(plan_key(user))
+		state().delete(plan_key(user))
 		next_step = {"index": index + 1}
 	if not next_step:
 		return
@@ -460,7 +483,7 @@ def run_step(users, index=0, planned=False, rate_limited=0):
 		queue_step(users=users, **next_step)
 	except Exception:
 		# Without the next step the chain ends here; say so instead of stopping silently.
-		frappe.cache.delete_value(RUNNING_KEY)
+		clear_running()
 		log_chain(
 			f"Stopped at {user}: the next step could not be queued. "
 			f"{len(users) - index} of {len(users)} users not finished. Run enqueue_cleanup with bench execute.\n"
@@ -485,9 +508,9 @@ def take_step(users, index, planned, rate_limited):
 		log_result(
 			user,
 			"rest of the plan dropped: no Google service",
-			{"batches": 1 + frappe.cache.llen(plan_key(user))},
+			{"batches": 1 + state().llen(plan_key(user))},
 		)
-		frappe.cache.delete_value(plan_key(user))
+		state().delete(plan_key(user))
 		return {"index": index + 1}
 	if left:
 		put_back(user, left)
@@ -496,7 +519,7 @@ def take_step(users, index, planned, rate_limited):
 	if stop == STOP_RATE_LIMIT and rate_limited + 1 < MAX_RATE_LIMITED_STEPS:
 		return {"index": index, "planned": True, "rate_limited": rate_limited + 1}
 
-	frappe.cache.delete_value(RUNNING_KEY)
+	clear_running()
 	log_chain(
 		f"Paused at {user} ({stop}). {len(users) - index} of {len(users)} users not finished. "
 		"Run enqueue_cleanup with bench execute after Google's quota resets (midnight Pacific time)."
@@ -590,7 +613,9 @@ def enqueue_cleanup(users=None):
 	if not queue_is_reachable():
 		return not_started("The background job queue (Redis) could not be reached.")
 	if is_running():
-		return not_started("A cleanup is already running; its steps refresh the marker " + RUNNING_KEY + ".")
+		return not_started(
+			"A cleanup is already running; its steps refresh the marker " + running_key() + "."
+		)
 	if not google_accepts_key(users):
 		return not_started(
 			"Google did not issue a token for any user with linked ToDos: the key was refused "

@@ -157,7 +157,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.clear_cache()
 
 	def clear_cache(self):
-		frappe.cache.delete_value([cleanup.RUNNING_KEY, cleanup.plan_key(USER), cleanup.plan_key(OTHER)])
+		cleanup.state().delete(cleanup.running_key(), cleanup.plan_key(USER), cleanup.plan_key(OTHER))
 
 	def record_result(self, user, stage, counts, errors=None):
 		self.logs.append({"title": "Google Tasks cleanup: " + user, "stage": stage, "counts": dict(counts)})
@@ -352,7 +352,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 			self.batch_counts()[0], {"delete done": 1, "left for a rerun: Google daily limit": 2}
 		)
 		# What is left stays in Redis for a while, then expires on its own.
-		self.assertGreater(frappe.cache.ttl(frappe.cache.make_key(cleanup.plan_key(USER))), 0)
+		self.assertGreater(cleanup.state().ttl(cleanup.plan_key(USER)), 0)
 		self.assertEqual([c["task"] for c in cleanup.next_batch(USER)], ["t-2", "t-3"])
 		self.assertIn("Paused at " + USER, self.chain_messages()[-1])
 		self.assertIn("2 of 2 users not finished", self.chain_messages()[-1])
@@ -366,8 +366,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		with patch.object(cleanup, "BATCH_SIZE", 2):
 			cleanup.save_plan(USER, changes)
 
-		key = frappe.cache.make_key(cleanup.plan_key(USER))
-		self.assertGreater(frappe.cache.ttl(key), cleanup.DAY_SECONDS)
+		self.assertGreater(cleanup.state().ttl(cleanup.plan_key(USER)), cleanup.DAY_SECONDS)
 		self.assertEqual([len(cleanup.next_batch(USER)) for _ in range(3)], [2, 2, 1])
 		self.assertIsNone(cleanup.next_batch(USER))
 
@@ -448,19 +447,48 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertIn("cleanup daily limit", self.chain_messages()[-1])
 
 	def test_daily_allowance_counts_per_google_quota_day(self):
-		self.allowance_patch.stop()  # the real counter, in the cache Redis
-		key = frappe.cache.make_key("google_tasks_cleanup_writes:2026-12-24")
-		frappe.cache.delete(key)
+		self.allowance_patch.stop()  # the real counter, in the queue Redis
+		redis, key = cleanup.state(), cleanup.state_key("writes:2026-12-24")
+		redis.delete(key)
 		try:
 			with (
 				patch.object(cleanup, "DAILY_WRITE_LIMIT", 2),
 				patch.object(cleanup, "google_quota_day", return_value="2026-12-24"),
 			):
 				self.assertEqual([cleanup.use_daily_allowance() for _ in range(3)], [True, True, False])
-			self.assertGreater(frappe.cache.ttl(key), cleanup.DAY_SECONDS)
+			self.assertGreater(redis.ttl(key), cleanup.DAY_SECONDS)
 		finally:
-			frappe.cache.delete(key)
+			redis.delete(key)
 			self.allowance_patch.start()
+
+	def test_state_survives_a_deploy_clearing_the_cache(self):
+		# Deploys run bench migrate, build and clear-cache, which empty the cache
+		# Redis; the plan, the daily count and the running marker must outlive that.
+		self.allowance_patch.stop()
+		redis, counter = cleanup.state(), cleanup.state_key("writes:2026-12-24")
+		redis.delete(counter)
+		try:
+			with patch.object(cleanup, "google_quota_day", return_value="2026-12-24"):
+				cleanup.save_plan(
+					USER,
+					[{"task": "t-1", "action": "delete", "title": None, "todo": "x", "status": "Cancelled"}],
+				)
+				cleanup.mark_running()
+				cleanup.use_daily_allowance()
+
+				frappe.clear_cache()
+				frappe.cache.flushdb()
+
+				self.assertTrue(cleanup.is_running())
+				self.assertEqual(int(redis.get(counter)), 1)
+				self.assertEqual([c["task"] for c in cleanup.next_batch(USER)], ["t-1"])
+		finally:
+			redis.delete(counter)
+			self.allowance_patch.start()
+
+	def test_state_is_kept_per_site(self):
+		self.assertTrue(cleanup.plan_key(USER).startswith(frappe.local.site + "|"))
+		self.assertTrue(cleanup.running_key().startswith(frappe.local.site + "|"))
 
 	def test_quota_day_follows_pacific_time(self):
 		# 10:30 in Kuwait on the 25th is still the 24th in California.
