@@ -466,6 +466,9 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 	def test_state_survives_a_deploy_clearing_the_cache(self):
 		# Deploys run bench migrate, build and clear-cache, which empty the cache
 		# Redis; the plan, the daily count and the running marker must outlive that.
+		# Rather than flush the whole cache Redis (every site on a shared bench),
+		# clear this site's keys as migrate does and drop any cleanup key the cache
+		# Redis holds, as bench build would.
 		self.allowance_patch.stop()
 		redis, counter = cleanup.state(), cleanup.state_key("writes:2026-12-24")
 		redis.delete(counter)
@@ -479,7 +482,8 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 				cleanup.use_daily_allowance()
 
 				frappe.clear_cache()
-				frappe.cache.flushdb()
+				for key in frappe.cache.scan_iter("*google_tasks_cleanup*"):
+					frappe.cache.delete(key)
 
 				self.assertTrue(cleanup.is_running())
 				self.assertEqual(int(redis.get(counter)), 1)
