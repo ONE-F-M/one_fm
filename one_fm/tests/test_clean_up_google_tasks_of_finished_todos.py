@@ -536,6 +536,37 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		)
 		self.assertEqual(self.chain_messages()[-1], "Finished: 2 users done.")
 
+	def test_chain_says_so_when_the_next_step_cannot_be_queued(self):
+		make_todo("Cancelled", "t-1")
+		api = FakeTasks([task("t-1")])
+
+		with patch.object(cleanup, "queue_step", side_effect=ConnectionError("redis went away")):
+			self.run_cleanup(api, users=(USER, OTHER))
+
+		self.assertEqual(self.queue.jobs, [])
+		self.assertIn("Stopped at " + USER, self.chain_messages()[-1])
+		self.assertIn("2 of 2 users not finished", self.chain_messages()[-1])
+		self.assertFalse(cleanup.is_running())
+
+	def test_users_go_fewest_linked_todos_first(self):
+		heavy, light, middle = (
+			"order-heavy@example.com",
+			"order-light@example.com",
+			"order-middle@example.com",
+		)
+		for i in range(3):
+			make_todo("Closed", f"h-{i}", user=heavy)
+		make_todo("Closed", "l-0", user=light)
+		make_todo("Closed", None, user=light)  # not linked: not counted
+		make_todo("Closed", None, user=light)
+		make_todo("Closed", None, user=light)
+		for i in range(2):
+			make_todo("Closed", f"m-{i}", user=middle)
+
+		users = [user for user in cleanup.get_users() if user.startswith("order-")]
+
+		self.assertEqual(users, [light, middle, heavy])
+
 	def test_nothing_queued_while_google_refuses_the_key(self):
 		cancelled = make_todo("Cancelled", "t-cancelled")
 

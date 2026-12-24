@@ -40,8 +40,11 @@ How it runs
 	limit a batch waits and retries. On the daily limit (Google's or ours), or a
 	rate limit that does not clear, the chain pauses and logs what is left; a
 	rerun the next day plans again and picks it up.
-	Results go to the Error Log as "Google Tasks cleanup: <user>", and the chain's
-	start, pause and finish as "Google Tasks cleanup".
+	Users go fewest linked ToDos first, so the heaviest cannot hold everyone else
+	back by a day. Results go to the Error Log as "Google Tasks cleanup: <user>",
+	and the chain's start, pause, stop and finish as "Google Tasks cleanup". A
+	"Started" with no "Finished", "Paused" or "Stopped" within a day means a worker
+	was killed mid step: run enqueue_cleanup again.
 
 	If the queue is unreachable, Google does not accept the key, or a chain is
 	already running, nothing is queued and one Error Log "Google Tasks cleanup not
@@ -60,7 +63,7 @@ import time
 from collections import Counter
 
 import frappe
-from frappe.query_builder.functions import Max
+from frappe.query_builder.functions import Count, Max
 
 WARNING_PREFIX = re.compile(r"^\s*\[Hey!! You cant do that, Close the task in ERPNext\]\s*-?\s*")
 CHUNK = 500
@@ -107,16 +110,22 @@ def has_warning(title):
 
 
 def get_users():
+	"""
+	Users with ToDos linked to Google, fewest linked ToDos first: most users are
+	cleaned up on the first day and the heaviest, who could use a whole day's
+	DAILY_WRITE_LIMIT alone, come last.
+	"""
 	ToDo = frappe.qb.DocType("ToDo")
-	rows = (
+	return (
 		frappe.qb.from_(ToDo)
 		.select(ToDo.allocated_to)
-		.distinct()
 		.where(ToDo.custom_google_task_id.isnotnull())
 		.where(ToDo.custom_google_task_id != "")
 		.where(ToDo.allocated_to.isnotnull())
+		.groupby(ToDo.allocated_to)
+		.orderby(Count("*"))
+		.orderby(ToDo.allocated_to)
 	).run(pluck=True)
-	return sorted(rows)
 
 
 def get_service(user):
@@ -443,8 +452,18 @@ def run_step(users, index=0, planned=False, rate_limited=0):
 		log_result(user, "skipped: step failed", {}, [{"error": frappe.get_traceback()[-1000:]}])
 		frappe.cache.delete_value(plan_key(user))
 		next_step = {"index": index + 1}
-	if next_step:
+	if not next_step:
+		return
+	try:
 		queue_step(users=users, **next_step)
+	except Exception:
+		# Without the next step the chain ends here; say so instead of stopping silently.
+		frappe.cache.delete_value(RUNNING_KEY)
+		log_chain(
+			f"Stopped at {user}: the next step could not be queued. "
+			f"{len(users) - index} of {len(users)} users not finished. Run enqueue_cleanup with bench execute.\n"
+			+ frappe.get_traceback()[-1000:]
+		)
 
 
 def take_step(users, index, planned, rate_limited):
