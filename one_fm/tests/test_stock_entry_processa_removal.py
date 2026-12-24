@@ -12,10 +12,10 @@ from frappe.tests.utils import FrappeTestCase
 
 class TestStockEntryProcessaRemoval(FrappeTestCase):
 	def test_doc_events_have_no_stock_entry(self):
-		self.assertNotIn("Stock Entry", frappe.get_hooks("doc_events"))
+		self.assertNotIn("Stock Entry", frappe.get_hooks("doc_events", app_name="one_fm"))
 
 	def test_override_doctype_class_has_no_stock_entry(self):
-		self.assertNotIn("Stock Entry", frappe.get_hooks("override_doctype_class"))
+		self.assertNotIn("Stock Entry", frappe.get_hooks("override_doctype_class", app_name="one_fm"))
 
 	def test_doc_methods_stock_entry_cannot_be_imported(self):
 		with self.assertRaises(ImportError):
