@@ -67,6 +67,16 @@ def get_google_task_service(employee_email):
         frappe.log_error(title="Error reading Google credentials", message=str(e))
         return None
 
+def queue_google_task_retry(todo, action, error):
+    """WI-004500: keep a Google Tasks action that failed because Google was unavailable, for a later retry.
+
+    Called from the ToDo Processa scripts' except blocks. Returns True when the action was queued,
+    False when the error is not a service outage (the script then handles it as before).
+    """
+    from one_fm.one_fm.doctype.google_task_sync_retry.google_task_sync_retry import queue_retry
+
+    return queue_retry(todo, action, error)
+
 def create_description_for_google_todo(doc):
     """Generate a plain text description for Google Task from ToDo details."""
     try:

@@ -1,0 +1,125 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-24 16:00:00.000000",
+ "description": "A Google Tasks action (create, update or delete) for a ToDo that failed because Google was unavailable, kept until a retry succeeds. WI-004500.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "action",
+  "todo",
+  "allocated_to",
+  "google_task_id",
+  "column_break_retry",
+  "attempts",
+  "next_retry_on",
+  "completed_on",
+  "section_break_error",
+  "last_error"
+ ],
+ "fields": [
+  {
+   "default": "Pending",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Pending\nDone\nFailed\nCancelled",
+   "read_only": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Action",
+   "options": "Create\nUpdate\nDelete",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "Kept as text: the ToDo may already be deleted when a Delete is retried.",
+   "fieldname": "todo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "ToDo",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "allocated_to",
+   "fieldtype": "Data",
+   "label": "Allocated To",
+   "options": "Email",
+   "read_only": 1
+  },
+  {
+   "fieldname": "google_task_id",
+   "fieldtype": "Data",
+   "label": "Google Task ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_retry",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_retry_on",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Next Retry On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_on",
+   "fieldtype": "Datetime",
+   "label": "Completed On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_error",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last Error",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-24 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "One Fm",
+ "name": "Google Task Sync Retry",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "todo"
+}
