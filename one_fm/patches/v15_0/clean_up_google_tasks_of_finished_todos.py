@@ -46,8 +46,10 @@ How it runs
 	"Started" with no "Finished", "Paused" or "Stopped" within a day means a worker
 	was killed mid step: run enqueue_cleanup again.
 
-	If the queue is unreachable, Google does not accept the key, or a chain is
-	already running, nothing is queued and one Error Log "Google Tasks cleanup not
+	It only starts on production (ONEFM General Setting > Is Production): staging,
+	BA and local copies carry the same users and Google key but older ToDos.
+	If the site is not production, the queue is unreachable, Google does not
+	accept the key, or a chain is already running, nothing is queued and one Error Log "Google Tasks cleanup not
 	started" says why. To run it again later, change the comment on this patch's
 	line in patches.txt (Patch Log is keyed on the line) or run enqueue_cleanup
 	with bench execute.
@@ -535,6 +537,16 @@ def most_recent_users(users):
 	return latest + [user for user in users if user not in latest]
 
 
+def is_production():
+	"""
+	Staging, BA and local copies carry production's users and Google key but older
+	ToDos; acting on them would change real users' tasks from stale data.
+	"""
+	from one_fm.utils import production_domain
+
+	return bool(production_domain())
+
+
 def queue_is_reachable():
 	"""
 	frappe.enqueue runs a job on the spot when Redis is unreachable during migrate,
@@ -561,8 +573,8 @@ def not_started(reason):
 
 def enqueue_cleanup(users=None):
 	"""
-	Start the chain, if the queue is up, Google accepts the key and no chain is
-	running. Returns how many users it will go through.
+	Start the chain, if this is production, the queue is up, Google accepts the
+	key and no chain is running. Returns how many users it will go through.
 	"""
 	if isinstance(users, str):
 		users = frappe.parse_json(users)
@@ -570,6 +582,11 @@ def enqueue_cleanup(users=None):
 	if not users:
 		return 0
 
+	if not is_production():
+		return not_started(
+			"This site is not production (ONEFM General Setting > Is Production is off), and its ToDos "
+			"are a copy of production's: changing Google Tasks from here would act on real users."
+		)
 	if not queue_is_reachable():
 		return not_started("The background job queue (Redis) could not be reached.")
 	if is_running():

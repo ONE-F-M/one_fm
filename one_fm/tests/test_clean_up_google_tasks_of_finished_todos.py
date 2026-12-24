@@ -140,6 +140,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.logs = []
 		self.queue = FakeQueue()
 		self.allowance_patch = patch.object(cleanup, "use_daily_allowance", return_value=True)
+		self.production_patch = patch.object(cleanup, "is_production", return_value=True)
 		self.patches = [
 			patch("frappe.db.commit"),
 			patch.object(cleanup, "log_result", side_effect=self.record_result),
@@ -148,6 +149,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 			patch.object(cleanup.time, "sleep"),
 			patch("frappe.enqueue", side_effect=self.queue.enqueue),
 			self.allowance_patch,
+			self.production_patch,
 		]
 		for p in self.patches:
 			p.start()
@@ -580,6 +582,36 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertEqual(self.queue.jobs, [])
 		self.assertEqual(self.link_of(cancelled), "t-cancelled")
 		self.assertEqual(len(self.logs_titled("Google Tasks cleanup not started")), 1)
+
+	def test_nothing_queued_outside_production(self):
+		cancelled = make_todo("Cancelled", "t-cancelled")
+		api = FakeTasks([task("t-cancelled")])
+
+		with (
+			patch.object(cleanup, "is_production", return_value=False),
+			patch.object(cleanup, "google_accepts_key") as accepts,
+		):
+			queued = self.run_cleanup(api)
+
+		self.assertEqual(queued, 0)
+		self.assertEqual(self.queue.ran, [])
+		self.assertIn("t-cancelled", api.tasks)
+		self.assertEqual(self.link_of(cancelled), "t-cancelled")
+		accepts.assert_not_called()
+		(log,) = self.logs_titled("Google Tasks cleanup not started")
+		self.assertIn("not production", log["message"])
+
+	def test_is_production_follows_the_onefm_setting(self):
+		self.production_patch.stop()  # the real check
+		try:
+			for value, expected in ((0, False), (None, False), (1, True)):
+				with patch("one_fm.utils.production_domain", return_value=value):
+					self.assertIs(cleanup.is_production(), expected)
+			with patch.object(frappe.db, "get_single_value", return_value=0) as setting:
+				self.assertFalse(cleanup.is_production())
+			setting.assert_called_with("ONEFM General Setting", "is_production")
+		finally:
+			self.production_patch.start()
 
 	def test_nothing_queued_while_the_job_queue_is_unreachable(self):
 		with (
