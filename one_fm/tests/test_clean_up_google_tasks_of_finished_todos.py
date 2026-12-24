@@ -357,6 +357,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertEqual([c["task"] for c in cleanup.next_batch(USER)], ["t-2", "t-3"])
 		self.assertIn("Paused at " + USER, self.chain_messages()[-1])
 		self.assertIn("2 of 2 users not finished", self.chain_messages()[-1])
+		self.assertIn(cleanup.RERUN_HINT, self.chain_messages()[-1])
 		self.assertFalse(cleanup.is_running())
 
 	def test_plan_is_kept_in_batches_that_expire(self):
@@ -594,6 +595,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertEqual(self.queue.jobs, [])
 		self.assertIn("Stopped at " + USER, self.chain_messages()[-1])
 		self.assertIn("2 of 2 users not finished", self.chain_messages()[-1])
+		self.assertIn(cleanup.RERUN_HINT, self.chain_messages()[-1])
 		self.assertFalse(cleanup.is_running())
 
 	def test_patch_runs_only_for_the_named_users(self):
@@ -668,6 +670,8 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		accepts.assert_not_called()
 		(log,) = self.logs_titled("Google Tasks cleanup not started")
 		self.assertIn("Redis", log["message"])
+		self.assertIn(cleanup.RERUN_HINT, log["message"])
+		self.assertIn("'users'", cleanup.RERUN_HINT)
 
 	def test_second_chain_is_not_started_while_one_runs(self):
 		with patch.object(cleanup, "google_accepts_key", return_value=True):

@@ -64,9 +64,7 @@ How it runs
 	Results go to the Error Log as "Google Tasks cleanup: <user>", and the chain's
 	start, pause, stop and finish as "Google Tasks cleanup". A "Started" with no
 	"Finished", "Paused" or "Stopped" within a day means a worker was killed mid
-	step: run it again. To run it again, change the comment on this patch's line
-	in patches.txt (Patch Log is keyed on the line) or run enqueue_cleanup with
-	bench execute.
+	step: run it again. RERUN_HINT says how; enqueue_cleanup needs the users named.
 
 	Everything is safe to repeat: a second run finds nothing to change.
 	For a dry run of one user:
@@ -102,6 +100,13 @@ PLAN_SECONDS = 3 * DAY_SECONDS
 MAX_RATE_LIMITED_STEPS = 3
 # Users tried when no token has been issued today; each try can wait for Google's timeout.
 KEY_CHECK_USERS = 3
+# How to start it again, in every log that ends or skips a run. Patch Log is keyed
+# on the patches.txt line, so changing its comment runs the patch again.
+RERUN_HINT = (
+	"To run it again, change the comment on clean_up_google_tasks_of_finished_todos in patches.txt, or run: "
+	"bench execute one_fm.patches.v15_0.clean_up_google_tasks_of_finished_todos.enqueue_cleanup "
+	"--kwargs \"{'users': ['user@one-fm.com']}\""
+)
 STOP_OWN_LIMIT = "left for a rerun: cleanup daily limit"
 STOP_DAILY_LIMIT = "left for a rerun: Google daily limit"
 STOP_RATE_LIMIT = "left for a rerun: Google rate limit"
@@ -489,7 +494,7 @@ def run_step(users, index=0, planned=False, rate_limited=0):
 		clear_running()
 		log_chain(
 			f"Stopped at {user}: the next step could not be queued. "
-			f"{len(users) - index} of {len(users)} users not finished. Run enqueue_cleanup with bench execute.\n"
+			f"{len(users) - index} of {len(users)} users not finished. {RERUN_HINT}\n"
 			+ frappe.get_traceback()[-1000:]
 		)
 
@@ -525,7 +530,7 @@ def take_step(users, index, planned, rate_limited):
 	clear_running()
 	log_chain(
 		f"Paused at {user} ({stop}). {len(users) - index} of {len(users)} users not finished. "
-		"Run enqueue_cleanup with bench execute after Google's quota resets (midnight Pacific time)."
+		f"Wait until Google's quota resets (midnight Pacific time). {RERUN_HINT}"
 	)
 	return None
 
@@ -589,10 +594,7 @@ def queue_is_reachable():
 def not_started(reason):
 	frappe.log_error(
 		title="Google Tasks cleanup not started",
-		message=(
-			reason + " Nothing was queued. Once that is fixed, change the comment on "
-			"clean_up_google_tasks_of_finished_todos in patches.txt or run enqueue_cleanup with bench execute."
-		),
+		message=(reason + " Nothing was queued. Once that is fixed: " + RERUN_HINT),
 	)
 	return 0
 
