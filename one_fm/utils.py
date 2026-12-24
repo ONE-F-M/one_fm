@@ -3000,8 +3000,15 @@ def get_project_manager_user(employee):
         return frappe.db.get_value("Employee", pm_employee, "user_id")
     return None
 
+# Frappe checks these hints on every call made during a request, server code included, so the date
+# must also accept the date and datetime objects that Server Scripts and BPMN script tasks pass
+# (for example getdate(doc.creation)); the desk and the API send it as text.
+# `date` and `datetime` here are the classes imported at the top of this module.
+ApproverDate = str | date | datetime | bool | None
+
+
 @frappe.whitelist()
-def get_approver(employee: str, skip_shift_supervisor: bool = False, date: str | bool = False):
+def get_approver(employee: str, skip_shift_supervisor: bool = False, date: ApproverDate = False):
     '''
         Method to get the line manager employee of an employee with the priority
         args:
