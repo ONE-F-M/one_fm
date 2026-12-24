@@ -6,6 +6,9 @@ frappe.ui.form.on('Stock Entry', {
     }
   },
   onload(frm) {
+    if (frm.is_new()) {
+      frm.set_value("custom_source", "Manual");
+    }
     if(frappe.user.has_role('Stock Issuer')){
       frm.events.remove_stock_entry_type_create_btn(frm);
     }
