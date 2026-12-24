@@ -36,7 +36,8 @@ class FakeTasks:
 		self.tasks = {t["id"]: dict(t) for t in tasks}
 		self.page_size = page_size
 		self.fail_list = fail_list
-		self.fail_writes = fail_writes or {}  # task id -> exception to raise on write
+		# task id -> exception raised on every write, or a list of exceptions raised once each
+		self.fail_writes = fail_writes or {}
 		self.calls = []
 
 	def list(self, tasklist, maxResults, showCompleted, showHidden, showDeleted, pageToken=None):
@@ -54,8 +55,12 @@ class FakeTasks:
 
 	def _write(self, task, fn):
 		def run():
-			if task in self.fail_writes:
-				raise self.fail_writes[task]
+			failure = self.fail_writes.get(task)
+			if isinstance(failure, list):
+				if failure:
+					raise failure.pop(0)
+			elif failure:
+				raise failure
 			return fn()
 
 		return FakeRequest(run)
@@ -120,9 +125,15 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 			patch("frappe.db.commit"),
 			patch.object(cleanup, "log_result", side_effect=self.record_result),
 			patch("frappe.log_error", side_effect=self.record_error),
+			patch.object(cleanup, "queue_is_reachable", return_value=True),
 		]
+		self.allowance_patch = patch.object(cleanup, "use_daily_allowance", return_value=True)
+		self.patches.append(self.allowance_patch)
+		self.sleep_patch = patch.object(cleanup.time, "sleep")
+		self.patches.append(self.sleep_patch)
 		for p in self.patches:
 			p.start()
+		self.sleep = cleanup.time.sleep
 
 	def record_result(self, user, stage, counts, errors=None):
 		self.logs.append({"title": "Google Tasks cleanup: " + user, "stage": stage, "counts": dict(counts)})
@@ -140,9 +151,11 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 
 	def run_cleanup(self, tasks_api, users=(USER,)):
 		service = FakeService(tasks_api) if tasks_api is not None else None
-		with patch.object(cleanup, "get_service", return_value=service), patch.object(
-			cleanup, "google_accepts_key", return_value=True
-		), patch("frappe.enqueue", side_effect=run_now):
+		with (
+			patch.object(cleanup, "get_service", return_value=service),
+			patch.object(cleanup, "google_accepts_key", return_value=True),
+			patch("frappe.enqueue", side_effect=run_now),
+		):
 			return cleanup.enqueue_cleanup(users=list(users))
 
 	def link_of(self, todo):
@@ -188,7 +201,8 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.run_cleanup(api)
 
 		self.assertEqual(
-			api.tasks["t-warn-closed"], {"id": "t-warn-closed", "status": "completed", "title": "Approve leave LA-1"}
+			api.tasks["t-warn-closed"],
+			{"id": "t-warn-closed", "status": "completed", "title": "Approve leave LA-1"},
 		)
 		self.assertEqual(api.tasks["t-warn-open"]["title"], "Check timesheet")
 		self.assertEqual(api.tasks["t-warn-open"]["status"], "needsAction")
@@ -220,8 +234,16 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertEqual(self.link_of(cancelled), "t-cancelled")
 		self.assertEqual(self.link_of(gone), "t-gone")
 		self.assertEqual(
-			[log["stage"] for log in self.logs_titled("Google Tasks cleanup: " + USER)], ["skipped: task list unreadable"]
+			[log["stage"] for log in self.logs_titled("Google Tasks cleanup: " + USER)],
+			["skipped: task list unreadable"],
 		)
+
+	def batch_counts(self):
+		return [
+			log["counts"]
+			for log in self.logs_titled("Google Tasks cleanup: " + USER)
+			if log["stage"] == "batch done"
+		]
 
 	def test_daily_limit_stops_the_batch_and_counts_what_is_left(self):
 		first = make_todo("Cancelled", "t-1")
@@ -229,15 +251,87 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		make_todo("Cancelled", "t-3")
 		api = FakeTasks(
 			[task("t-1"), task("t-2"), task("t-3")],
-			fail_writes={"t-2": FakeHttpError(403, "rateLimitExceeded")},
+			fail_writes={"t-2": FakeHttpError(403, "dailyLimitExceeded")},
 		)
 
 		self.run_cleanup(api)
 
 		self.assertEqual(sorted(api.tasks), ["t-2", "t-3"])
 		self.assertIsNone(self.link_of(first))
-		batch = [log for log in self.logs_titled("Google Tasks cleanup: " + USER) if log["stage"] == "batch done"]
-		self.assertEqual(batch[0]["counts"], {"delete done": 1, "left for a rerun: Google daily limit": 2})
+		self.sleep.assert_not_called()
+		self.assertEqual(
+			self.batch_counts()[0], {"delete done": 1, "left for a rerun: Google daily limit": 2}
+		)
+
+	def test_per_minute_rate_limit_waits_and_retries(self):
+		make_todo("Cancelled", "t-1")
+		make_todo("Cancelled", "t-2")
+		api = FakeTasks(
+			[task("t-1"), task("t-2")],
+			fail_writes={
+				"t-1": [FakeHttpError(403, "userRateLimitExceeded"), FakeHttpError(429, "rateLimitExceeded")]
+			},
+		)
+
+		self.run_cleanup(api)
+
+		self.assertEqual(api.tasks, {})
+		self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [5, 15])
+		self.assertEqual(self.batch_counts()[0], {"delete done": 2})
+
+	def test_rate_limit_that_does_not_clear_stops_the_batch(self):
+		make_todo("Cancelled", "t-1")
+		make_todo("Cancelled", "t-2")
+		api = FakeTasks(
+			[task("t-1"), task("t-2")], fail_writes={"t-1": FakeHttpError(429, "rateLimitExceeded")}
+		)
+
+		self.run_cleanup(api)
+
+		self.assertEqual(sorted(api.tasks), ["t-1", "t-2"])
+		self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [5, 15, 45])
+		self.assertEqual(self.batch_counts()[0], {"left for a rerun: Google rate limit": 2})
+
+	def test_batch_waits_no_longer_than_its_budget(self):
+		for i in range(3):
+			make_todo("Cancelled", f"t-{i}")
+		limited = FakeHttpError(429, "rateLimitExceeded")
+		api = FakeTasks(
+			[task(f"t-{i}") for i in range(3)],
+			fail_writes={"t-0": [limited, limited, limited], "t-1": [limited, limited, limited]},
+		)
+
+		self.run_cleanup(api)
+
+		# t-0 waits 5+15+45 = 65 s and succeeds; t-1 may wait 5+15 more, then 45 would pass 120.
+		self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [5, 15, 45, 5, 15])
+		self.assertEqual(sorted(api.tasks), ["t-1", "t-2"])
+		self.assertEqual(self.batch_counts()[0], {"delete done": 1, "left for a rerun: Google rate limit": 2})
+
+	def test_cleanup_daily_limit_stops_before_writing(self):
+		make_todo("Cancelled", "t-1")
+		make_todo("Cancelled", "t-2")
+		api = FakeTasks([task("t-1"), task("t-2")])
+
+		with patch.object(cleanup, "use_daily_allowance", side_effect=[True, False]):
+			self.run_cleanup(api)
+
+		self.assertEqual(sorted(api.tasks), ["t-2"])
+		self.assertEqual(
+			self.batch_counts()[0], {"delete done": 1, "left for a rerun: cleanup daily limit": 1}
+		)
+
+	def test_daily_allowance_counts_per_day(self):
+		self.allowance_patch.stop()  # the real counter, in the cache Redis
+		key = frappe.cache.make_key("google_tasks_cleanup_writes:" + frappe.utils.today())
+		frappe.cache.delete(key)
+		try:
+			with patch.object(cleanup, "DAILY_WRITE_LIMIT", 2):
+				self.assertEqual([cleanup.use_daily_allowance() for _ in range(3)], [True, True, False])
+			self.assertGreater(frappe.cache.ttl(key), cleanup.DAY_SECONDS)
+		finally:
+			frappe.cache.delete(key)
+			self.allowance_patch.start()
 
 	def test_task_deleted_meanwhile_still_clears_the_link(self):
 		cancelled = make_todo("Cancelled", "t-1")
@@ -246,6 +340,17 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.run_cleanup(api)
 
 		self.assertIsNone(self.link_of(cancelled))
+
+	def test_failed_delete_keeps_the_link_for_a_rerun(self):
+		failed = make_todo("Cancelled", "t-1")
+		deleted = make_todo("Cancelled", "t-2")
+		api = FakeTasks([task("t-1"), task("t-2")], fail_writes={"t-1": FakeHttpError(500, "backendError")})
+
+		self.run_cleanup(api)
+
+		self.assertEqual(self.link_of(failed), "t-1")
+		self.assertIsNone(self.link_of(deleted))
+		self.assertEqual(self.batch_counts()[0], {"failed: delete": 1, "delete done": 1})
 
 	def test_nothing_queued_while_google_refuses_the_key(self):
 		cancelled = make_todo("Cancelled", "t-cancelled")
@@ -258,6 +363,30 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertEqual(self.link_of(cancelled), "t-cancelled")
 		self.assertEqual(len(self.logs_titled("Google Tasks cleanup not started")), 1)
 
+	def test_nothing_queued_while_the_job_queue_is_unreachable(self):
+		with (
+			patch.object(cleanup, "queue_is_reachable", return_value=False),
+			patch.object(cleanup, "google_accepts_key") as accepts,
+			patch("frappe.enqueue") as enqueue,
+		):
+			queued = cleanup.enqueue_cleanup(users=[USER])
+
+		self.assertEqual(queued, 0)
+		enqueue.assert_not_called()
+		accepts.assert_not_called()
+		(log,) = self.logs_titled("Google Tasks cleanup not started")
+		self.assertIn("Redis", log["message"])
+
+	def test_open_todo_with_completed_task_keeps_its_title(self):
+		# The live sync re-adds the warning to a completed task whose ToDo is Open,
+		# so restoring the title there would be undone within minutes.
+		make_todo("Open", "t-open-done", title="Check timesheet")
+		api = FakeTasks([task("t-open-done", status="completed", title=WARNING + "Check timesheet")])
+
+		self.run_cleanup(api)
+
+		self.assertEqual(api.calls, [])
+
 	def test_service_without_a_token_does_not_prove_the_key(self):
 		# get_google_task_service returns a service when Google is unreachable;
 		# only its success marker for the day proves the key is accepted.
@@ -267,8 +396,9 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 				self.assertFalse(cleanup.google_accepts_key([USER]))
 			with patch.object(frappe.cache, "get_value", return_value=1):
 				self.assertTrue(cleanup.google_accepts_key([USER]))
-		with patch.object(cleanup, "get_service", return_value=None), patch.object(
-			frappe.cache, "get_value", return_value=1
+		with (
+			patch.object(cleanup, "get_service", return_value=None),
+			patch.object(frappe.cache, "get_value", return_value=1),
 		):
 			self.assertFalse(cleanup.google_accepts_key([USER]))
 
@@ -298,9 +428,11 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 
 	def test_patch_only_queues_one_planning_job_per_user(self):
 		api = FakeTasks([])
-		with patch.object(cleanup, "get_service", return_value=FakeService(api)), patch.object(
-			cleanup, "google_accepts_key", return_value=True
-		), patch("frappe.enqueue") as enqueue:
+		with (
+			patch.object(cleanup, "get_service", return_value=FakeService(api)),
+			patch.object(cleanup, "google_accepts_key", return_value=True),
+			patch("frappe.enqueue") as enqueue,
+		):
 			queued = cleanup.enqueue_cleanup(users=[USER, "other-cleanup@example.com"])
 
 		self.assertEqual(queued, 2)
@@ -308,6 +440,8 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 			[c.kwargs["user"] for c in enqueue.call_args_list], [USER, "other-cleanup@example.com"]
 		)
 		self.assertTrue(all(c.args[0].endswith(".plan_user_job") for c in enqueue.call_args_list))
+		# Not the long queue: the site has one long worker that roster and attendance need.
+		self.assertEqual({c.kwargs["queue"] for c in enqueue.call_args_list}, {"default"})
 		self.assertEqual(api.calls, [])
 
 	def test_google_changes_are_queued_in_batches(self):
@@ -318,16 +452,21 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 
 		def capture(method, **kwargs):
 			jobs.append((method.rpartition(".")[2], len(kwargs.get("changes") or [])))
+			self.assertEqual(kwargs["queue"], "default")
 			return run_now(method, **kwargs)
 
-		with patch.object(cleanup, "BATCH_SIZE", 2), patch.object(
-			cleanup, "get_service", return_value=FakeService(api)
-		), patch.object(cleanup, "google_accepts_key", return_value=True), patch(
-			"frappe.enqueue", side_effect=capture
+		with (
+			patch.object(cleanup, "BATCH_SIZE", 2),
+			patch.object(cleanup, "get_service", return_value=FakeService(api)),
+			patch.object(cleanup, "google_accepts_key", return_value=True),
+			patch("frappe.enqueue", side_effect=capture),
 		):
 			cleanup.enqueue_cleanup(users=[USER])
 
-		self.assertEqual(jobs, [("plan_user_job", 0), ("apply_batch_job", 2), ("apply_batch_job", 2), ("apply_batch_job", 1)])
+		self.assertEqual(
+			jobs,
+			[("plan_user_job", 0), ("apply_batch_job", 2), ("apply_batch_job", 2), ("apply_batch_job", 1)],
+		)
 		self.assertEqual(api.tasks, {})
 
 	def test_dry_run_changes_nothing(self):

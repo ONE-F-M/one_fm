@@ -16,24 +16,32 @@ matched to a ToDo by custom_google_task_id:
 	ToDo Cancelled                      -> delete the task, clear the link
 	ToDo Closed, task still pending     -> mark the task completed
 	ToDo Open                           -> leave it
-	title carries the old warning       -> restore the title (with the action above)
+	title carries the old warning       -> restore the title (with the action above),
+	                                       unless the ToDo is Open and the task completed:
+	                                       the live sync would put the warning straight back
 	no ToDo has the id (orphan)         -> report only, never deleted
 Cancelled ToDos whose task is no longer in the user's list get their link cleared.
 A user whose list cannot be read completely is skipped, so nothing is cleared on a
 partial listing.
 
 How it runs
-	The patch itself only checks that Google accepts the site's key and queues one
-	short planning job per user on the long queue; migrate is not held up. Each
-	planning job reads the user's list once, clears links to tasks already gone,
-	and queues the Google changes in batches of BATCH_SIZE. If Google answers with
-	its daily limit, the batch stops and logs how many changes are left.
+	The patch itself only checks that the job queue is reachable and that Google
+	accepts the site's key, then queues one planning job per user; migrate is not
+	held up. Jobs use the default queue, not long: the site has a single long
+	worker that roster and attendance jobs depend on. Each planning job reads the
+	user's list once, clears links to tasks already gone, and queues the Google
+	changes in batches of BATCH_SIZE, each well inside the default job timeout.
+
+	Google's quota is shared with the live ToDo sync, so the cleanup makes at most
+	DAILY_WRITE_LIMIT writes a day. On a per minute rate limit a batch waits and
+	retries; on the daily limit (Google's or ours) it stops and logs how many
+	changes are left, and a rerun the next day picks them up.
 	Results go to the Error Log as "Google Tasks cleanup: <user>".
 
-	If Google still refuses the key, nothing is queued and one Error Log
-	"Google Tasks cleanup not started" explains it. To run it again later, change
-	the comment on this patch's line in patches.txt (Patch Log is keyed on the
-	line) or run enqueue_cleanup with bench execute.
+	If the queue is unreachable or Google does not accept the key, nothing is
+	queued and one Error Log "Google Tasks cleanup not started" says why. To run
+	it again later, change the comment on this patch's line in patches.txt (Patch
+	Log is keyed on the line) or run enqueue_cleanup with bench execute.
 
 	Everything is safe to repeat: a second run finds nothing to change.
 	For a dry run of one user:
@@ -41,21 +49,29 @@ How it runs
 """
 
 import re
+import time
 from collections import Counter
 
 import frappe
-from frappe.utils import cint
 
 WARNING_PREFIX = re.compile(r"^\s*\[Hey!! You cant do that, Close the task in ERPNext\]\s*-?\s*")
 CHUNK = 500
-BATCH_SIZE = 300
-QUEUE = "long"
+QUEUE = "default"
+# A batch is about 100 writes of 0.2 to 0.5 s plus any rate limit waits: inside 300 s.
+BATCH_SIZE = 100
+BATCH_TIMEOUT = 300
+# Listing a large user (about 300 pages of 100 tasks) and matching their ToDos.
+PLAN_TIMEOUT = 900
 STATUS_PRIORITY = {"Open": 0, "Closed": 1, "Cancelled": 2}
-QUOTA_REASONS = ("rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded")
-
-
-class QuotaReached(Exception):
-	pass
+# Google writes per day for the cleanup; the rest of the project quota stays with the live sync.
+DAILY_WRITE_LIMIT = 15000
+DAY_SECONDS = 24 * 60 * 60
+DAILY_LIMIT_MARKERS = ("dailyLimitExceeded", "quotaExceeded", "per day")
+RATE_LIMIT_MARKERS = ("rateLimitExceeded", "userRateLimitExceeded")
+# Waits before retrying a change Google refused with a per minute rate limit,
+# and the most a batch may wait in total so it stays inside its timeout.
+RETRY_WAITS = (5, 15, 45)
+MAX_WAIT_PER_BATCH = 120
 
 
 def strip_warning(title):
@@ -149,7 +165,7 @@ def plan_for_task(task, todo):
 		return "delete", None
 	if todo.status == "Closed" and task.get("status") != "completed":
 		return "complete", new_title
-	if new_title:
+	if new_title and not (todo.status == "Open" and task.get("status") == "completed"):
 		return "retitle", new_title
 	return "keep", None
 
@@ -169,7 +185,13 @@ def plan_user(user, service):
 		counts[action] += 1
 		if action in ("delete", "complete", "retitle"):
 			changes.append(
-				{"task": task["id"], "action": action, "title": new_title, "todo": todo.name, "status": todo.status}
+				{
+					"task": task["id"],
+					"action": action,
+					"title": new_title,
+					"todo": todo.name,
+					"status": todo.status,
+				}
 			)
 
 	listed = {t.get("id") for t in tasks}
@@ -187,41 +209,84 @@ def plan_user(user, service):
 	return counts, changes, gone
 
 
-def is_quota_error(error):
-	status = getattr(getattr(error, "resp", None), "status", None)
-	if status == 429:
-		return True
-	return status == 403 and any(reason in str(error) for reason in QUOTA_REASONS)
+def http_status(error):
+	return getattr(getattr(error, "resp", None), "status", None)
+
+
+def is_daily_limit(error):
+	return http_status(error) in (403, 429) and any(marker in str(error) for marker in DAILY_LIMIT_MARKERS)
+
+
+def is_rate_limit(error):
+	"""A per minute limit: worth waiting for. Checked after is_daily_limit."""
+	status = http_status(error)
+	return status == 429 or (status == 403 and any(marker in str(error) for marker in RATE_LIMIT_MARKERS))
 
 
 def is_not_found(error):
-	return getattr(getattr(error, "resp", None), "status", None) in (404, 410)
+	return http_status(error) in (404, 410)
+
+
+def use_daily_allowance():
+	"""Count one Google write for today; False once today's DAILY_WRITE_LIMIT is spent."""
+	key = frappe.cache.make_key("google_tasks_cleanup_writes:" + frappe.utils.today())
+	used = frappe.cache.incr(key)
+	if used == 1:
+		frappe.cache.expire(key, 2 * DAY_SECONDS)
+	return used <= DAILY_WRITE_LIMIT
+
+
+def write_change(service, change):
+	if change["action"] == "delete":
+		service.tasks().delete(tasklist="@default", task=change["task"]).execute()
+		return
+	body = {"title": change["title"]} if change["title"] else {}
+	if change["action"] == "complete":
+		body["status"] = "completed"
+	service.tasks().patch(tasklist="@default", task=change["task"], body=body).execute()
 
 
 def apply_changes(service, changes):
-	"""Make the Google writes. Stops at Google's daily limit. Returns (counts, errors)."""
+	"""
+	Make the Google writes. Waits and retries on a per minute rate limit; stops at
+	the daily limit, Google's or DAILY_WRITE_LIMIT. Returns (counts, errors).
+	"""
 	counts, errors = Counter(), []
+	waited = 0
 	for done, change in enumerate(changes):
-		try:
-			if change["action"] == "delete":
-				service.tasks().delete(tasklist="@default", task=change["task"]).execute()
-			else:
-				body = {"title": change["title"]} if change["title"] else {}
-				if change["action"] == "complete":
-					body["status"] = "completed"
-				service.tasks().patch(tasklist="@default", task=change["task"], body=body).execute()
-			counts[change["action"] + " done"] += 1
-		except Exception as e:
-			if is_quota_error(e):
-				counts["left for a rerun: Google daily limit"] += len(changes) - done
-				break
-			if is_not_found(e):
-				counts[change["action"] + ": task already gone"] += 1
-			else:
-				counts["failed: " + change["action"]] += 1
-				errors.append({"task": change["task"], "action": change["action"], "error": str(e)[:200]})
-				continue
-		if change["action"] == "delete":
+		stop = None
+		if not use_daily_allowance():
+			stop = "left for a rerun: cleanup daily limit"
+		waits = list(RETRY_WAITS)
+		while not stop:
+			try:
+				write_change(service, change)
+				counts[change["action"] + " done"] += 1
+				outcome = "done"
+			except Exception as e:
+				if is_daily_limit(e):
+					stop = "left for a rerun: Google daily limit"
+					break
+				if is_rate_limit(e):
+					if waits and waited + waits[0] <= MAX_WAIT_PER_BATCH:
+						wait = waits.pop(0)
+						waited += wait
+						time.sleep(wait)
+						continue
+					stop = "left for a rerun: Google rate limit"
+					break
+				if is_not_found(e):
+					counts[change["action"] + ": task already gone"] += 1
+					outcome = "gone"
+				else:
+					counts["failed: " + change["action"]] += 1
+					errors.append({"task": change["task"], "action": change["action"], "error": str(e)[:200]})
+					outcome = "failed"
+			break
+		if stop:
+			counts[stop] += len(changes) - done
+			break
+		if outcome != "failed" and change["action"] == "delete":
 			clear_link(change["todo"])
 	return counts, errors
 
@@ -252,7 +317,7 @@ def plan_user_job(user):
 		frappe.enqueue(
 			"one_fm.patches.v15_0.clean_up_google_tasks_of_finished_todos.apply_batch_job",
 			queue=QUEUE,
-			timeout=1500,
+			timeout=BATCH_TIMEOUT,
 			user=user,
 			changes=changes[i : i + BATCH_SIZE],
 		)
@@ -308,28 +373,51 @@ def google_accepts_key(users):
 	return False
 
 
+def queue_is_reachable():
+	"""
+	frappe.enqueue runs a job on the spot when Redis is unreachable during migrate,
+	which would run the whole cleanup inside migrate; check first.
+	"""
+	from frappe.utils.background_jobs import get_redis_conn
+
+	try:
+		return bool(get_redis_conn().ping())
+	except Exception:
+		return False
+
+
+def not_started(reason):
+	frappe.log_error(
+		title="Google Tasks cleanup not started",
+		message=(
+			reason + " Nothing was queued. Once that is fixed, change the comment on "
+			"clean_up_google_tasks_of_finished_todos in patches.txt or run enqueue_cleanup with bench execute."
+		),
+	)
+	return 0
+
+
 def enqueue_cleanup(users=None):
-	"""Queue a planning job per user, if Google accepts the key. Returns how many were queued."""
+	"""Queue a planning job per user, if the queue is up and Google accepts the key. Returns how many were queued."""
 	if isinstance(users, str):
 		users = frappe.parse_json(users)
 	users = users or get_users()
-
-	if users and not google_accepts_key(users):
-		frappe.log_error(
-			title="Google Tasks cleanup not started",
-			message=(
-				"Google refused the service account for every user with linked ToDos, so nothing was queued. "
-				"Once the key is fixed, change the comment on clean_up_google_tasks_of_finished_todos in "
-				"patches.txt or run enqueue_cleanup with bench execute."
-			),
-		)
+	if not users:
 		return 0
+
+	if not queue_is_reachable():
+		return not_started("The background job queue (Redis) could not be reached.")
+	if not google_accepts_key(users):
+		return not_started(
+			"Google did not issue a token for any user with linked ToDos: the key was refused "
+			'or Google could not be reached. The Error Log entries starting "Google Tasks:" show which.'
+		)
 
 	for user in users:
 		frappe.enqueue(
 			"one_fm.patches.v15_0.clean_up_google_tasks_of_finished_todos.plan_user_job",
 			queue=QUEUE,
-			timeout=1500,
+			timeout=PLAN_TIMEOUT,
 			enqueue_after_commit=True,
 			user=user,
 		)
