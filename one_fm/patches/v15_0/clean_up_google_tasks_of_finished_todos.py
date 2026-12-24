@@ -25,14 +25,34 @@ A user whose list cannot be read completely is skipped, so nothing is cleared on
 partial listing.
 
 How it runs
-	The patch itself only checks that the job queue is reachable and that Google
-	accepts the site's key, then queues the first step of a chain; migrate is not
-	held up. The site has two default workers and one long worker, which roster,
+	The patch itself only decides whether to start, then queues the first step of
+	a chain; migrate is not held up. It starts only when all of these hold, and
+	otherwise queues nothing and logs one Error Log "Google Tasks cleanup not
+	started" saying why:
+		- the site is production (ONEFM General Setting > Is Production): staging,
+		  BA and local copies carry the same users and Google key but older ToDos,
+		  so acting there would change real users' tasks from stale data;
+		- the job queue (Redis) is reachable, or frappe.enqueue would run the whole
+		  cleanup inside migrate;
+		- no cleanup is already running;
+		- Google has issued a token today (the live sync's marker, or at most
+		  KEY_CHECK_USERS users tried, since each try can wait for Google's timeout).
+	Any other error while starting is logged the same way, so the patch can never
+	fail migrate or the deploy.
+
+	The site has two default workers and one long worker, which roster,
 	attendance, the live Google sync and imports all depend on, so the cleanup
-	never has more than one job queued: each step either plans one user (reads
+	never has more than one job queued. Each step either plans one user (reads
 	their list once, clears links to tasks already gone, keeps the changes in
-	the job queue's Redis in batches of BATCH_SIZE) or makes one batch of Google writes, then
-	queues the next step at the back of the default queue.
+	batches of BATCH_SIZE) or makes one batch of Google writes, then queues the
+	next step at the back of the default queue. Users go fewest linked ToDos
+	first, so the heaviest cannot hold everyone else back by a day.
+
+	Plans, the daily count and the running marker live in the job queue's Redis,
+	not the cache Redis, which every deploy empties (bench migrate, build and
+	clear-cache). Their keys start with "rq:" because, with use_rq_auth on, the
+	Redis user every site's jobs use may only touch keys matching Frappe's ACL
+	rules.
 
 	Google's quota is shared with the live ToDo sync, so the cleanup makes at most
 	DAILY_WRITE_LIMIT writes per Google quota day (Pacific time); listing tasks is
@@ -40,19 +60,13 @@ How it runs
 	limit a batch waits and retries. On the daily limit (Google's or ours), or a
 	rate limit that does not clear, the chain pauses and logs what is left; a
 	rerun the next day plans again and picks it up.
-	Users go fewest linked ToDos first, so the heaviest cannot hold everyone else
-	back by a day. Results go to the Error Log as "Google Tasks cleanup: <user>",
-	and the chain's start, pause, stop and finish as "Google Tasks cleanup". A
-	"Started" with no "Finished", "Paused" or "Stopped" within a day means a worker
-	was killed mid step: run enqueue_cleanup again.
 
-	It only starts on production (ONEFM General Setting > Is Production): staging,
-	BA and local copies carry the same users and Google key but older ToDos.
-	If the site is not production, the queue is unreachable, Google does not
-	accept the key, or a chain is already running, nothing is queued and one Error Log "Google Tasks cleanup not
-	started" says why. To run it again later, change the comment on this patch's
-	line in patches.txt (Patch Log is keyed on the line) or run enqueue_cleanup
-	with bench execute.
+	Results go to the Error Log as "Google Tasks cleanup: <user>", and the chain's
+	start, pause, stop and finish as "Google Tasks cleanup". A "Started" with no
+	"Finished", "Paused" or "Stopped" within a day means a worker was killed mid
+	step: run it again. To run it again, change the comment on this patch's line
+	in patches.txt (Patch Log is keyed on the line) or run enqueue_cleanup with
+	bench execute.
 
 	Everything is safe to repeat: a second run finds nothing to change.
 	For a dry run of one user:
@@ -83,7 +97,8 @@ DAY_SECONDS = 24 * 60 * 60
 # Each step refreshes the running marker; it lapses on its own if the chain dies.
 RUNNING_SECONDS = 60 * 60
 PLAN_SECONDS = 3 * DAY_SECONDS
-# A batch whose rate limit does not clear goes back to the end of the queue this often before the chain pauses.
+# How often a batch whose rate limit does not clear goes back to the end of the
+# queue before the chain pauses.
 MAX_RATE_LIMITED_STEPS = 3
 # Users tried when no token has been issued today; each try can wait for Google's timeout.
 KEY_CHECK_USERS = 3
@@ -380,7 +395,10 @@ def next_batch(user):
 
 
 def put_back(user, changes):
-	"""Return unmade changes to the front of the plan. Taking its last batch removed the list, so set the expiry again."""
+	"""
+	Return unmade changes to the front of the plan. Taking its last batch removed
+	the list, so set the expiry again.
+	"""
 	redis, key = state(), plan_key(user)
 	redis.lpush(key, frappe.as_json(changes))
 	redis.expire(key, PLAN_SECONDS)
