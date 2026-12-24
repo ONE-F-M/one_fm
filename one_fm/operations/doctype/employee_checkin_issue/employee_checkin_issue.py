@@ -8,7 +8,6 @@ from frappe.utils import getdate, get_datetime, add_to_date, format_date
 from frappe import _
 from one_fm.api.notification import get_employee_user_id
 from hrms.hr.doctype.shift_assignment.shift_assignment import get_shift_details
-from one_fm.api.v1.face_recognition import create_checkin_log
 from one_fm.api.v1.utils import response
 from one_fm.utils import (
 	workflow_approve_reject, send_workflow_action_email, get_approver
@@ -100,40 +99,6 @@ class EmployeeCheckinIssue(Document):
 	def validate_date(self):
 		if self.docstatus == 0 and getdate(self.date) < getdate() and self.is_new():
 			frappe.throw(_("Oops! You cannot create Employee Checkin Issue for a previous date."))
-
-	def on_update(self):
-		if self.workflow_state == "Approved":
-			create_checkin_log(self.employee, self.log_type, 0,  self.latitude, self.longitude, "Mobile App")
-			self.create_hd_ticket()
-
-
-	@frappe.whitelist()
-	def create_hd_ticket(self):
-		if not self.ticket:
-			ticket_type = self.get_ticket_type()
-			ticket = frappe.new_doc('HD Ticket')
-			ticket.subject = "Employee Checkin Issue - {0}".format(self.issue_type)
-			ticket.raised_by = frappe.session.user
-			doc_link = frappe.utils.get_url(self.get_url())
-			description = ticket.subject + "<br/><p>The user found an issue in the app \
-				and recorded in <a href='{0}'>Employee Checkin Issue</a>.</p>".format(doc_link)
-			ticket.description = description
-			ticket.ticket_type = ticket_type
-			ticket.save(ignore_permissions=True)
-			self.ticket = ticket.name
-			self.save(ignore_permissions=True)
-			self.reload()
-
-	def get_ticket_type(self):
-		if not frappe.db.exists('HD Ticket Type', {'name': 'Checkin Issue'}):
-			ticket_type_doc = frappe.get_doc(
-				{
-					"doctype": "HD Ticket Type",
-					"__newname": "Checkin Issue"
-				}
-			).insert()
-			return ticket_type_doc.name
-		return 'Checkin Issue'
 
 @frappe.whitelist()
 def fetch_approver(employee, date=None):
