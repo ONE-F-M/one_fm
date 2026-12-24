@@ -7,6 +7,7 @@ every new Employee Weekly Action halt its BPMN instance.
 """
 
 import datetime
+from unittest.mock import patch
 
 import frappe
 from frappe.exceptions import FrappeTypeError
@@ -53,15 +54,9 @@ def _make_employee(employee_name, reports_to=None, user_id=None):
 
 class TestGetApproverDateTypes(FrappeTestCase):
 	def setUp(self):
+		# get_approver_user only reads Employee.user_id, so no User record is needed (and creating
+		# one would hit Frappe's hourly user-creation throttle on a busy test site).
 		self.manager_user = f"test-approver-{frappe.generate_hash(length=6)}@example.com"
-		frappe.get_doc(
-			{
-				"doctype": "User",
-				"email": self.manager_user,
-				"first_name": "Approver",
-				"send_welcome_email": 0,
-			}
-		).insert(ignore_permissions=True)
 		self.manager = _make_employee("Approver Manager", user_id=self.manager_user)
 		self.employee = _make_employee("Approver Staff", reports_to=self.manager)
 
@@ -107,6 +102,29 @@ class TestGetApproverDateTypes(FrappeTestCase):
 			get_approver.__wrapped__, (self.employee,), {"date": "2026-12-24"}
 		)
 		self.assertEqual(kwargs["date"], "2026-12-24")
+
+	def test_numbers_keep_the_old_bool_reading(self):
+		# With the old str | bool hint 0 and 1 became False and True; they must not turn into
+		# 1970 timestamps now that dates are accepted.
+		from frappe.utils.typing_validations import transform_parameter_types
+
+		for value, expected in ((0, False), (1, True), (1.0, True)):
+			_args, kwargs = transform_parameter_types(get_approver.__wrapped__, (self.employee,), {"date": value})
+			self.assertIs(kwargs["date"], expected)
+
+		with self.assertRaises(FrappeTypeError):
+			get_approver(self.employee, date=1735000000)
+
+	def test_datetime_reaches_the_shift_supervisor_lookup_as_a_date(self):
+		# Employee Schedule.date is a Date column, so a datetime with a time would match no row.
+		shift_worker = _make_employee("Approver Shift Worker")
+		frappe.db.set_value("Employee", shift_worker, {"shift_working": 1, "shift": "TEST-SHIFT"})
+		with patch("one_fm.utils.get_shift_supervisor", return_value=self.manager) as lookup:
+			result = get_approver(shift_worker, date=datetime.datetime(2026, 12, 24, 10, 5))
+		self.assertEqual(result, self.manager)
+		passed = lookup.call_args.args[1]
+		self.assertIs(type(passed), datetime.date)
+		self.assertEqual(passed, datetime.date(2026, 12, 24))
 
 	def test_still_rejects_a_wrong_type(self):
 		with self.assertRaises(FrappeTypeError):
