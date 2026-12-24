@@ -8,6 +8,8 @@ from dateutil.relativedelta import relativedelta
 from datetime import datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
 import pandas as pd
 from six import string_types
+from typing import Annotated
+from pydantic import Strict
 
 from firebase_admin import messaging
 import frappe
@@ -3000,8 +3002,17 @@ def get_project_manager_user(employee):
         return frappe.db.get_value("Employee", pm_employee, "user_id")
     return None
 
+# Frappe checks these hints on every call made during a request, server code included, so the date
+# must also accept the date and datetime objects that Server Scripts and BPMN script tasks pass
+# (for example getdate(doc.creation)); the desk and the API send it as text.
+# Strict keeps a number from being read as a 1970 timestamp: 0 and 1 still become False and True
+# through bool, exactly as with the earlier str | bool hint.
+# `date` and `datetime` here are the classes imported at the top of this module.
+ApproverDate = str | bool | Annotated[date, Strict()] | Annotated[datetime, Strict()] | None
+
+
 @frappe.whitelist()
-def get_approver(employee: str, skip_shift_supervisor: bool = False, date: str | bool = False):
+def get_approver(employee: str, skip_shift_supervisor: bool = False, date: ApproverDate = False):
     '''
         Method to get the line manager employee of an employee with the priority
         args:
@@ -3012,6 +3023,10 @@ def get_approver(employee: str, skip_shift_supervisor: bool = False, date: str |
 
     if not frappe.db.exists("Employee", {'name':employee}):
         frappe.throw(f"Employee {employee} does not exists")
+
+    # Employee Schedule.date is a Date column: a datetime with a time of day would match no row.
+    if isinstance(date, datetime):
+        date = date.date()
 
     employee_field_list = ["user_id", "reports_to", "shift", "site", "shift_working", "employee_name", "is_store_reviewer"]
     employee_data = frappe.db.get_value('Employee', employee, employee_field_list, as_dict=1)
