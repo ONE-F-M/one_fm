@@ -200,7 +200,7 @@ class TestToDoProcessModelOwnership(FrappeTestCase):
 
 
 class TestLegacyGoogleTaskSync(FrappeTestCase):
-    """WI-004989: the old Python sync (ONEFM General Setting button) follows the same rules as the Processa sync."""
+    """The old Python sync (ONEFM General Setting button) follows the same rules as the Processa sync."""
 
     USER = "Administrator"
 

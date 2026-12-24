@@ -68,7 +68,7 @@ def get_google_task_service(employee_email):
         return None
 
 def queue_google_task_retry(todo, action, error):
-    """WI-004500: keep a Google Tasks action that failed because Google was unavailable, for a later retry.
+    """Keep a Google Tasks action that failed because Google was unavailable, for a later retry.
 
     Called from the ToDo Processa scripts' except blocks. Returns True when the action was queued,
     False when the error is not a service outage (the script then handles it as before).
@@ -130,12 +130,12 @@ def get_mapped_status_from_google_task(task):
     return "Open"
 
 def is_erp_origin_todo(todo):
-    """WI-004989: a ToDo made in ERP (it has a reference, or its source is not Google Task) owns its own fields."""
+    """A ToDo made in ERP (it has a reference, or its source is not Google Task) owns its own fields."""
     return bool(todo.reference_type) or todo.custom_source != "Google Task"
 
 
 def resolve_status_for_terminal_todo(todo, google_task, mapped_status):
-    """WI-004989: the status the sync may give a ToDo, read before anything is written to it.
+    """The status the sync may give a ToDo, read before anything is written to it.
 
     A Closed or Cancelled ToDo keeps its status when its Google Task was deleted, or was not
     changed after the ToDo (Google "updated" is UTC, ToDo "modified" is system time).
@@ -154,7 +154,7 @@ def resolve_status_for_terminal_todo(todo, google_task, mapped_status):
 
 @frappe.whitelist(methods=["POST"])
 def sync_google_tasks_with_todos():
-    # WI-004989: the ONEFM General Setting button; it syncs every user, so only a System Manager may run it
+    # The ONEFM General Setting button; it syncs every user, so only a System Manager may run it
     frappe.only_for("System Manager")
     try:
         # Skip if general trigger is not enabled
@@ -178,7 +178,7 @@ def sync_google_tasks_with_todos():
 
 
 def sync_google_tasks_for_users(user_emails=None, timedelta_kwargs=None):
-    # WI-004989: not whitelisted; it runs only as the background job queued above, or from a patch
+    # Not whitelisted; it runs only as the background job queued above, or from a patch
     all_google_tasks = []
 
     # Iterate through user emails having google account and fetch each user's tasks
@@ -222,7 +222,7 @@ def sync_google_tasks_for_users(user_emails=None, timedelta_kwargs=None):
             if todos:
                 # If ToDo already exists
                 todo = frappe.get_doc("ToDo", todos[0]["name"])
-                # WI-004989: same rules as the Processa sync scripts. Decide the status first,
+                # Same rules as the Processa sync scripts. Decide the status first,
                 # because the field writes below change todo.modified.
                 mapped_status = resolve_status_for_terminal_todo(todo, google_task, mapped_status)
                 if not is_erp_origin_todo(todo):

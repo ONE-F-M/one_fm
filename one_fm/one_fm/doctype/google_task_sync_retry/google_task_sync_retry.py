@@ -1,7 +1,7 @@
 # Copyright (c) 2026, ONE FM and contributors
 # For license information, please see license.txt
 
-"""Retry Google Tasks actions that failed because Google was unavailable (WI-004500).
+"""Retry Google Tasks actions that failed because Google was unavailable.
 
 The ToDo Processa scripts call queue_retry() from their except blocks. Only service errors
 (HTTP 5xx, 429, timeouts, connection failures) are queued; anything else is a real error and
