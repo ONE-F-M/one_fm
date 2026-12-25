@@ -27,6 +27,8 @@ import json
 import frappe
 from frappe import _
 
+from one_fm.one_fm.doctype.transportation_manifest.manifest_lock_notice import send_lock_notification
+
 # Camp-collapse mirrored from the manifest compiler (kept in sync deliberately) so a
 # passenger checked in at any Mahboula sub-camp reads as the one "Mahboula Camp"
 # banner on the sheet. Inlined rather than imported to keep this API lightweight.
@@ -282,15 +284,15 @@ def complete_stop(manifest: str, stop_sequence, trip_id=None, row_names: str | N
 	# ``row_names`` (comma separated) are the rows the stop card shows. Another leg of a
 	# mixed run can share the stop number, and its riders are checked on their own card.
 	card_rows = {name for name in (row_names or "").split(",") if name}
-	unchecked = [
-		row.employee_name or row.employee
+	stop_rows = [
+		row
 		for row in doc.transportation_manifest_details
 		if row.employee_action == "Boarding"
 		and (not card_rows or row.name in card_rows)
 		and int(row.stop_sequence or 1) == stop_sequence
 		and (trip_id is None or str(row.trip_id or "") == str(trip_id or ""))
-		and not row.attendance_status
 	]
+	unchecked = [row.employee_name or row.employee for row in stop_rows if not row.attendance_status]
 	if unchecked:
 		frappe.throw(
 			_("Check in every boarding employee before locking Stop {0}. Still unchecked: {1}").format(
@@ -298,7 +300,9 @@ def complete_stop(manifest: str, stop_sequence, trip_id=None, row_names: str | N
 			)
 		)
 
-	return _set_active_stop(manifest, stop_sequence + 1, trip_id)
+	sheet = _set_active_stop(manifest, stop_sequence + 1, trip_id)
+	sheet["lock_notification"] = send_lock_notification(doc, stop_rows, stop_sequence, trip_id)
+	return sheet
 
 
 @frappe.whitelist(methods=["POST"])
