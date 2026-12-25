@@ -1,0 +1,731 @@
+/* Manpower Management page.
+   Everything is scoped to .mm-page and reads the desk's own variables, so the
+   page follows the light and dark themes. Positions and sizes that depend on
+   the data are set inline by the page script; everything else lives here. */
+
+.mm-page {
+	--mm-ink: var(--text-color, #383838);
+	--mm-strong: var(--heading-color, #171717);
+	--mm-muted: var(--text-muted, #525252);
+	--mm-rule: var(--border-color, #ededed);
+	--mm-rule-strong: var(--dark-border-color, #e2e2e2);
+	--mm-surface: var(--card-bg, #ffffff);
+	--mm-subtle: var(--subtle-fg, #f3f3f3);
+	--mm-staff: var(--blue-500, #0289f7);
+	--mm-sub: var(--orange-500, #e86c13);
+	--mm-out: var(--gray-500, #999999);
+	--mm-short: var(--red-600, #cc2929);
+	--mm-over: var(--green-700, #278f5e);
+	--mm-sticky-top: calc(var(--navbar-height, 48px) + var(--page-head-height, 60px));
+	color: var(--mm-ink);
+	font-size: var(--text-base, 14px);
+	padding-bottom: 40px;
+}
+
+[data-theme="dark"] .mm-page {
+	--mm-short: var(--red-400, #eb9091);
+	--mm-over: var(--green-500, #59ba8b);
+}
+
+.mm-page h3 {
+	margin: 0 0 8px;
+	font-size: 15px;
+	font-weight: 600;
+	color: var(--mm-strong);
+}
+
+.mm-page .mm-title {
+	margin: 22px 0 10px;
+}
+
+.mm-muted {
+	color: var(--mm-muted);
+}
+
+.mm-small {
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--mm-muted);
+}
+
+p.mm-small {
+	margin: 10px 0 0;
+}
+
+.mm-empty {
+	padding: 64px 0;
+	text-align: center;
+	color: var(--mm-muted);
+}
+
+.mm-head {
+	display: flex;
+	justify-content: flex-end;
+}
+
+.mm-pill {
+	display: inline-block;
+	padding: 2px 10px;
+	border-radius: 999px;
+	background: var(--mm-subtle);
+	font-size: 12px;
+	color: var(--mm-muted);
+	white-space: nowrap;
+}
+
+/* tabs */
+
+.mm-tabs {
+	display: flex;
+	gap: 4px;
+	margin: 4px 0 4px;
+	border-bottom: 1px solid var(--mm-rule);
+	overflow-x: auto;
+}
+
+.mm-tab {
+	flex: 0 0 auto;
+	padding: 8px 12px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: none;
+	font-weight: 500;
+	color: var(--mm-muted);
+	white-space: nowrap;
+}
+
+.mm-tab:hover {
+	color: var(--mm-strong);
+}
+
+.mm-tab.is-on {
+	color: var(--mm-strong);
+	border-bottom-color: var(--mm-strong);
+}
+
+/* cards */
+
+.mm-grid {
+	display: grid;
+	gap: 12px;
+}
+
+.mm-grid-3 {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mm-grid-4 {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.mm-card {
+	padding: 14px 16px;
+	border: 1px solid var(--mm-rule);
+	border-radius: 10px;
+	background: var(--mm-surface);
+}
+
+.mm-card-label {
+	font-size: 12px;
+	color: var(--mm-muted);
+}
+
+.mm-card-value {
+	margin: 2px 0 4px;
+	font-size: 24px;
+	font-weight: 600;
+	line-height: 1.25;
+	color: var(--mm-strong);
+	font-variant-numeric: tabular-nums;
+}
+
+.mm-card-value.is-short {
+	color: var(--mm-short);
+}
+
+.mm-card-value.is-over {
+	color: var(--mm-over);
+}
+
+.mm-card-note {
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--mm-muted);
+}
+
+/* the "Dates shown" bar */
+
+.mm-bar {
+	position: sticky;
+	top: var(--mm-sticky-top);
+	z-index: 5;
+	margin: 22px 0 16px;
+	padding: 12px 16px 10px;
+	border: 1px solid var(--mm-rule-strong);
+	border-radius: 10px;
+	background: var(--mm-surface);
+	box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.1));
+}
+
+.mm-bar-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.mm-bar-title {
+	flex: 1 1 320px;
+	min-width: 0;
+}
+
+.mm-bar-title .mm-small {
+	display: inline-block;
+}
+
+.mm-bar-title strong {
+	margin: 0 6px;
+	font-size: 15px;
+	color: var(--mm-strong);
+}
+
+.mm-seg {
+	display: inline-flex;
+	padding: 2px;
+	border-radius: 8px;
+	background: var(--mm-subtle);
+}
+
+.mm-seg-btn {
+	padding: 3px 10px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	font-size: 13px;
+	color: var(--mm-muted);
+}
+
+.mm-seg-btn.is-on {
+	background: var(--mm-surface);
+	box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.12));
+	font-weight: 500;
+	color: var(--mm-strong);
+}
+
+.mm-rail-top {
+	position: relative;
+	height: 18px;
+	margin-top: 8px;
+}
+
+.mm-rail-today-label {
+	position: absolute;
+	transform: translateX(-50%);
+	font-weight: 500;
+	color: var(--mm-strong);
+}
+
+.mm-rail {
+	position: relative;
+	height: 34px;
+	border-radius: 6px;
+	background: var(--mm-subtle);
+	user-select: none;
+}
+
+.mm-rail-fill {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	border-radius: 4px;
+	background: var(--mm-staff);
+	opacity: 0.16;
+}
+
+.mm-month {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	padding: 0 0 0 5px;
+	border: 0;
+	border-left: 1px solid var(--mm-rule-strong);
+	background: transparent;
+	font-size: 11px;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	color: var(--mm-muted);
+}
+
+.mm-month:first-of-type {
+	border-left-color: transparent;
+}
+
+.mm-month.is-in {
+	font-weight: 500;
+	color: var(--mm-strong);
+}
+
+.mm-rail-today {
+	position: absolute;
+	top: -3px;
+	bottom: -3px;
+	width: 2px;
+	margin-left: -1px;
+	background: var(--mm-strong);
+	pointer-events: none;
+}
+
+.mm-handle {
+	position: absolute;
+	top: -3px;
+	bottom: -3px;
+	min-width: 16px;
+	padding: 0;
+	border: 2px solid var(--mm-staff);
+	border-radius: 6px;
+	background: transparent;
+	cursor: grab;
+	touch-action: none;
+}
+
+.mm-handle.is-dragging {
+	cursor: grabbing;
+}
+
+.mm-handle:focus-visible {
+	outline: 2px solid var(--mm-staff);
+	outline-offset: 2px;
+}
+
+.mm-grip {
+	position: absolute;
+	left: 50%;
+	bottom: -8px;
+	width: 30px;
+	height: 10px;
+	margin-left: -15px;
+	border-radius: 5px;
+	background-color: var(--mm-staff);
+	background-image: linear-gradient(90deg, transparent 9px, #fff 9px, #fff 10px, transparent 10px, transparent 14px, #fff 14px, #fff 15px, transparent 15px, transparent 19px, #fff 19px, #fff 20px, transparent 20px);
+}
+
+.mm-rail-foot {
+	margin-top: 12px;
+}
+
+/* panels and charts */
+
+.mm-panel {
+	margin-bottom: 16px;
+	padding: 16px 18px;
+	border: 1px solid var(--mm-rule);
+	border-radius: 10px;
+	background: var(--mm-surface);
+}
+
+.mm-body > .mm-panel:first-child {
+	margin-top: 18px;
+}
+
+.mm-readout {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 16px;
+	min-height: 28px;
+	font-size: 13px;
+}
+
+.mm-page .mm-readout h3 {
+	margin: 0 4px 0 0;
+}
+
+.mm-readout strong {
+	color: var(--mm-strong);
+	font-variant-numeric: tabular-nums;
+}
+
+.mm-key {
+	display: inline-block;
+	width: 14px;
+	margin-right: 6px;
+	border-top: 2px solid var(--mm-strong);
+	vertical-align: middle;
+}
+
+.mm-key-staff {
+	border-top-color: var(--mm-staff);
+}
+
+.mm-key-sub {
+	border-top-color: var(--mm-sub);
+}
+
+.mm-key-limit {
+	border-top: 2px dashed var(--mm-muted);
+}
+
+.mm-chart {
+	display: flex;
+	margin: 28px 10px 4px 0;
+}
+
+.mm-y {
+	position: relative;
+	flex: 0 0 54px;
+	height: 200px;
+	font-size: 11px;
+	color: var(--mm-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.mm-y span {
+	position: absolute;
+	right: 8px;
+	transform: translateY(-50%);
+}
+
+.mm-plot-wrap {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.mm-plot {
+	position: relative;
+	height: 200px;
+	cursor: crosshair;
+}
+
+.mm-plot.has-lane {
+	height: 276px;
+}
+
+.mm-hline {
+	position: absolute;
+	left: 0;
+	right: 0;
+	border-top: 1px solid var(--mm-rule);
+}
+
+.mm-hline.is-axis {
+	border-top-color: var(--mm-rule-strong);
+}
+
+.mm-vline {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	border-left: 1px dashed var(--mm-rule);
+}
+
+.mm-svg {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 200px;
+	overflow: visible;
+	pointer-events: none;
+}
+
+.mm-line {
+	fill: none;
+	stroke-width: 2;
+	stroke-linejoin: round;
+	stroke-linecap: round;
+	vector-effect: non-scaling-stroke;
+}
+
+.mm-line-req {
+	stroke: var(--mm-strong);
+}
+
+.mm-line-staff {
+	stroke: var(--mm-staff);
+}
+
+.mm-line-sub {
+	stroke: var(--mm-sub);
+}
+
+.mm-line-limit {
+	stroke: var(--mm-muted);
+	stroke-width: 1.5;
+	stroke-dasharray: 5 4;
+	stroke-linecap: butt;
+}
+
+.mm-band {
+	fill: var(--mm-strong);
+	fill-opacity: 0.05;
+	stroke: none;
+}
+
+.mm-today {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	border-left: 1px solid var(--mm-strong);
+	opacity: 0.6;
+	pointer-events: none;
+}
+
+.mm-today-label {
+	position: absolute;
+	top: -21px;
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: var(--mm-strong);
+	font-size: 11px;
+	font-weight: 500;
+	white-space: nowrap;
+	color: var(--mm-surface);
+	transform: translateX(-50%);
+	pointer-events: none;
+}
+
+.mm-today-label.is-left {
+	transform: translateX(-100%);
+}
+
+.mm-today-label.is-right {
+	transform: none;
+}
+
+.mm-cross {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	border-left: 1px solid var(--mm-muted);
+	pointer-events: none;
+}
+
+.mm-dot {
+	position: absolute;
+	width: 12px;
+	height: 12px;
+	margin: -6px 0 0 -6px;
+	border: 2px solid var(--mm-surface);
+	border-radius: 50%;
+	background: var(--mm-strong);
+	pointer-events: none;
+}
+
+.mm-dot-staff {
+	background: var(--mm-staff);
+}
+
+.mm-dot-sub {
+	background: var(--mm-sub);
+}
+
+.mm-end-label {
+	position: absolute;
+	right: 6px;
+	padding: 0 4px;
+	border-radius: 3px;
+	background: var(--mm-surface);
+	font-size: 11px;
+	white-space: nowrap;
+	color: var(--mm-muted);
+	pointer-events: none;
+}
+
+.mm-x-row {
+	position: relative;
+	height: 24px;
+	font-size: 11px;
+	color: var(--mm-muted);
+}
+
+.mm-x {
+	position: absolute;
+	top: 6px;
+	padding-left: 4px;
+	white-space: nowrap;
+}
+
+.mm-x:first-child {
+	padding-left: 0;
+}
+
+/* staff arriving and exiting, under the first chart */
+
+.mm-lane {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 212px;
+	height: 64px;
+}
+
+.mm-lane-base {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 32px;
+	border-top: 1px solid var(--mm-rule-strong);
+}
+
+.mm-lane-in,
+.mm-lane-out {
+	position: absolute;
+	left: -46px;
+	width: 38px;
+	font-size: 11px;
+	text-align: right;
+	color: var(--mm-muted);
+}
+
+.mm-lane-in {
+	top: 10px;
+}
+
+.mm-lane-out {
+	top: 38px;
+}
+
+.mm-bar-in,
+.mm-bar-out {
+	position: absolute;
+	width: 6px;
+	margin-left: -3px;
+}
+
+.mm-bar-in {
+	bottom: 32px;
+	border-radius: 2px 2px 0 0;
+	background: var(--mm-staff);
+}
+
+.mm-bar-out {
+	top: 33px;
+	border-radius: 0 0 2px 2px;
+	background: var(--mm-out);
+}
+
+.mm-lane.is-mid .mm-bar-in,
+.mm-lane.is-mid .mm-bar-out {
+	width: 3px;
+	margin-left: -1.5px;
+	border-radius: 0;
+}
+
+.mm-lane.is-dense .mm-bar-in,
+.mm-lane.is-dense .mm-bar-out {
+	width: 2px;
+	margin-left: -1px;
+	border-radius: 0;
+}
+
+.mm-bar-tag {
+	position: absolute;
+	font-size: 10px;
+	line-height: 12px;
+	color: var(--mm-ink);
+	font-variant-numeric: tabular-nums;
+	transform: translateX(-50%);
+}
+
+.mm-bar-tag.is-in {
+	bottom: calc(33px + var(--mm-h, 0px));
+}
+
+.mm-bar-tag.is-out {
+	top: calc(34px + var(--mm-h, 0px));
+}
+
+/* tables */
+
+.mm-scroll {
+	overflow-x: auto;
+}
+
+.mm-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+}
+
+.mm-table th {
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--mm-rule-strong);
+	font-size: 12px;
+	font-weight: 500;
+	text-align: left;
+	white-space: nowrap;
+	color: var(--mm-muted);
+}
+
+.mm-table td {
+	padding: 7px 10px;
+	border-bottom: 1px solid var(--mm-rule);
+}
+
+.mm-table .is-num {
+	text-align: right;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
+.mm-table .is-strong {
+	font-weight: 600;
+	color: var(--mm-strong);
+}
+
+.mm-table tfoot td {
+	border-top: 1px solid var(--mm-rule-strong);
+	border-bottom: 0;
+	font-weight: 600;
+	color: var(--mm-strong);
+}
+
+.mm-table-text td {
+	vertical-align: top;
+	line-height: 1.45;
+}
+
+.mm-table-text th:first-child,
+.mm-table-text td:first-child {
+	min-width: 170px;
+}
+
+.mm-note {
+	margin-bottom: 16px;
+	padding: 12px 16px;
+	border-left: 3px solid var(--amber-500, #e79913);
+	border-radius: 6px;
+	background: var(--mm-subtle);
+	font-size: 13px;
+}
+
+.mm-note ul,
+.mm-list {
+	margin: 6px 0 0;
+	padding-left: 20px;
+}
+
+.mm-note li,
+.mm-list li {
+	margin: 5px 0;
+	line-height: 1.5;
+}
+
+@media (max-width: 991px) {
+	.mm-grid-3,
+	.mm-grid-4 {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 575px) {
+	.mm-grid-3,
+	.mm-grid-4 {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.mm-bar {
+		position: static;
+	}
+}
