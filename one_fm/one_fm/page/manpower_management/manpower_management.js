@@ -398,33 +398,33 @@ class ManpowerManagementPage {
 		if (d.exits.pending)
 			notes.push(
 				__(
-					"{0} resignations are waiting for approval, with relieving dates from {1} to {2}.",
+					"Resignations waiting for approval: {0}, with relieving dates from {1} to {2}.",
 					[d.exits.pending, mmDmy(d.exits.pending_from), mmDmy(d.exits.pending_to)]
 				)
 			);
 		if (d.exits.not_counted)
 			notes.push(
-				__("{0} approved resignations are for people who are not counted in Staff.", [
+				__("Approved resignations for people who are not counted in Staff: {0}.", [
 					d.exits.not_counted,
 				])
 			);
 		if (d.arrivals.no_date || d.arrivals.overdue)
 			notes.push(
 				__(
-					"{0} overseas arrivals have no arrival date yet, and {1} with a past date are still marked Arriving.",
+					"Overseas arrivals with no arrival date yet: {0}. Still marked Arriving with a past date: {1}.",
 					[d.arrivals.no_date, d.arrivals.overdue]
 				)
 			);
 		if (d.subcontract.onboarding)
 			notes.push(
-				__("{0} subcontract onboardings are in progress with no employee record yet.", [
+				__("Subcontract onboardings in progress with no employee record yet: {0}.", [
 					d.subcontract.onboarding,
 				])
 			);
 		if (d.subcontract.exit_requests)
 			notes.push(
 				__(
-					"{0} subcontractor exit requests, for {1} people, are in Draft and carry no exit date.",
+					"Subcontractor exit requests in Draft, which carry no exit date: {0} (people on them: {1}).",
 					[d.subcontract.exit_requests, d.subcontract.exit_people]
 				)
 			);
@@ -504,7 +504,7 @@ ${this.card(
 	st.day_off_relievers === null
 		? __("Employee has no reliever tick on this site")
 		: __(
-				"Staff ticked Is Day Off Reliever. {0} weekend relievers and {1} Rambo relievers are separate",
+				"Staff ticked Is Day Off Reliever. Weekend relievers ({0}) and Rambo relievers ({1}) are separate",
 				[st.weekend_relievers, st.rambo_relievers]
 		  )
 )}
@@ -1132,7 +1132,7 @@ ${grid.join("")}${inner}${today_mark}${
 			[
 				__("Contracts ending"),
 				__(
-					"{0} active contracts reach their end date between today and {1}. {2} are marked auto renewal ({3} posts); the others hold {4} posts. No field records whether a contract will be renewed.",
+					"Active contracts reaching their end date between today and {1}: {0}. Marked auto renewal: {2} ({3} posts). The others hold {4} posts. No field records whether a contract will be renewed.",
 					[
 						c.ending,
 						mmDmy(d.end),
@@ -1142,21 +1142,22 @@ ${grid.join("")}${inner}${today_mark}${
 					]
 				) +
 					(c.past_end
-						? " " + __("{0} more are still Active past their end date.", [c.past_end])
+						? " " +
+						  __("Active contracts already past their end date: {0}.", [c.past_end])
 						: ""),
 				__("Keeps total required level. No drop is shown."),
 			],
 			[
 				__("New contracts"),
 				__(
-					"A contract counts once its workflow state is Active. {0} active contracts start after today ({1} posts).",
+					"A contract counts once its workflow state is Active. Active contracts starting after today: {0} ({1} posts).",
 					[c.starting_later, mmNum(c.starting_later_posts)]
 				),
 				__("Counts those from today. Contracts not yet active are not shown."),
 			],
 			[
 				__("Resignations awaiting approval"),
-				__("{0} Employee Resignation records are pending.", [d.exits.pending]),
+				__("Pending Employee Resignation records: {0}.", [d.exits.pending]),
 				__("Lists them in the note under the table. They are not counted."),
 			],
 			[
