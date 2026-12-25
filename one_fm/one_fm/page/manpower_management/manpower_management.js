@@ -1132,7 +1132,7 @@ ${grid.join("")}${inner}${today_mark}${
 			[
 				__("Contracts ending"),
 				__(
-					"{0} active contracts reach their end date by {1}. {2} are marked auto renewal ({3} posts); the others hold {4} posts. No field records whether a contract will be renewed.",
+					"{0} active contracts reach their end date between today and {1}. {2} are marked auto renewal ({3} posts); the others hold {4} posts. No field records whether a contract will be renewed.",
 					[
 						c.ending,
 						mmDmy(d.end),
@@ -1140,7 +1140,10 @@ ${grid.join("")}${inner}${today_mark}${
 						mmNum(c.ending_auto_posts),
 						mmNum(c.ending_other_posts),
 					]
-				),
+				) +
+					(c.past_end
+						? " " + __("{0} more are still Active past their end date.", [c.past_end])
+						: ""),
 				__("Keeps total required level. No drop is shown."),
 			],
 			[

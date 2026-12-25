@@ -201,6 +201,29 @@ def forward_days(
 	return days
 
 
+def contract_dates(
+	contracts: list[dict], posts: dict[str, float], today: datetime.date, end: datetime.date
+) -> dict:
+	"""Active contracts ending from today to the last day shown, already past their end date, or yet to start."""
+	out = {"ending": 0, "ending_auto": 0, "ending_auto_posts": 0.0, "ending_other_posts": 0.0}
+	out.update({"past_end": 0, "starting_later": 0, "starting_later_posts": 0.0})
+	for contract in contracts:
+		held = posts.get(contract.get("name"), 0)
+		ends = getdate(contract["end_date"]) if contract.get("end_date") else None
+		if ends and ends < today:
+			out["past_end"] += 1
+		elif ends and ends <= end:
+			out["ending"] += 1
+			out["ending_auto"] += 1 if cint(contract.get("is_auto_renewal")) else 0
+			out["ending_auto_posts" if cint(contract.get("is_auto_renewal")) else "ending_other_posts"] += (
+				held
+			)
+		if contract.get("start_date") and getdate(contract["start_date"]) > today:
+			out["starting_later"] += 1
+			out["starting_later_posts"] += held
+	return out
+
+
 def tally(dates: list) -> dict[datetime.date, int]:
 	"""How many of the given dates fall on each day."""
 	counts: dict[datetime.date, int] = {}
@@ -352,18 +375,7 @@ def _contract_dates(lines: list[dict], today: datetime.date, end: datetime.date)
 		filters={"workflow_state": "Active"},
 		fields=["name", "start_date", "end_date", "is_auto_renewal"],
 	)
-	out = {"ending": 0, "ending_auto": 0, "ending_auto_posts": 0.0, "ending_other_posts": 0.0}
-	out.update({"starting_later": 0, "starting_later_posts": 0.0})
-	for contract in contracts:
-		if contract.end_date and getdate(contract.end_date) <= end:
-			out["ending"] += 1
-			key = "ending_auto_posts" if cint(contract.is_auto_renewal) else "ending_other_posts"
-			out["ending_auto"] += 1 if cint(contract.is_auto_renewal) else 0
-			out[key] += posts.get(contract.name, 0)
-		if contract.start_date and getdate(contract.start_date) > today:
-			out["starting_later"] += 1
-			out["starting_later_posts"] += posts.get(contract.name, 0)
-	return out
+	return contract_dates(contracts, posts, today, end)
 
 
 @frappe.whitelist()
