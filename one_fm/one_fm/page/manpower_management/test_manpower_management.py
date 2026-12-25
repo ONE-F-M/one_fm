@@ -173,6 +173,51 @@ class TestStaffHistory(FrappeTestCase):
 		self.assertEqual(days, [[5, 1, 2, 1], [5, 1, 0, 0]])
 
 
+class TestContractDates(FrappeTestCase):
+	def test_contracts_ending_in_the_days_shown_are_told_from_those_already_past(self):
+		contracts = [
+			{
+				"name": "C-1",
+				"start_date": day("2024-01-01"),
+				"end_date": day("2027-01-31"),
+				"is_auto_renewal": 1,
+			},
+			{
+				"name": "C-2",
+				"start_date": day("2024-01-01"),
+				"end_date": day("2027-03-31"),
+				"is_auto_renewal": 0,
+			},
+			{
+				"name": "C-3",
+				"start_date": day("2024-01-01"),
+				"end_date": day("2025-02-28"),
+				"is_auto_renewal": 1,
+			},
+			{
+				"name": "C-4",
+				"start_date": day("2027-01-01"),
+				"end_date": day("2027-12-31"),
+				"is_auto_renewal": 0,
+			},
+			{"name": "C-5", "start_date": None, "end_date": None, "is_auto_renewal": 0},
+			{"name": "C-6", "start_date": day("2024-01-01"), "end_date": TODAY, "is_auto_renewal": 0},
+		]
+		posts = {"C-1": 10, "C-2": 20, "C-3": 1, "C-4": 52, "C-6": 3}
+		self.assertEqual(
+			page.contract_dates(contracts, posts, TODAY, day("2027-03-31")),
+			{
+				"ending": 3,
+				"ending_auto": 1,
+				"ending_auto_posts": 10.0,
+				"ending_other_posts": 23.0,
+				"past_end": 1,
+				"starting_later": 1,
+				"starting_later_posts": 52.0,
+			},
+		)
+
+
 class TestPage(FrappeTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
