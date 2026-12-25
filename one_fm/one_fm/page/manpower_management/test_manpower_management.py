@@ -218,6 +218,14 @@ class TestContractDates(FrappeTestCase):
 		)
 
 
+class TestContractLines(FrappeTestCase):
+	def test_the_contract_lines_query_runs(self):
+		if not frappe.get_meta("Contracts").has_field("workflow_state"):
+			self.skipTest("Contracts does not carry a workflow state on this site")
+		for line in page._contract_lines():
+			self.assertIn("posts", line)
+
+
 class TestPage(FrappeTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
