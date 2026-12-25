@@ -510,8 +510,8 @@ ${this.card(
 )}
 ${this.card(
 	__("Annual-leave relievers"),
-	none,
-	__("Nothing in ERPNext records who covers annual leave")
+	__("Not counted"),
+	__("The roster can mark who covers annual leave, but this page does not read it yet")
 )}
 ${this.card(
 	__("DSOT, as full-time staff"),
@@ -957,7 +957,7 @@ ${grid.join("")}${inner}${today_mark}${
 			.join("");
 		return `<section class="mm-panel"><h3>${__("Staff and subcontractors, by month")}</h3>
 <p class="mm-muted">${__(
-			"The first day of each month, then today and the last day on the Calendar tab. Counts before today are rebuilt from joining and relieving dates on Employee."
+			"The first day of each month, then today and the last day on the Calendar tab. Counts before today are rebuilt from joining and relieving dates on Employee. People whose project no longer has an active contract are left out of past days too, so past counts can be lower than they really were."
 		)}</p>
 <div class="mm-scroll"><table class="mm-table"><thead><tr><th>${__("No.")}</th><th>${__(
 			"Day"
@@ -1064,11 +1064,11 @@ ${grid.join("")}${inner}${today_mark}${
 			],
 			[
 				__("Annual-leave relievers"),
-				none,
-				__("Employee has no tick for an annual-leave reliever."),
+				__("Not counted"),
 				__(
-					"No figure is shown. Who covers annual leave cannot be read from ERPNext today."
+					"Employee has no tick for an annual-leave reliever. The roster marks them by day, on Employee Schedule."
 				),
+				__("No figure is shown. This page does not read the roster yet."),
 			],
 			[
 				__("Overtime cover"),
@@ -1100,7 +1100,9 @@ ${grid.join("")}${inner}${today_mark}${
 				__("Staff arriving"),
 				mmNum(d.arrivals.count),
 				__("Arrival and Deployment, Status Arriving, Arrival Date from today."),
-				__("A count on each arrival date. Staff goes up on that date."),
+				__(
+					"A count on each arrival date. Staff goes up on that date. Arrivals carry no project, so all of them are added, including any who will not join a contracted project."
+				),
 			],
 			[
 				__("Staff on a later day"),
@@ -1116,7 +1118,7 @@ ${grid.join("")}${inner}${today_mark}${
 					[mmNum(d.employee_records)]
 				),
 				__(
-					"A person is counted on a past day when they had joined by that day and, if they have since left, their relieving date is after it. Project and employment type are taken as they are today, because ERPNext does not keep what they were on a past day. So the history is close, not exact."
+					"A person is counted on a past day when they had joined by that day and, if they have since left, their relieving date is after it. Project and employment type are taken as they are today, because ERPNext does not keep what they were on a past day. People whose project no longer has an active contract are left out of past days too, so past counts can be lower than they really were. The history is therefore not exact."
 				),
 			],
 			[
@@ -1174,8 +1176,8 @@ ${grid.join("")}${inner}${today_mark}${
 			],
 			[
 				__("Annual-leave relievers"),
-				__("No tick on Employee records them."),
-				__("Shows the card as Not recorded."),
+				__("Employee has no tick for them. The roster can mark them by day."),
+				__("Shows the card as Not counted."),
 			],
 			[
 				__("Total required before today"),
@@ -1222,7 +1224,7 @@ ${grid.join("")}${inner}${today_mark}${
 				"The subcontractor limits are shares of Staff on the day. Staff includes the subcontract staff themselves."
 			),
 			__(
-				"History before today uses each person's project and employment type as they are today."
+				"History before today uses each person's project and employment type as they are today, and leaves out people whose project no longer has an active contract."
 			),
 			__(
 				"One setting of dates drives both charts and the table. The table adds days up by week, then by month, when the dates hold more than {0} days with a change.",

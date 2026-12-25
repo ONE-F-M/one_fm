@@ -266,7 +266,7 @@ def _contract_lines() -> list[dict]:
 			contract.project,
 			line.item_code,
 			line.item_type,
-			line.field("count").as_("posts"),
+			line["count"].as_("posts"),
 			line.service_type,
 			line.off_type,
 			line.days_off_category,
