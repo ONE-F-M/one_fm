@@ -1,6 +1,7 @@
 from pandas.core.indexes.datetimes import date_range
 from frappe.utils import validate_phone_number
 from datetime import datetime
+from one_fm.one_fm.page.roster import roster as roster_page
 from one_fm.one_fm.page.roster.employee_map  import CreateMap,PostMap
 from frappe.utils import nowdate, add_to_date, cstr, cint, getdate, now
 import pandas as pd, numpy as np
@@ -1218,29 +1219,9 @@ def assign_job(employee, shift, site, project):
     frappe.set_value("Employee", employee, "project", project)
 
 
-@frappe.whitelist(allow_guest=True)
-def search_staff(key, search_term):
-    conds = ""
-    if key == "customer" and search_term:
-        conds += 'and prj.customer like "%{customer}%" and emp.project=prj.name'.format(customer=search_term)
-    elif key == "employee_id" and search_term:
-        conds += 'and emp.employee_id like "%{employee_id}%" '.format(employee_id=search_term)
-    elif key == "project" and search_term:
-        conds += 'and emp.project like "%{project}%" '.format(project=search_term)
-    elif key == "site" and search_term:
-        conds += 'and emp.site like "%{site}%" '.format(site=search_term)
-    elif key == "employee_name" and search_term:
-        conds += 'and emp.employee_name like "%{name}%" '.format(name=search_term)
-
-    data = frappe.db.sql("""
-        select
-            distinct emp.name, emp.employee_id, emp.employee_name, emp.image, emp.one_fm_nationality as nationality, usr.mobile_no, usr.name as email, emp.designation, emp.department, emp.shift, emp.site, emp.project
-        from `tabEmployee` as emp, `tabUser` as usr, `tabProject` as prj
-        where
-        emp.user_id=usr.name
-        {conds}
-    """.format(conds=conds), as_dict=1)
-    return data
+@frappe.whitelist()
+def search_staff(key: str, search_term: str):
+    return roster_page.search_staff(key, search_term)
 
 @frappe.whitelist()
 def get_employee_detail(employee_pk):

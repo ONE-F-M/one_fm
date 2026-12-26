@@ -1510,8 +1510,8 @@ def assign_job(employee, shift, site, project, custom_operations_role_allocation
 	frappe.db.commit()
 
 
-@frappe.whitelist(allow_guest=True)
-def search_staff(key, search_term):
+@frappe.whitelist()
+def search_staff(key: str, search_term: str):
 	conds = ""
 	# Use query parameters to prevent SQL injection vulnerabilities
 	sql_params = {}
