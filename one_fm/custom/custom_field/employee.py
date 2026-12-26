@@ -709,15 +709,6 @@ def get_employee_custom_fields():
 				"read_only": 1,
 			},
 			{
-				"default": "0.0",
-				"fieldname": "annual_leave_balance",
-				"fieldtype": "Float",
-				"insert_after": "attendance_device_id",
-				"is_system_generated": 1,
-				"label": "Annual Leave Balance",
-				"reqd": 1,
-			},
-			{
 				"depends_on": "",
 				"fieldname": "one_fm_last_name_in_arabic",
 				"fieldtype": "Data",
@@ -937,7 +928,8 @@ def get_employee_custom_fields():
 				"default": "",
 				"fieldname": "went_to_hajj",
 				"fieldtype": "Check",
-				"insert_after": "annual_leave_balance",
+				# was annual_leave_balance, which WI-006051 removes
+				"insert_after": "attendance_device_id",
 				"is_system_generated": 1,
 				"label": "Went to Hajj",
 			},

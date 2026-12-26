@@ -24,6 +24,7 @@ REMOVED_FIELDS = (
 	"signature",
 	"custom_employee_photo",
 	"custom_employee_image",
+	"annual_leave_balance",
 )
 
 
@@ -368,6 +369,89 @@ class TestEmployeeImageRemoval(FrappeTestCase):
 
 	def test_patch_runs_twice_without_error(self):
 		from one_fm.patches.v15_0.remove_employee_image import execute
+
+		execute()
+		execute()
+
+
+class TestAnnualLeaveBalanceRemoval(FrappeTestCase):
+	def test_went_to_hajj_keeps_its_place(self):
+		fields = {f["fieldname"]: f for f in get_employee_custom_fields()["Employee"]}
+		self.assertEqual(fields["went_to_hajj"]["insert_after"], "attendance_device_id")
+
+	def test_absence_case_keeps_its_own_field(self):
+		self.assertIsNotNone(frappe.get_meta("Absence Case").get_field("annual_leave_balance"))
+
+	def test_patch_drops_only_the_employee_column_from_a_saved_report(self):
+		import json
+
+		from one_fm.patches.v15_0.remove_employee_annual_leave_balance import drop_report_columns
+
+		name = "_Test WI-006051 Leave Report"
+		columns = [
+			{"fieldname": "employee", "fieldtype": "Link", "options": "Employee"},
+			{"fieldname": "annual_leave", "fieldtype": "Float"},
+			# The extra Employee column, as it is in "Saoud version leave report." on production.
+			{
+				"fieldname": "annual_leave_balance",
+				"fieldtype": "Float",
+				"link_field": "employee",
+				"doctype": "Employee",
+			},
+			# Another doctype's field with the same name stays.
+			{"fieldname": "annual_leave_balance", "doctype": "Absence Case"},
+		]
+		frappe.get_doc(
+			{
+				"doctype": "Report",
+				"report_name": name,
+				"ref_doctype": "Employee",
+				"report_type": "Report Builder",
+				"is_standard": "No",
+				"json": json.dumps({"columns": columns}),
+			}
+		).insert(ignore_permissions=True)
+
+		drop_report_columns()
+
+		kept = json.loads(frappe.db.get_value("Report", name, "json"))["columns"]
+		self.assertEqual(
+			[(c["fieldname"], c.get("doctype")) for c in kept],
+			[("employee", None), ("annual_leave", None), ("annual_leave_balance", "Absence Case")],
+		)
+
+	def test_patch_moves_went_to_hajj_and_deletes_the_field(self):
+		from one_fm.patches.v15_0.remove_employee_annual_leave_balance import (
+			CUSTOM_FIELD,
+			FOLLOWER,
+			NEW_ANCHOR,
+			execute,
+		)
+
+		if not frappe.db.exists("Custom Field", CUSTOM_FIELD):
+			frappe.get_doc(
+				{
+					"doctype": "Custom Field",
+					"dt": "Employee",
+					"fieldname": "annual_leave_balance",
+					"fieldtype": "Float",
+					"label": "Annual Leave Balance",
+					"insert_after": NEW_ANCHOR,
+				}
+			).insert(ignore_permissions=True)
+		if frappe.db.exists("Custom Field", FOLLOWER):
+			frappe.db.set_value("Custom Field", FOLLOWER, "insert_after", "annual_leave_balance")
+
+		execute()
+
+		self.assertFalse(frappe.db.exists("Custom Field", CUSTOM_FIELD))
+		self.assertIsNone(frappe.get_meta("Employee").get_field("annual_leave_balance"))
+		self.assertTrue(frappe.db.has_column("Employee", "annual_leave_balance"))
+		if frappe.db.exists("Custom Field", FOLLOWER):
+			self.assertEqual(frappe.db.get_value("Custom Field", FOLLOWER, "insert_after"), NEW_ANCHOR)
+
+	def test_patch_runs_twice_without_error(self):
+		from one_fm.patches.v15_0.remove_employee_annual_leave_balance import execute
 
 		execute()
 		execute()
