@@ -3,8 +3,6 @@ frappe.ui.form.on('Employee', {
 		hideFields(frm);
 		setAutoAttendanceReadOnly(frm);
 		frm._original_status = frm.doc.status;
-		set_grd_fields(frm)
-		frm.trigger('set_queries');
 		set_mandatory(frm);
         set_shift_working_btn(frm);
 		filter_active_shifts(frm);
@@ -50,17 +48,6 @@ frappe.ui.form.on('Employee', {
         TransferToNonShift(frm);
 		frm.trigger('mandatory_reports_to');
     },
-	set_queries: frm => {
-		// set bank account query
-		frm.set_query('bank_account', function() {
-			return {
-				filters: {
-					"party_type": frm.doc.doctype,
-					"party": frm.doc.name
-				}
-			};
-		});
-	},
 	onload: function(frm) {
         frm.trigger('mandatory_reports_to');
 		is_employee_master(frm);
@@ -273,13 +260,6 @@ let is_employee_master = frm =>{
 		}
 	});
 };
-
-let set_grd_fields= frm=>{
-	frm.set_df_property('custom_employee_photo',"hidden",1)
-	if(frappe.user_roles.includes("GRD Supervisor")){
-		frm.set_df_property('custom_employee_photo',"hidden",0)
-	}
-}
 
 var set_shift_working_btn = function(frm) {
 	yes_no_html_buttons(frm, frm.doc.shift_working, 'shift_working_html', 'shift_working', 'Will The Employee Work In Shifts?');
