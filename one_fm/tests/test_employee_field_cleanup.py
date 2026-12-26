@@ -17,7 +17,7 @@ from one_fm.custom.custom_field.employee import get_employee_custom_fields
 from one_fm.custom.property_setter.employee import get_employee_properties
 
 # Every Employee field this work item has removed so far.
-REMOVED_FIELDS = ("one_fm_duration_of_work_permit", "workflow_state")
+REMOVED_FIELDS = ("one_fm_duration_of_work_permit", "workflow_state", "bank_account")
 
 
 class TestRemovedEmployeeFields(FrappeTestCase):
@@ -137,6 +137,59 @@ class TestWorkflowStatePatch(FrappeTestCase):
 
 	def test_patch_runs_twice_without_error(self):
 		from one_fm.patches.v15_0.remove_employee_workflow_state import execute
+
+		execute()
+		execute()
+
+
+class TestBankAccountRemoval(FrappeTestCase):
+	def test_no_bank_account_hook_writes_the_employee(self):
+		# Read the module, not frappe.get_hooks: the hooks cache is shared with the site.
+		from one_fm import hooks
+
+		methods = hooks.doc_events.get("Bank Account", {}).get("after_insert", [])
+		if isinstance(methods, str):
+			methods = [methods]
+		for method in methods:
+			self.assertNotIn("doc_methods.bank_account", method)
+
+	def test_column_break_keeps_its_place(self):
+		fields = {f["fieldname"]: f for f in get_employee_custom_fields()["Employee"]}
+		self.assertEqual(fields["column_break_120"]["insert_after"], "job_offer_salary_structure")
+
+	def test_patch_moves_the_column_break_and_deletes_the_field(self):
+		from one_fm.patches.v15_0.remove_employee_bank_account import (
+			COLUMN_BREAK,
+			CUSTOM_FIELD,
+			NEW_ANCHOR,
+			execute,
+		)
+
+		if not frappe.db.exists("Custom Field", CUSTOM_FIELD):
+			frappe.get_doc(
+				{
+					"doctype": "Custom Field",
+					"dt": "Employee",
+					"fieldname": "bank_account",
+					"fieldtype": "Link",
+					"options": "Bank Account",
+					"label": "Bank Account",
+					"insert_after": NEW_ANCHOR,
+				}
+			).insert(ignore_permissions=True)
+		if frappe.db.exists("Custom Field", COLUMN_BREAK):
+			frappe.db.set_value("Custom Field", COLUMN_BREAK, "insert_after", "bank_account")
+
+		execute()
+
+		self.assertFalse(frappe.db.exists("Custom Field", CUSTOM_FIELD))
+		self.assertIsNone(frappe.get_meta("Employee").get_field("bank_account"))
+		self.assertTrue(frappe.db.has_column("Employee", "bank_account"))
+		if frappe.db.exists("Custom Field", COLUMN_BREAK):
+			self.assertEqual(frappe.db.get_value("Custom Field", COLUMN_BREAK, "insert_after"), NEW_ANCHOR)
+
+	def test_patch_runs_twice_without_error(self):
+		from one_fm.patches.v15_0.remove_employee_bank_account import execute
 
 		execute()
 		execute()

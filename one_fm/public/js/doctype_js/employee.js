@@ -4,7 +4,6 @@ frappe.ui.form.on('Employee', {
 		setAutoAttendanceReadOnly(frm);
 		frm._original_status = frm.doc.status;
 		set_grd_fields(frm)
-		frm.trigger('set_queries');
 		set_mandatory(frm);
         set_shift_working_btn(frm);
 		filter_active_shifts(frm);
@@ -50,17 +49,6 @@ frappe.ui.form.on('Employee', {
         TransferToNonShift(frm);
 		frm.trigger('mandatory_reports_to');
     },
-	set_queries: frm => {
-		// set bank account query
-		frm.set_query('bank_account', function() {
-			return {
-				filters: {
-					"party_type": frm.doc.doctype,
-					"party": frm.doc.name
-				}
-			};
-		});
-	},
 	onload: function(frm) {
         frm.trigger('mandatory_reports_to');
 		is_employee_master(frm);

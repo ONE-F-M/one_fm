@@ -302,7 +302,8 @@ def get_employee_custom_fields():
 			{
 				"fieldname": "column_break_120",
 				"fieldtype": "Column Break",
-				"insert_after": "bank_account",
+				# was bank_account, which WI-006051 removes
+				"insert_after": "job_offer_salary_structure",
 			},
 			{
 				"depends_on": "eval:doc.shift_working==0 && doc.employment_type!=\"Contract\"",
@@ -422,14 +423,6 @@ def get_employee_custom_fields():
 				"fieldtype": "Column Break",
 				"insert_after": "under_company_residency",
 				"is_system_generated": 1,
-			},
-			{
-				"fieldname": "bank_account",
-				"fieldtype": "Link",
-				"insert_after": "job_offer_salary_structure",
-				"is_system_generated": 1,
-				"label": "Bank Account",
-				"options": "Bank Account",
 			},
 			{
 				"fieldname": "column_break_77",

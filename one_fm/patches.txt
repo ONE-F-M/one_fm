@@ -795,3 +795,4 @@ one_fm.patches.v15_0.disable_google_task_sync_process_task #2026-12-24 stop the 
 one_fm.patches.v15_0.reclassify_finished_todo_statuses #2026-12-24 finished ToDos take the status their history supports: actioned by the assignee = Closed, withdrawn = Cancelled
 one_fm.patches.v15_0.remove_employee_duration_of_work_permit #2026-12-26 WI-006051 Duration of Work Permit is empty on every Employee and unused
 one_fm.patches.v15_0.remove_employee_workflow_state #2026-12-26 WI-006051 Employee has no Workflow; its hidden Workflow State field is empty and unused
+one_fm.patches.v15_0.remove_employee_bank_account #2026-12-26 WI-006051 Employee Bank Account only repeats the Bank Account party link
