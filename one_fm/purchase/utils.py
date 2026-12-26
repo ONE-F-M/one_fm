@@ -24,7 +24,6 @@ import time
 import math, random
 import hashlib
 from one_fm.api.notification import create_notification_log
-from one_fm.utils import fetch_employee_signature
 from one_fm.utils import (workflow_approve_reject, send_workflow_action_email)
 from one_fm.api.doc_events import get_employee_user_id
 

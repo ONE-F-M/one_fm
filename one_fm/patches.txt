@@ -794,3 +794,11 @@ one_fm.patches.v15_0.add_checkin_and_shift_assignment_lookup_indexes #2026-12-21
 one_fm.patches.v15_0.disable_google_task_sync_process_task #2026-12-24 stop the old Python Google Task sync cron; the Processa map runs the same sync
 one_fm.patches.v15_0.reclassify_finished_todo_statuses #2026-12-24 finished ToDos take the status their history supports: actioned by the assignee = Closed, withdrawn = Cancelled
 one_fm.patches.v15_0.clean_up_google_tasks_of_finished_todos #2026-12-26 run again for the users in PATCH_USERS (abdullah@one-fm.com): quotaExceeded is now waited for and writes are paced
+one_fm.patches.v15_0.remove_employee_duration_of_work_permit #2026-12-26 WI-006051 Duration of Work Permit is empty on every Employee and unused
+one_fm.patches.v15_0.remove_employee_workflow_state #2026-12-26 WI-006051 Employee has no Workflow; its hidden Workflow State field is empty and unused
+one_fm.patches.v15_0.remove_employee_bank_account #2026-12-26 WI-006051 Employee Bank Account only repeats the Bank Account party link
+one_fm.patches.v15_0.remove_employee_signature #2026-12-26 WI-006051 hidden Employee Signature field is empty; its only readers return nothing
+one_fm.patches.v15_0.remove_employee_photo #2026-12-26 WI-006051 Employee Photo holds one value, for an employee who has left
+one_fm.patches.v15_0.remove_employee_image #2026-12-26 WI-006051 Employee Image only displayed the removed Employee Photo
+one_fm.patches.v15_0.remove_employee_annual_leave_balance #2026-12-26 WI-006051 Employee Annual Leave Balance is never read or updated; the leave ledger holds the real balance
+one_fm.patches.v15_0.remove_employee_signature_field #2026-12-26 WI-006051 Employee Signature is only written by the retired Electronic Signature Declaration and never read
