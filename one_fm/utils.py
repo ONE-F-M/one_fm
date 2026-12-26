@@ -1244,7 +1244,7 @@ def validate_item(doc, method):
 
 def set_item_id(doc):
     next_item_id = "000000"
-    item_id = get_item_id_series(doc.subitem_group, doc.item_group)
+    item_id = get_last_item_id(doc.subitem_group, doc.item_group)
     if item_id:
         next_item_id = str(int(item_id)+1)
         for i in range(0, 6-len(next_item_id)):
@@ -1317,35 +1317,29 @@ def validate_get_item_group_parent(doc, method):
     doc.item_group_code = str(int(new_item_group_code_final)).zfill(3)
 
 
-@frappe.whitelist(allow_guest=True)
-def get_item_id_series(subitem_group, item_group):
+@frappe.whitelist()
+def get_item_id_series(subitem_group: str, item_group: str):
+    frappe.has_permission("Item", "read", throw=True)
+    return get_last_item_id(subitem_group, item_group)
+
+def get_last_item_id(subitem_group, item_group):
     # Check all item groups that share the same abbreviation within the same subitem_group
+    item_groups = [item_group]
     item_group_abbr = frappe.db.get_value('Item Group', item_group, 'one_fm_item_group_abbr')
     if item_group_abbr:
-        abbr_item_group_list = frappe.db.get_list('Item Group', {'one_fm_item_group_abbr': item_group_abbr})
-        if abbr_item_group_list:
-            item_id_list = []
-            for abbr_item_group in abbr_item_group_list:
-                # IMPORTANT: We must filter by subitem_group to prevent pulling item_id's from other subitem sequences (e.g. SER-CIV)
-                item_id = frappe.db.sql("select item_id from `tabItem` where subitem_group='{0}' and item_group='{1}' order by item_id desc limit 1".format(subitem_group, abbr_item_group['name']))
-                if item_id:
-                    item_id_list.append(item_id[0][0])
-            if item_id_list:
-                return get_sorted_item_id(item_id_list)
+        item_groups += frappe.db.get_list('Item Group', {'one_fm_item_group_abbr': item_group_abbr}, pluck='name')
 
-    # Fallback to the current subitem_group & item_group if it doesn't have an abbreviation but has items
-    previous_item_id = frappe.db.sql("select item_id from `tabItem` where subitem_group='{0}' and item_group='{1}' order by item_id desc limit 1".format(subitem_group, item_group))
-    if previous_item_id:
-        return previous_item_id[0][0]
-    
-    return '0000'
-
-def get_sorted_item_id(item_id_list):
-    max = item_id_list[0]
-    for item_id in item_id_list:
-        if item_id > max:
-            max = item_id
-    return max
+    # IMPORTANT: We must filter by subitem_group to prevent pulling item_id's from other subitem sequences (e.g. SER-CIV)
+    Item = DocType("Item")
+    last_item = (
+        frappe.qb.from_(Item)
+        .select(Item.item_id)
+        .where(Item.subitem_group == subitem_group)
+        .where(Item.item_group.isin(item_groups))
+        .orderby(Item.item_id, order=frappe.qb.desc)
+        .limit(1)
+    ).run()
+    return last_item[0][0] if last_item else '0000'
 
 def filter_uniform_type_description(doctype, txt, searchfield, start, page_len, filters):
 	query = """
