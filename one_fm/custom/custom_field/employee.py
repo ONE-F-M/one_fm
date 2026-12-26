@@ -954,16 +954,6 @@ def get_employee_custom_fields():
 				"label": "Signature",
 			},
 			{
-				"allow_on_submit": 1,
-				"fieldname": "workflow_state",
-				"fieldtype": "Link",
-				"hidden": 1,
-				"is_system_generated": 1,
-				"label": "Workflow State",
-				"no_copy": 1,
-				"options": "Workflow State",
-			},
-			{
 				"fetch_from": "department.department_code",
 				"fieldname": "department_code",
 				"fieldtype": "Read Only",
