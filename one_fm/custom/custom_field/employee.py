@@ -417,14 +417,6 @@ def get_employee_custom_fields():
 				"is_system_generated": 1,
 			},
 			{
-				"fieldname": "employee_signature",
-				"fieldtype": "Signature",
-				"insert_after": "health_details",
-				"is_system_generated": 1,
-				"label": "Employee Signature",
-				"read_only": 1,
-			},
-			{
 				"fieldname": "leave_policy",
 				"fieldtype": "Link",
 				"insert_after": "went_to_hajj",
@@ -445,7 +437,8 @@ def get_employee_custom_fields():
 				"collapsible": 1,
 				"fieldname": "children_details_section",
 				"fieldtype": "Section Break",
-				"insert_after": "employee_signature",
+				# was employee_signature, which WI-006051 removes
+				"insert_after": "health_details",
 				"is_system_generated": 1,
 				"label": "Children Details Section",
 			},

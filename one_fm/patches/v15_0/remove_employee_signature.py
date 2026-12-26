@@ -3,7 +3,7 @@
 The field is empty on every Employee and nothing writes to it. Its only readers were the
 get_signatures methods of Purchase Request and Supplier Purchase Order (0 records each),
 which are removed in the same change. "Employee Signature" (employee_signature) is a
-different field and stays.
+different field, removed separately by remove_employee_signature_field.
 
 The "Supplier Purchase Order PF" print format is stored in the database (Print Format is not
 a synced fixture) and calls doc.get_signatures(...). Frappe's Jinja raises on a call to a
