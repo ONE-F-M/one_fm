@@ -797,3 +797,4 @@ one_fm.patches.v15_0.remove_employee_duration_of_work_permit #2026-12-26 WI-0060
 one_fm.patches.v15_0.remove_employee_workflow_state #2026-12-26 WI-006051 Employee has no Workflow; its hidden Workflow State field is empty and unused
 one_fm.patches.v15_0.remove_employee_bank_account #2026-12-26 WI-006051 Employee Bank Account only repeats the Bank Account party link
 one_fm.patches.v15_0.remove_employee_signature #2026-12-26 WI-006051 hidden Employee Signature field is empty; its only readers return nothing
+one_fm.patches.v15_0.remove_employee_photo #2026-12-26 WI-006051 Employee Photo holds one value, for an employee who has left

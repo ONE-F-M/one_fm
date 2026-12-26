@@ -17,7 +17,13 @@ from one_fm.custom.custom_field.employee import get_employee_custom_fields
 from one_fm.custom.property_setter.employee import get_employee_properties
 
 # Every Employee field this work item has removed so far.
-REMOVED_FIELDS = ("one_fm_duration_of_work_permit", "workflow_state", "bank_account", "signature")
+REMOVED_FIELDS = (
+	"one_fm_duration_of_work_permit",
+	"workflow_state",
+	"bank_account",
+	"signature",
+	"custom_employee_photo",
+)
 
 
 class TestRemovedEmployeeFields(FrappeTestCase):
@@ -274,6 +280,46 @@ class TestSignatureRemoval(FrappeTestCase):
 
 	def test_patch_runs_twice_without_error(self):
 		from one_fm.patches.v15_0.remove_employee_signature import execute
+
+		execute()
+		execute()
+
+
+class TestEmployeePhotoRemoval(FrappeTestCase):
+	def test_employee_form_script_no_longer_touches_the_photo(self):
+		path = os.path.join(frappe.get_app_path("one_fm"), "public", "js", "doctype_js", "employee.js")
+		with open(path) as f:
+			source = f.read()
+		self.assertNotIn("custom_employee_photo", source)
+		self.assertNotIn("set_grd_fields", source)
+
+	def test_employee_id_takes_its_photo_from_the_standard_image_field(self):
+		# The removed field was never Employee ID's source; this pins that it still is not.
+		field = frappe.get_meta("Employee ID").get_field("employee_image_link")
+		self.assertEqual(field.fetch_from, "employee.image")
+
+	def test_patch_deletes_the_custom_field_and_keeps_the_column(self):
+		from one_fm.patches.v15_0.remove_employee_photo import CUSTOM_FIELD, execute
+
+		if not frappe.db.exists("Custom Field", CUSTOM_FIELD):
+			frappe.get_doc(
+				{
+					"doctype": "Custom Field",
+					"dt": "Employee",
+					"fieldname": "custom_employee_photo",
+					"fieldtype": "Attach Image",
+					"label": "Employee Photo",
+				}
+			).insert(ignore_permissions=True)
+
+		execute()
+
+		self.assertFalse(frappe.db.exists("Custom Field", CUSTOM_FIELD))
+		self.assertIsNone(frappe.get_meta("Employee").get_field("custom_employee_photo"))
+		self.assertTrue(frappe.db.has_column("Employee", "custom_employee_photo"))
+
+	def test_patch_runs_twice_without_error(self):
+		from one_fm.patches.v15_0.remove_employee_photo import execute
 
 		execute()
 		execute()
