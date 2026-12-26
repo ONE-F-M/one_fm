@@ -2567,10 +2567,10 @@ def set_expire_magic_link(reference_doctype, reference_docname, link_for):
             reference_docname: Data (Example: 'HR-APP-2022-00286')
             link_for: Data (Example: Career History)
     """
-    magic_link = frappe.db.exists('Magic Link', {'reference_doctype': reference_doctype,
-        'reference_docname': reference_docname, 'link_for': link_for, 'expired': False})
-    if magic_link:
-        frappe.db.set_value('Magic Link', magic_link, {'expired': True, "expired_on": now_datetime()})
+    live_links = {'reference_doctype': reference_doctype,
+        'reference_docname': reference_docname, 'link_for': link_for, 'expired': False}
+    if frappe.db.exists('Magic Link', live_links):
+        frappe.db.set_value('Magic Link', live_links, {'expired': True, "expired_on": now_datetime()})
         expired_field = "applicant_doc_ml_expired"
         if link_for == "Career History":
             expired_field = "career_history_ml_expired"
