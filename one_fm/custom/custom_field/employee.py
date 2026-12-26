@@ -98,12 +98,6 @@ def get_employee_custom_fields():
 				"options": "custom_employee_photo",
 			},
 			{
-				"fieldname": "custom_employee_photo",
-				"fieldtype": "Attach Image",
-				"insert_after": "under_company_residency",
-				"label": "Employee Photo",
-			},
-			{
 				"fieldname": "auto_attendance",
 				"fieldtype": "Check",
 				"insert_after": "attendance_by_timesheet",
