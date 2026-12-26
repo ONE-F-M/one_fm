@@ -473,6 +473,7 @@ career_history = Class.extend({
     var me = this;
     $('.btn-submit-career-history').click(function(){
       var formData = me.get_details_from_form();
+      const magic_link = new URLSearchParams(window.location.search).get("magic_link");
 
       var fresher_args = null;
       var exper_args = null;
@@ -484,7 +485,7 @@ career_history = Class.extend({
         var interest_reason = fresherData.interest_reason;
         var job_applicant = $('#job_applicant').attr("data");
         fresher_args = {
-          job_applicant: job_applicant,
+          magic_link: magic_link,
           career_history_details: JSON.stringify([fresherData]),
           best_references: JSON.stringify([]),
           interest_reason: interest_reason,
@@ -505,7 +506,7 @@ career_history = Class.extend({
           return frappe.msgprint(frappe._("Kindly fill the responsibility for the most recent job"));
         }
         exper_args = {
-          job_applicant: $('#job_applicant').attr("data"),
+          magic_link: magic_link,
           career_history_details: JSON.stringify(career_histories),
           best_references: JSON.stringify(all_best_references),
           interest_reason: interest_reason,
@@ -523,8 +524,8 @@ career_history = Class.extend({
           method: "one_fm.templates.pages.career_history.create_recruitment_documents",
           args: args_to_send,
           btn: this,
+          always: () => frappe.unfreeze(),
           callback: function(r){
-            frappe.unfreeze();
             frappe.msgprint(frappe._("Successfully submitted your career history. Our HR team will be responding to you soon."));
             if(r.message){
               window.location.href = "/career_history";
