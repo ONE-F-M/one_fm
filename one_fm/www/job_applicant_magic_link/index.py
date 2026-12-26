@@ -10,7 +10,7 @@ from dateutil.parser import parse
 from frappe import _
 from frappe.utils.password import decrypt
 from frappe.model.document import Document
-from one_fm.one_fm.doctype.magic_link.magic_link import authorize_magic_link, send_magic_link
+from one_fm.one_fm.doctype.magic_link.magic_link import get_linked_job_applicant
 from one_fm.utils import set_expire_magic_link
 
 # initialize mindee
@@ -23,17 +23,6 @@ FORM_FIELDS = (
     'one_fm_passport_type', 'one_fm_passport_issued', 'one_fm_passport_expire',
     'one_fm_place_of_birth', 'one_fm_passport_holder_of',
 )
-
-
-def get_linked_job_applicant(magic_link):
-    """Return the Job Applicant that a live Job Applicant magic link belongs to."""
-    magic_link_name = authorize_magic_link(magic_link, 'Job Applicant', 'Job Applicant')
-    job_applicant = frappe.db.get_value('Magic Link', {
-        'name': magic_link_name, 'reference_doctype': 'Job Applicant', 'link_for': 'Job Applicant'
-    }, 'reference_docname')
-    if not job_applicant:
-        frappe.throw(_("This link does not belong to a Job Applicant."), frappe.PermissionError)
-    return job_applicant
 
 
 @frappe.whitelist(allow_guest=True)
@@ -128,7 +117,7 @@ def get_magic_link():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def upload_image(magic_link: str | None = None):
     reference_doctype = 'Job Applicant'
-    reference_docname = get_linked_job_applicant(magic_link)
+    reference_docname = get_linked_job_applicant(magic_link, 'Job Applicant')
     bench_path = frappe.utils.get_bench_path()
     file_path = cstr(frappe.local.site)+"/public/files/user/magic_link/"
 
@@ -453,7 +442,7 @@ def delete_existing_files(reference_doctype,reference_docname, file_url_filter, 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def update_job_applicant(field: str, value: str, magic_link: str | None = None):
-    job_applicant = get_linked_job_applicant(magic_link)
+    job_applicant = get_linked_job_applicant(magic_link, 'Job Applicant')
     if field not in FORM_FIELDS:
         frappe.throw(_("This field cannot be changed from this form."))
 
@@ -480,7 +469,7 @@ def update_job_applicant(field: str, value: str, magic_link: str | None = None):
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def submit_job_applicant(magic_link: str | None = None):
-    job_applicant = get_linked_job_applicant(magic_link)
+    job_applicant = get_linked_job_applicant(magic_link, 'Job Applicant')
     try:
         select_applicant_on_magic_link_submit(job_applicant)
         set_expire_magic_link('Job Applicant', job_applicant, 'Job Applicant')
