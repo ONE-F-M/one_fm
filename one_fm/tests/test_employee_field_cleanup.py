@@ -23,6 +23,7 @@ REMOVED_FIELDS = (
 	"bank_account",
 	"signature",
 	"custom_employee_photo",
+	"custom_employee_image",
 )
 
 
@@ -40,6 +41,11 @@ class TestRemovedEmployeeFields(FrappeTestCase):
 		# Frappe moves a field whose insert_after is missing to the end of the form, silently.
 		for fieldname, field in self.fields.items():
 			self.assertNotIn(field.get("insert_after"), REMOVED_FIELDS, msg=fieldname)
+
+	def test_no_image_field_displays_a_removed_field(self):
+		for fieldname, field in self.fields.items():
+			if field.get("fieldtype") == "Image":
+				self.assertNotIn(field.get("options"), REMOVED_FIELDS, msg=fieldname)
 
 	def test_field_order_does_not_list_removed_fields(self):
 		order = [p for p in get_employee_properties() if p.get("property") == "field_order"]
@@ -320,6 +326,48 @@ class TestEmployeePhotoRemoval(FrappeTestCase):
 
 	def test_patch_runs_twice_without_error(self):
 		from one_fm.patches.v15_0.remove_employee_photo import execute
+
+		execute()
+		execute()
+
+
+class TestEmployeeImageRemoval(FrappeTestCase):
+	def test_work_permit_salary_keeps_its_place(self):
+		fields = {f["fieldname"]: f for f in get_employee_custom_fields()["Employee"]}
+		self.assertEqual(fields["work_permit_salary"]["insert_after"], "work_permit")
+
+	def test_employee_id_photo_does_not_come_from_the_removed_field(self):
+		meta = frappe.get_meta("Employee ID")
+		self.assertEqual(meta.get_field("employee_image_link").fetch_from, "employee.image")
+		# Employee ID's own "employee_image" shows employee_image_link, not Employee's field.
+		self.assertEqual(meta.get_field("employee_image").options, "employee_image_link")
+
+	def test_patch_moves_work_permit_salary_and_deletes_the_field(self):
+		from one_fm.patches.v15_0.remove_employee_image import CUSTOM_FIELD, FOLLOWER, NEW_ANCHOR, execute
+
+		if not frappe.db.exists("Custom Field", CUSTOM_FIELD):
+			frappe.get_doc(
+				{
+					"doctype": "Custom Field",
+					"dt": "Employee",
+					"fieldname": "custom_employee_image",
+					"fieldtype": "Image",
+					"label": "Employee Image",
+					"insert_after": NEW_ANCHOR,
+				}
+			).insert(ignore_permissions=True)
+		if frappe.db.exists("Custom Field", FOLLOWER):
+			frappe.db.set_value("Custom Field", FOLLOWER, "insert_after", "custom_employee_image")
+
+		execute()
+
+		self.assertFalse(frappe.db.exists("Custom Field", CUSTOM_FIELD))
+		self.assertIsNone(frappe.get_meta("Employee").get_field("custom_employee_image"))
+		if frappe.db.exists("Custom Field", FOLLOWER):
+			self.assertEqual(frappe.db.get_value("Custom Field", FOLLOWER, "insert_after"), NEW_ANCHOR)
+
+	def test_patch_runs_twice_without_error(self):
+		from one_fm.patches.v15_0.remove_employee_image import execute
 
 		execute()
 		execute()

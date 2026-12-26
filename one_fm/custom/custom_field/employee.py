@@ -90,14 +90,6 @@ def get_employee_custom_fields():
 				"insert_after": "bank_name",
 			},
 			{
-				"fieldname": "custom_employee_image",
-				"fieldtype": "Image",
-				# was pam_type, which this story removes
-				"insert_after": "work_permit",
-				"label": "Employee Image",
-				"options": "custom_employee_photo",
-			},
-			{
 				"fieldname": "auto_attendance",
 				"fieldtype": "Check",
 				"insert_after": "attendance_by_timesheet",
@@ -560,7 +552,8 @@ def get_employee_custom_fields():
 				"depends_on": "",
 				"fieldname": "work_permit_salary",
 				"fieldtype": "Currency",
-				"insert_after": "custom_employee_image",
+				# was custom_employee_image, which WI-006051 removes
+				"insert_after": "work_permit",
 				"is_system_generated": 1,
 				"label": "Work Permit Salary",
 			},
