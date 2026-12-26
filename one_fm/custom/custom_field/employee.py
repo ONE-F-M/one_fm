@@ -792,13 +792,6 @@ def get_employee_custom_fields():
 				"options": "Employee Document",
 			},
 			{
-				"fieldname": "one_fm_duration_of_work_permit",
-				"fieldtype": "Float",
-				"insert_after": "one_fm_date_of_entry_in_kuwait",
-				"is_system_generated": 1,
-				"label": "Duration of Work Permit (in Years)",
-			},
-			{
 				"fieldname": "one_fm_date_of_entry_in_kuwait",
 				"fieldtype": "Date",
 				"insert_after": "one_fm_date_of_issuance_of_visa",

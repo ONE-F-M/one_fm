@@ -105,7 +105,6 @@
   },
   {
    "allow_on_submit": 1,
-   "fetch_from": "employee.one_fm_duration_of_work_permit",
    "fieldname": "no_of_years",
    "fieldtype": "Data",
    "label": "No Of Years",
@@ -315,7 +314,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-13 12:00:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GRD",
  "name": "Medical Insurance",
