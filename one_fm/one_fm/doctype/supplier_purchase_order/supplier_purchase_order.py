@@ -86,10 +86,4 @@ class SupplierPurchaseOrder(Document):
 
 
 
-    def get_signatures(self,employee_name):
-        employee_signature = frappe.db.sql("select signature from `tabEmployee` where name='{0}'".format(employee_name))
-        
-        if(employee_signature):
-            return employee_signature[0][0]
-
 
