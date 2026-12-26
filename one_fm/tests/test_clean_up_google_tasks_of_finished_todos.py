@@ -161,7 +161,13 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		cleanup.state().delete(cleanup.running_key(), cleanup.plan_key(USER), cleanup.plan_key(OTHER))
 
 	def record_result(self, user, stage, counts, errors=None):
-		self.logs.append({"title": "Google Tasks cleanup: " + user, "stage": stage, "counts": dict(counts)})
+		self.logs.append(
+			{"title": "Google Tasks cleanup: " + user, "stage": stage, "counts": dict(counts), "errors": errors or []}
+		)
+
+	def waits(self):
+		"""The retry waits, without the pause after each write."""
+		return [c.args[0] for c in self.sleep.call_args_list if c.args[0] != cleanup.WRITE_PAUSE_SECONDS]
 
 	def record_error(self, title=None, message=None, **kwargs):
 		self.logs.append({"title": title, "message": message})
@@ -348,7 +354,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertEqual(sorted(api.tasks), ["t-2", "t-3"])
 		self.assertEqual(sorted(other.tasks), ["o-1"])
 		self.assertIsNone(self.link_of(first))
-		self.sleep.assert_not_called()
+		self.assertEqual(self.waits(), [])
 		self.assertEqual(
 			self.batch_counts()[0], {"delete done": 1, "left for a rerun: Google daily limit": 2}
 		)
@@ -399,7 +405,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.run_cleanup(api)
 
 		self.assertEqual(api.tasks, {})
-		self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [5, 15])
+		self.assertEqual(self.waits(), [5, 15])
 		self.assertEqual(self.batch_counts()[0], {"delete done": 2})
 
 	def test_batch_waits_no_longer_than_its_budget(self):
@@ -414,7 +420,7 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.run_cleanup(api)
 
 		# t-0 waits 5+15+45 = 65 s and succeeds; t-1 may wait 5+15 more, then 45 would pass 120.
-		self.assertEqual([c.args[0] for c in self.sleep.call_args_list][:5], [5, 15, 45, 5, 15])
+		self.assertEqual(self.waits()[:5], [5, 15, 45, 5, 15])
 		self.assertEqual(self.batch_counts()[0], {"delete done": 1, "left for a rerun: Google rate limit": 2})
 		# The rest goes back to the end of the queue and is made by the next step.
 		self.assertEqual(api.tasks, {})
@@ -433,6 +439,55 @@ class TestCleanUpGoogleTasks(FrappeTestCase):
 		self.assertEqual(self.batch_counts()[-1], {"left for a rerun: Google rate limit": 2})
 		self.assertIn("Paused at", self.chain_messages()[-1])
 		self.assertEqual(len(cleanup.next_batch(USER)), 2)
+
+	def test_quota_exceeded_waits_like_a_rate_limit(self):
+		# What Google Tasks answered on production after 140 writes in under a minute.
+		quota = FakeHttpError(
+			403,
+			'returned "Quota Exceeded". Details: "[{\'message\': \'Quota Exceeded\', '
+			"'domain': 'usageLimits', 'reason': 'quotaExceeded'}]\"",
+		)
+		make_todo("Cancelled", "t-1")
+		make_todo("Cancelled", "t-2")
+		api = FakeTasks([task("t-1"), task("t-2")], fail_writes={"t-1": [quota]})
+
+		self.run_cleanup(api)
+
+		self.assertEqual(api.tasks, {})
+		self.assertEqual(self.waits(), [5])
+		self.assertEqual(self.batch_counts()[0], {"delete done": 2})
+		self.assertEqual(self.chain_messages()[-1], "Finished: 1 users done.")
+
+	def test_quota_exceeded_that_does_not_clear_pauses_without_calling_it_daily(self):
+		make_todo("Cancelled", "t-1")
+		api = FakeTasks([task("t-1")], fail_writes={"t-1": FakeHttpError(403, "quotaExceeded")})
+
+		self.run_cleanup(api)
+
+		self.assertEqual(sorted(api.tasks), ["t-1"])
+		self.assertEqual(self.batch_counts()[-1], {"left for a rerun: Google rate limit": 1})
+		self.assertNotIn("Google daily limit", self.chain_messages()[-1])
+
+	def test_each_write_is_paced(self):
+		for i in range(3):
+			make_todo("Cancelled", f"t-{i}")
+		api = FakeTasks([task(f"t-{i}") for i in range(3)])
+
+		self.run_cleanup(api)
+
+		pauses = [c for c in self.sleep.call_args_list if c.args[0] == cleanup.WRITE_PAUSE_SECONDS]
+		self.assertEqual(len(pauses), 3)
+
+	def test_a_stop_logs_googles_answer(self):
+		make_todo("Cancelled", "t-1")
+		api = FakeTasks([task("t-1")], fail_writes={"t-1": FakeHttpError(403, "dailyLimitExceeded")})
+
+		self.run_cleanup(api)
+
+		errors = [log for log in self.logs_titled("Google Tasks cleanup: " + USER) if log.get("errors")]
+		self.assertEqual(len(errors), 1)
+		self.assertIn("dailyLimitExceeded", errors[0]["errors"][0]["error"])
+		self.assertEqual(errors[0]["errors"][0]["stopped"], cleanup.STOP_DAILY_LIMIT)
 
 	def test_cleanup_daily_limit_stops_before_writing(self):
 		make_todo("Cancelled", "t-1")

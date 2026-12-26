@@ -83,8 +83,11 @@ WARNING_PREFIX = re.compile(r"^\s*\[Hey!! You cant do that, Close the task in ER
 CHUNK = 500
 QUEUE = "default"
 STEP_METHOD = "one_fm.patches.v15_0.clean_up_google_tasks_of_finished_todos.run_step"
-# A batch is about 100 writes of 0.2 to 0.5 s plus any rate limit waits.
+# A batch is about 100 writes of 0.2 to 0.5 s, the pause after each and any rate limit waits.
 BATCH_SIZE = 100
+# Pause after each Google write. Google refused one user's writes with quotaExceeded
+# at about 170 a minute; one a second keeps the cleanup well below that.
+WRITE_PAUSE_SECONDS = 1
 # Planning a large user lists about 300 pages of 100 tasks and matches their ToDos.
 STEP_TIMEOUT = 900
 STATUS_PRIORITY = {"Open": 0, "Closed": 1, "Cancelled": 2}
@@ -111,9 +114,11 @@ STOP_OWN_LIMIT = "left for a rerun: cleanup daily limit"
 STOP_DAILY_LIMIT = "left for a rerun: Google daily limit"
 STOP_RATE_LIMIT = "left for a rerun: Google rate limit"
 STOP_NO_SERVICE = "no Google service"
-DAILY_LIMIT_MARKERS = ("dailyLimitExceeded", "quotaExceeded", "per day")
-RATE_LIMIT_MARKERS = ("rateLimitExceeded", "userRateLimitExceeded")
-# Waits before retrying a change Google refused with a per minute rate limit,
+DAILY_LIMIT_MARKERS = ("dailyLimitExceeded", "per day")
+# Google Tasks answers a user's short term limit with quotaExceeded, so it is
+# waited for like a rate limit; only the markers above stop for the day.
+RATE_LIMIT_MARKERS = ("rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded")
+# Waits before retrying a change Google refused with a short term limit,
 # and the most a batch may wait in total so it stays inside its timeout.
 RETRY_WAITS = (5, 15, 45)
 MAX_WAIT_PER_BATCH = 120
@@ -250,7 +255,7 @@ def is_daily_limit(error):
 
 
 def is_rate_limit(error):
-	"""A per minute limit: worth waiting for. Checked after is_daily_limit."""
+	"""A short term limit: worth waiting for. Checked after is_daily_limit."""
 	status = http_status(error)
 	return status == 429 or (status == 403 and any(marker in str(error) for marker in RATE_LIMIT_MARKERS))
 
@@ -285,10 +290,11 @@ def write_change(service, change):
 
 def apply_changes(service, changes):
 	"""
-	Make the Google writes. Waits and retries on a per minute rate limit; stops at
-	the daily limit, Google's or DAILY_WRITE_LIMIT, or a rate limit that does not
-	clear. Returns (counts, errors, stop, left): stop is the reason it stopped early
-	and left the changes it did not make.
+	Make the Google writes, pausing WRITE_PAUSE_SECONDS after each. Waits and
+	retries on a short term limit; stops at the daily limit, Google's or
+	DAILY_WRITE_LIMIT, or a limit that does not clear. Returns (counts, errors,
+	stop, left): stop is the reason it stopped early, with Google's answer in
+	errors, and left the changes it did not make.
 	"""
 	counts, errors = Counter(), []
 	waited = 0
@@ -302,17 +308,19 @@ def apply_changes(service, changes):
 				write_change(service, change)
 				counts[change["action"] + " done"] += 1
 				outcome = "done"
+				time.sleep(WRITE_PAUSE_SECONDS)
 			except Exception as e:
 				if is_daily_limit(e):
 					stop = STOP_DAILY_LIMIT
-					break
-				if is_rate_limit(e):
+				elif is_rate_limit(e):
 					if waits and waited + waits[0] <= MAX_WAIT_PER_BATCH:
 						wait = waits.pop(0)
 						waited += wait
 						time.sleep(wait)
 						continue
 					stop = STOP_RATE_LIMIT
+				if stop:
+					errors.append({"task": change["task"], "action": change["action"], "error": str(e)[:300], "stopped": stop})
 					break
 				if is_not_found(e):
 					counts[change["action"] + ": task already gone"] += 1
