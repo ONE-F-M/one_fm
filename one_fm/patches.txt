@@ -776,3 +776,4 @@ one_fm.patches.v15_0.move_employee_checkin_issue_lifecycle_to_processa #2026-12-
 one_fm.patches.v15_0.add_stock_entry_processa_fields #2026-12-26 Stock Entry maps need a workflow state and a source marker
 one_fm.patches.v15_0.remove_employee_duration_of_work_permit #2026-12-26 WI-006051 Duration of Work Permit is empty on every Employee and unused
 one_fm.patches.v15_0.remove_employee_workflow_state #2026-12-26 WI-006051 Employee has no Workflow; its hidden Workflow State field is empty and unused
+one_fm.patches.v15_0.remove_employee_bank_account #2026-12-26 WI-006051 Employee Bank Account only repeats the Bank Account party link
