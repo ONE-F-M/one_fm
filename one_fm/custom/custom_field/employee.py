@@ -939,14 +939,6 @@ def get_employee_custom_fields():
 				"read_only": 1,
 			},
 			{
-				"fieldname": "signature",
-				"fieldtype": "Attach Image",
-				"hidden": 1,
-				"insert_after": "image",
-				"is_system_generated": 1,
-				"label": "Signature",
-			},
-			{
 				"fetch_from": "department.department_code",
 				"fieldname": "department_code",
 				"fieldtype": "Read Only",

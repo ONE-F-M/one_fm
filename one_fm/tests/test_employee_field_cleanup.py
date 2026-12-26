@@ -17,7 +17,7 @@ from one_fm.custom.custom_field.employee import get_employee_custom_fields
 from one_fm.custom.property_setter.employee import get_employee_properties
 
 # Every Employee field this work item has removed so far.
-REMOVED_FIELDS = ("one_fm_duration_of_work_permit", "workflow_state", "bank_account")
+REMOVED_FIELDS = ("one_fm_duration_of_work_permit", "workflow_state", "bank_account", "signature")
 
 
 class TestRemovedEmployeeFields(FrappeTestCase):
@@ -190,6 +190,90 @@ class TestBankAccountRemoval(FrappeTestCase):
 
 	def test_patch_runs_twice_without_error(self):
 		from one_fm.patches.v15_0.remove_employee_bank_account import execute
+
+		execute()
+		execute()
+
+
+class TestSignatureRemoval(FrappeTestCase):
+	def test_employee_signature_is_a_different_field_and_stays(self):
+		fields = {f["fieldname"] for f in get_employee_custom_fields()["Employee"]}
+		self.assertIn("employee_signature", fields)
+
+	def test_get_signatures_is_gone(self):
+		from one_fm.one_fm.doctype.purchase_request.purchase_request import PurchaseRequest
+		from one_fm.one_fm.doctype.supplier_purchase_order.supplier_purchase_order import (
+			SupplierPurchaseOrder,
+		)
+
+		self.assertFalse(hasattr(PurchaseRequest, "get_signatures"))
+		self.assertFalse(hasattr(SupplierPurchaseOrder, "get_signatures"))
+
+	def test_no_print_format_in_the_app_calls_get_signatures(self):
+		# A call to a missing method makes Frappe's Jinja raise, which breaks the print.
+		app_path = frappe.get_app_path("one_fm")
+		for root, _dirs, files in os.walk(app_path):
+			for name in files:
+				if name.endswith(".json") and ("print_format" in root or name == "print_format.json"):
+					with open(os.path.join(root, name)) as f:
+						self.assertNotIn("get_signatures", f.read(), msg=os.path.join(root, name))
+
+	def test_strip_removes_the_production_block_and_nothing_else(self):
+		from one_fm.patches.v15_0.remove_employee_signature import strip_signature_block
+
+		# The block exactly as it is in "Supplier Purchase Order PF" on production.
+		html = (
+			"<p>SUPPLIER SIGNATURE AND STAMP</p><br>\n"
+			'                {%if doc.get_signatures(doc.requested_by)%}<img src="{{doc.get_signatures(doc.requested_by)}}" style="max-height:80px" />{%endif%}\n'
+			"            </td>"
+		)
+		self.assertEqual(
+			strip_signature_block(html), "<p>SUPPLIER SIGNATURE AND STAMP</p><br>\n            </td>"
+		)
+		self.assertEqual(strip_signature_block("<p>{% if doc.x %}y{% endif %}</p>"), "<p>{% if doc.x %}y{% endif %}</p>")
+
+	def test_patch_strips_the_call_from_a_stored_print_format(self):
+		from one_fm.patches.v15_0.remove_employee_signature import execute
+
+		name = "_Test WI-006051 Signature PF"
+		frappe.get_doc(
+			{
+				"doctype": "Print Format",
+				"name": name,
+				"doc_type": "Supplier Purchase Order",
+				"custom_format": 1,
+				"print_format_type": "Jinja",
+				"html": '<td>{%if doc.get_signatures(doc.requested_by)%}<img src="{{doc.get_signatures(doc.requested_by)}}" />{%endif%}</td>',
+			}
+		).insert(ignore_permissions=True)
+
+		execute()
+
+		self.assertEqual(frappe.db.get_value("Print Format", name, "html"), "<td></td>")
+
+	def test_patch_deletes_the_custom_field_and_keeps_the_column(self):
+		from one_fm.patches.v15_0.remove_employee_signature import CUSTOM_FIELD, execute
+
+		if not frappe.db.exists("Custom Field", CUSTOM_FIELD):
+			frappe.get_doc(
+				{
+					"doctype": "Custom Field",
+					"dt": "Employee",
+					"fieldname": "signature",
+					"fieldtype": "Attach Image",
+					"label": "Signature",
+					"hidden": 1,
+				}
+			).insert(ignore_permissions=True)
+
+		execute()
+
+		self.assertFalse(frappe.db.exists("Custom Field", CUSTOM_FIELD))
+		self.assertIsNone(frappe.get_meta("Employee").get_field("signature"))
+		self.assertTrue(frappe.db.has_column("Employee", "signature"))
+
+	def test_patch_runs_twice_without_error(self):
+		from one_fm.patches.v15_0.remove_employee_signature import execute
 
 		execute()
 		execute()
