@@ -25,6 +25,7 @@ REMOVED_FIELDS = (
 	"custom_employee_photo",
 	"custom_employee_image",
 	"annual_leave_balance",
+	"employee_signature",
 )
 
 
@@ -209,10 +210,6 @@ class TestBankAccountRemoval(FrappeTestCase):
 
 
 class TestSignatureRemoval(FrappeTestCase):
-	def test_employee_signature_is_a_different_field_and_stays(self):
-		fields = {f["fieldname"] for f in get_employee_custom_fields()["Employee"]}
-		self.assertIn("employee_signature", fields)
-
 	def test_get_signatures_is_gone(self):
 		from one_fm.one_fm.doctype.purchase_request.purchase_request import PurchaseRequest
 		from one_fm.one_fm.doctype.supplier_purchase_order.supplier_purchase_order import (
@@ -452,6 +449,86 @@ class TestAnnualLeaveBalanceRemoval(FrappeTestCase):
 
 	def test_patch_runs_twice_without_error(self):
 		from one_fm.patches.v15_0.remove_employee_annual_leave_balance import execute
+
+		execute()
+		execute()
+
+
+class TestEmployeeSignatureRemoval(FrappeTestCase):
+	def test_children_details_section_keeps_its_place(self):
+		fields = {f["fieldname"]: f for f in get_employee_custom_fields()["Employee"]}
+		self.assertEqual(fields["children_details_section"]["insert_after"], "health_details")
+
+	def test_fetch_employee_signature_is_gone(self):
+		# It was whitelisted with no permission check: any user could read any signature.
+		import one_fm.utils
+
+		self.assertFalse(hasattr(one_fm.utils, "fetch_employee_signature"))
+
+	def test_declaration_no_longer_writes_the_employee(self):
+		from unittest.mock import patch
+
+		from one_fm.hiring.doctype.electronic_signature_declaration.electronic_signature_declaration import (
+			ElectronicSignatureDeclaration,
+		)
+
+		self.assertFalse(hasattr(ElectronicSignatureDeclaration, "update_employee_doc"))
+
+		doc = frappe.new_doc("Electronic Signature Declaration")
+		doc.new_employee = 0
+		doc.employee = "HR-EMP-00001"
+		doc.applicant_signature = "data:image/png;base64,AAAA"
+		with patch.object(frappe, "get_doc", side_effect=AssertionError("loaded a document")), patch.object(
+			ElectronicSignatureDeclaration, "update_onboarding_doc"
+		) as onboarding:
+			doc.on_update_after_submit()
+		onboarding.assert_not_called()
+
+	def test_declaration_for_a_new_employee_still_updates_the_onboarding(self):
+		from unittest.mock import patch
+
+		from one_fm.hiring.doctype.electronic_signature_declaration.electronic_signature_declaration import (
+			ElectronicSignatureDeclaration,
+		)
+
+		doc = frappe.new_doc("Electronic Signature Declaration")
+		doc.new_employee = 1
+		with patch.object(ElectronicSignatureDeclaration, "update_onboarding_doc") as onboarding:
+			doc.on_update_after_submit()
+		onboarding.assert_called_once_with()
+
+	def test_patch_moves_the_section_and_deletes_the_field(self):
+		from one_fm.patches.v15_0.remove_employee_signature_field import (
+			CUSTOM_FIELD,
+			FOLLOWER,
+			NEW_ANCHOR,
+			execute,
+		)
+
+		if not frappe.db.exists("Custom Field", CUSTOM_FIELD):
+			frappe.get_doc(
+				{
+					"doctype": "Custom Field",
+					"dt": "Employee",
+					"fieldname": "employee_signature",
+					"fieldtype": "Signature",
+					"label": "Employee Signature",
+					"insert_after": NEW_ANCHOR,
+				}
+			).insert(ignore_permissions=True)
+		if frappe.db.exists("Custom Field", FOLLOWER):
+			frappe.db.set_value("Custom Field", FOLLOWER, "insert_after", "employee_signature")
+
+		execute()
+
+		self.assertFalse(frappe.db.exists("Custom Field", CUSTOM_FIELD))
+		self.assertIsNone(frappe.get_meta("Employee").get_field("employee_signature"))
+		self.assertTrue(frappe.db.has_column("Employee", "employee_signature"))
+		if frappe.db.exists("Custom Field", FOLLOWER):
+			self.assertEqual(frappe.db.get_value("Custom Field", FOLLOWER, "insert_after"), NEW_ANCHOR)
+
+	def test_patch_runs_twice_without_error(self):
+		from one_fm.patches.v15_0.remove_employee_signature_field import execute
 
 		execute()
 		execute()
