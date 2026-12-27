@@ -142,3 +142,24 @@ def get_filtered_employees(shift, penalty_occurence_time, as_dict=None, txt=None
 	if cint(as_dict):
 		return [{**row, "designation": designations.get(row.employee)} for row in rows]
 	return [(row.employee, row.employee_name, designations.get(row.employee)) for row in rows]
+
+
+def list_penalty_types() -> list:
+	PenaltyType = frappe.qb.DocType("Penalty Type")
+	return (
+		frappe.qb.from_(PenaltyType).select(PenaltyType.name, PenaltyType.penalty_name_arabic)
+	).run(as_dict=True)
+
+
+def list_shifts_with_location(active_only: bool = False) -> list:
+	Shift = frappe.qb.DocType("Operations Shift")
+	Site = frappe.qb.DocType("Operations Site")
+	query = (
+		frappe.qb.from_(Shift)
+		.inner_join(Site).on(Shift.site == Site.name)
+		.select(Shift.name, Shift.site, Shift.project, Site.site_location)
+		.orderby(Shift.name)
+	)
+	if active_only:
+		query = query.where(Shift.status == "Active")
+	return query.run(as_dict=True)

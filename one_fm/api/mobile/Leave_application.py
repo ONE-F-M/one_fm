@@ -6,7 +6,7 @@ import datetime
 from one_fm.api.api import upload_file
 import collections
 import base64, json
-from one_fm.api.v1.utils import response, validate_date
+from one_fm.api.v1.utils import has_employee_access, response, validate_date
 from frappe.utils import cint, cstr, getdate
 from one_fm.api.tasks import get_action_user
 from one_fm.api.api import push_notification_rest_api_for_leave_application
@@ -236,7 +236,7 @@ def response(message, data, status_code):
     return
 
 @frappe.whitelist()
-def fetch_leave_approver(employee):
+def fetch_leave_approver(employee: str):
     """
     This function fetches the leave approver for a given employee.
     The leave approver is fetched  either Report_to or Leave Approver.
@@ -247,13 +247,21 @@ def fetch_leave_approver(employee):
     Return: User ID of Leave Approver
 
     """
+    if not has_employee_access(employee):
+        frappe.throw(_("You can only do this for your own account."), frappe.PermissionError)
+
     approver = frappe.db.get_value('Employee', employee, 'leave_approver')
     if not approver:
         department = frappe.db.get_value('Employee', employee, 'department')
-        leave_approver = frappe.db.sql("""
-            SELECT approver from `tabDepartment Approver` 
-            WHERE parent='{parent}' AND parentfield='leave_approvers' AND parenttype='Department'
-        """.format(parent=department), as_dict=1)
+        Approver = frappe.qb.DocType("Department Approver")
+        leave_approver = (
+            frappe.qb.from_(Approver)
+            .select(Approver.approver)
+            .where(Approver.parent == department)
+            .where(Approver.parentfield == "leave_approvers")
+            .where(Approver.parenttype == "Department")
+            .limit(1)
+        ).run(as_dict=True)
         if leave_approver:
             approver = leave_approver[0].approver
     elif not approver:

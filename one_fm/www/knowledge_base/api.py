@@ -1,4 +1,5 @@
 import frappe, re
+from frappe.query_builder import DocType
 
 
 def get_categories():
@@ -7,11 +8,15 @@ def get_categories():
     """
     if frappe.session.user=='Guest':
         raise  frappe.exceptions.PermissionError('Please login to continue')
-    query = frappe.db.sql("""
-        SELECT name, category_name, is_subcategory, category, route, category_description
-        FROM `tabHelp Category`
-        WHERE published=1
-    """, as_dict=1)
+    Category = DocType("Help Category")
+    query = (
+        frappe.qb.from_(Category)
+        .select(
+            Category.name, Category.category_name, Category.is_subcategory,
+            Category.category, Category.route, Category.category_description,
+        )
+        .where(Category.published == 1)
+    ).run(as_dict=True)
 
     # sort and group
     categories = {}
