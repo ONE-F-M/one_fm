@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 from frappe.model.document import Document
 from one_fm.processor import sendemail
 import frappe
-from frappe.utils import now
+from frappe import _
+from frappe.utils import add_days, format_date, getdate, now, today
 from one_fm.utils import fetch_attendance_manager_user
 
 # Fields copied from the grace-period source Attendance Check (the check linked
@@ -106,8 +107,31 @@ class AttendanceCheck(Document):
 
         if attendance:
             self.update_existing_attendance_record(attendance)
+            attendance_name = attendance.name
         else:
-            self.create_new_attendance_record()
+            attendance_name = self.create_new_attendance_record()
+
+        self.verify_attendance_marked(attendance_name)
+
+    def verify_attendance_marked(self, attendance_name):
+        """Stop the approval when the Attendance did not end up on the approved status.
+
+        An approval that finishes while the Attendance is still Absent goes straight into
+        salaries unnoticed (HD 1989383, HD 1999534). frappe.throw raises a ValidationError,
+        which the Processa runtime treats as a form check and rolls back, so the approver
+        sees the message and can approve again.
+        """
+        status = frappe.db.get_value("Attendance", attendance_name, "status") if attendance_name else None
+        if status != self.attendance_status:
+            frappe.throw(
+                _("Attendance for {0} on {1} is {2}, not {3}. The approval was not saved, please approve again.").format(
+                    self.employee_name or self.employee,
+                    format_date(self.date),
+                    _(status) if status else _("not marked"),
+                    _(self.attendance_status),
+                ),
+                title=_("Attendance Not Updated"),
+            )
 
     def get_existing_attendance(self):
         return frappe.db.get_value(
@@ -161,6 +185,7 @@ class AttendanceCheck(Document):
             attendance.working_hours = 8 if self.attendance_status == 'Present' else 0
         attendance.insert(ignore_permissions=True)
         attendance.submit()
+        return attendance.name
 
     def get_shift_working_hours(self, shift_assignment=False):
         working_hours=0
@@ -452,3 +477,111 @@ def assign_attendance_manager(pending_approval_attendance_checks):
         create_todos(attendance_manager_user,filtered_pending_approval_attendance_check)
         if filtered_pending_approval_attendance_check:
             notify_manager(attendance_manager_user)
+
+
+def get_attendance_mismatches(attendance_date=None, lookback_days=30):
+    """Return the two ways an Attendance can reach payroll without a matching Attendance Check.
+
+    approved_not_applied: approved checks of the last ``lookback_days`` days whose submitted
+        Attendance is missing or on another status (the approval did not apply).
+    absent_without_check: submitted Absent Attendance on ``attendance_date`` that has no
+        Attendance Check at all, so nobody reviews it (HD 1999534).
+    """
+    attendance_date = getdate(attendance_date or add_days(today(), -1))
+    AttendanceCheck = frappe.qb.DocType("Attendance Check")
+    Attendance = frappe.qb.DocType("Attendance")
+
+    approved_not_applied = (
+        frappe.qb.from_(AttendanceCheck)
+        .left_join(Attendance)
+        .on(
+            (Attendance.employee == AttendanceCheck.employee)
+            & (Attendance.attendance_date == AttendanceCheck.date)
+            & (Attendance.roster_type == AttendanceCheck.roster_type)
+            & (Attendance.docstatus == 1)
+        )
+        .select(
+            AttendanceCheck.name.as_("attendance_check"),
+            AttendanceCheck.employee,
+            AttendanceCheck.employee_name,
+            AttendanceCheck.date,
+            AttendanceCheck.attendance_status,
+            Attendance.name.as_("attendance"),
+            Attendance.status.as_("attendance_status_marked"),
+        )
+        .where(AttendanceCheck.docstatus == 1)
+        .where(AttendanceCheck.date[add_days(attendance_date, -lookback_days) : attendance_date])
+        .where(AttendanceCheck.attendance_status.notnull())
+        .where(AttendanceCheck.attendance_status.notin(["", "On Leave"]))
+        .where(Attendance.name.isnull() | (Attendance.status != AttendanceCheck.attendance_status))
+        .orderby(AttendanceCheck.date)
+    ).run(as_dict=True)
+
+    absent_without_check = (
+        frappe.qb.from_(Attendance)
+        .left_join(AttendanceCheck)
+        .on(
+            (AttendanceCheck.employee == Attendance.employee)
+            & (AttendanceCheck.date == Attendance.attendance_date)
+            & (AttendanceCheck.roster_type == Attendance.roster_type)
+        )
+        .select(
+            Attendance.name.as_("attendance"),
+            Attendance.employee,
+            Attendance.employee_name,
+            Attendance.attendance_date,
+            Attendance.comment,
+        )
+        .where(Attendance.docstatus == 1)
+        .where(Attendance.status == "Absent")
+        .where(Attendance.attendance_date == attendance_date)
+        .where(AttendanceCheck.name.isnull())
+        .orderby(Attendance.employee)
+    ).run(as_dict=True)
+
+    return {
+        "attendance_date": attendance_date,
+        "approved_not_applied": approved_not_applied,
+        "absent_without_check": absent_without_check,
+    }
+
+
+def notify_attendance_mismatches(attendance_date=None):
+    """Daily safety net before payroll: email the Attendance Manager every Attendance that
+    disagrees with its Attendance Check, or that is Absent with no check at all."""
+    mismatches = get_attendance_mismatches(attendance_date)
+    approved_not_applied = mismatches["approved_not_applied"]
+    absent_without_check = mismatches["absent_without_check"]
+    if not (approved_not_applied or absent_without_check):
+        return
+
+    recipient = fetch_attendance_manager_user()
+    if not recipient:
+        return
+
+    lines = []
+    if approved_not_applied:
+        lines.append("<b>" + _("Approved Attendance Checks whose Attendance does not match") + "</b>")
+        for row in approved_not_applied:
+            lines.append(
+                _("{0}: {1} on {2}, check {3}, attendance {4}").format(
+                    row.attendance_check,
+                    row.employee_name or row.employee,
+                    format_date(row.date),
+                    _(row.attendance_status),
+                    (row.attendance + " " + _(row.attendance_status_marked)) if row.attendance else _("not marked"),
+                )
+            )
+    if absent_without_check:
+        lines.append("<b>" + _("Absent Attendance with no Attendance Check on {0}").format(
+            format_date(mismatches["attendance_date"])) + "</b>")
+        for row in absent_without_check:
+            lines.append(
+                _("{0}: {1}, {2}").format(row.attendance, row.employee_name or row.employee, row.comment or "")
+            )
+
+    sendemail(
+        recipients=[recipient],
+        subject=_("Attendance to review before payroll"),
+        message="<br>".join(lines),
+    )

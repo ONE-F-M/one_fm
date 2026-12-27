@@ -5,7 +5,7 @@ from __future__ import unicode_literals
 from datetime import datetime
 import frappe
 from frappe.model.document import Document
-from frappe.utils import getdate, format_date, format_time
+from frappe.utils import getdate, get_datetime, format_date, format_time
 from frappe.workflow.doctype.workflow_action.workflow_action import apply_workflow
 from frappe import _
 from frappe.desk.form.assign_to import add
@@ -28,6 +28,7 @@ class ShiftPermission(Document):
 	def validate(self):
 		self.check_shift_details_value()
 		self.validate_assigned_shift_date()
+		self.validate_arrival_before_shift_end()
 		self.validate_date()
 		self.validate_record()
 		self.validate_approver()
@@ -117,6 +118,28 @@ class ShiftPermission(Document):
 					self.assigned_shift, format_date(self.date)
 				),
 				exc=ShiftDetailsMissing,
+			)
+
+	# Approving an IN permission writes the arrival onto the Shift Assignment start and creates the check-in at that
+	# time. An arrival after the shift end leaves the start later than the end and the day is marked Absent with no
+	# Attendance Check (HD 1999534). This usually means the employee is rostered on the wrong shift.
+	def validate_arrival_before_shift_end(self):
+		if self.log_type != "IN" or not self.arrival_time or not self.assigned_shift or not self.date:
+			return
+
+		end_datetime = frappe.db.get_value("Shift Assignment", self.assigned_shift, "end_datetime")
+		if not end_datetime:
+			return
+
+		# Same date and time combination the approval uses in update_shift_assignment_checkin
+		arrival = get_datetime(f"{getdate(self.date)} {self.arrival_time}")
+		end_datetime = get_datetime(end_datetime)
+		if arrival >= end_datetime:
+			frappe.throw(
+				_("The arrival time {0} is after this shift ends at {1}. A late arrival permission cannot cover this; please ask the supervisor to correct the roster.").format(
+					format_time(arrival.time()), format_time(end_datetime.time())
+				),
+				title=_("Arrival After Shift End"),
 			)
 
 	# This method validates the permission date and avoid creating permission for previous days

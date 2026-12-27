@@ -653,14 +653,21 @@ def create_employee_schedule_from_request(doc, date):
 def assign_day_off(shift_request):
     current_user = frappe.session.user
     frappe.set_user("Administrator")
-    shift_assignment = frappe.get_list('Shift Assignment',
-                                       {'employee': shift_request.employee, 'start_date': shift_request.from_date, 'roster_type': "Basic"},
+    # Every day of the request, not only from_date: a multi-day Day Off used to leave the later days' assignments active
+    shift_assignment = frappe.get_all('Shift Assignment',
+                                       {'employee': shift_request.employee,
+                                        'start_date': ['between', [shift_request.from_date, shift_request.to_date]],
+                                        'roster_type': "Basic"},
                                        ['name', "start_date"])
+    past_shift_assignments = {}
     if shift_assignment:
         for s in shift_assignment:
-            frappe.db.sql(f"""DELETE from `tabEmployee Checkin` WHERE employee='{shift_request.employee}' AND shift_assignment='{s.name}' AND roster_type='Basic'""")
             if s.start_date >= getdate():
-                frappe.db.sql(f"""DELETE from `tabShift Assignment` WHERE name='{s.name}'""")
+                frappe.db.delete("Employee Checkin", {"employee": shift_request.employee, "shift_assignment": s.name, "roster_type": "Basic"})
+                frappe.db.delete("Shift Assignment", {"name": s.name})
+            else:
+                # Past days keep their assignment and punches; their attendance is handled by mark_past_day_off_attendance
+                past_shift_assignments[getdate(s.start_date)] = s.name
 
     # Fetch employee's project allocation
     employee_project = frappe.db.get_value("Employee", shift_request.employee, "project")
@@ -691,8 +698,71 @@ def assign_day_off(shift_request):
                 schedule.project = employee_project
             schedule.save(ignore_permissions=True)
             start_date += delta
+    mark_past_day_off_attendance(shift_request, past_shift_assignments)
     frappe.set_user(current_user)
     frappe.db.commit()
+
+
+def mark_past_day_off_attendance(shift_request, past_shift_assignments):
+    """Mark Day Off attendance for the days of an Assign Day Off request that have already passed.
+
+    A Shift Assignment for a past day is kept (it may carry history), so without this the daily attendance
+    job finds it with no check-in and marks the day Absent, and the Attendance Check job then skips the
+    employee because the schedule now says Day Off (HD 1999534). An existing Absent is switched to Day Off;
+    a missing Attendance is created as Day Off and linked to the leftover assignment, so the attendance job
+    sees the day as already marked.
+    """
+    current_date = getdate()
+    day = getdate(shift_request.from_date)
+    end_date = getdate(shift_request.to_date)
+    employee = None
+    while day <= end_date and day < current_date:
+        attendance = frappe.db.get_value(
+            "Attendance",
+            {"employee": shift_request.employee, "attendance_date": day, "roster_type": "Basic", "docstatus": ["<", 2]},
+            ["name", "status", "docstatus"],
+            as_dict=True,
+        )
+        comment = _("Day Off from Shift Request {0}").format(shift_request.name)
+        if attendance:
+            if attendance.status == "Absent":
+                frappe.db.set_value("Attendance", attendance.name, {
+                    "status": "Day Off",
+                    "working_hours": 0,
+                    "reference_doctype": "Shift Request",
+                    "reference_docname": shift_request.name,
+                    "comment": comment,
+                })
+        else:
+            if not employee:
+                employee = frappe.db.get_value("Employee", shift_request.employee, ["employee_name", "company", "department"], as_dict=True)
+            attendance = frappe.get_doc({
+                "doctype": "Attendance",
+                "employee": shift_request.employee,
+                "employee_name": employee.employee_name,
+                "company": employee.company,
+                "department": employee.department,
+                "attendance_date": day,
+                "status": "Day Off",
+                "roster_type": "Basic",
+                "working_hours": 0,
+                "shift_assignment": past_shift_assignments.get(day),
+                "reference_doctype": "Shift Request",
+                "reference_docname": shift_request.name,
+                "comment": comment,
+            })
+            try:
+                frappe.db.savepoint("past_day_off_attendance")
+                attendance.insert(ignore_permissions=True)
+                attendance.submit()
+            except Exception:
+                # Never block the Shift Request approval; the daily attendance mismatch email lists the day
+                frappe.db.rollback(save_point="past_day_off_attendance")
+                frappe.log_error(
+                    title=_("Day Off attendance not created for Shift Request {0}").format(shift_request.name),
+                    message=frappe.get_traceback(),
+                )
+        day = add_days(day, 1)
 
 def assign_client_day_off(shift_request):
     shift_assignment = frappe.get_list('Shift Assignment',{'employee': shift_request.employee, 'start_date': shift_request.from_date},['name', "start_date"])

@@ -763,6 +763,9 @@ scheduler_events = {
 		"15 13 * * *":[ # Attendance Check
 			'one_fm.one_fm.doctype.attendance_check.attendance_check.attendance_check_pending_approval_check'
 		],
+		"0 17 * * *": [ # after the 12:45 attendance marking and the 13:15 Attendance Check creation have finished
+			'one_fm.one_fm.doctype.attendance_check.attendance_check.notify_attendance_mismatches'
+		],
         "0 6 * * *": [ # update currency exchange rates daily at 6 am
 			"one_fm.tasks.one_fm.currency_exchange.update_currency_exchange_rates"
 		],
