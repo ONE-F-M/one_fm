@@ -17,7 +17,9 @@ from frappe.tests.utils import FrappeTestCase
 from one_fm.one_fm.doctype.attendance_check.attendance_check import (
 	AttendanceCheck,
 	get_attendance_mismatches,
+	notify_attendance_mismatches,
 )
+from one_fm.overrides.attendance import AttendanceOverride
 from one_fm.overrides.shift_request import mark_past_day_off_attendance
 
 
@@ -139,6 +141,41 @@ class TestAttendanceAbsentCoverage(FrappeTestCase):
 		attendance = self.make_attendance("2024-03-04", status="Present")
 		mark_past_day_off_attendance(self.day_off_request("2024-03-04", "2024-03-04"), {})
 		self.assertEqual(frappe.db.get_value("Attendance", attendance.name, "status"), "Present")
+
+	def test_past_day_off_never_flagged_as_day_off_ot(self):
+		# after_insert copies day_off_ot from the schedule through the linked assignment
+		with patch.object(AttendanceOverride, "set_day_off_ot", lambda self: self.db_set("day_off_ot", 1)):
+			mark_past_day_off_attendance(self.day_off_request("2024-03-05", "2024-03-05"), {})
+		self.assertEqual(frappe.db.get_value("Attendance", {
+			"employee": self.employee, "attendance_date": "2024-03-05", "docstatus": 1,
+		}, "day_off_ot"), 0)
+
+	def test_switched_day_off_clears_day_off_ot(self):
+		attendance = self.make_attendance("2024-03-06")
+		attendance.db_set("day_off_ot", 1)
+		mark_past_day_off_attendance(self.day_off_request("2024-03-06", "2024-03-06"), {})
+		self.assertEqual(frappe.db.get_value("Attendance", attendance.name, "day_off_ot"), 0)
+
+	# Daily email
+	def test_mismatch_email_not_sent_outside_production(self):
+		self.make_attendance("2024-02-07")
+		module = "one_fm.one_fm.doctype.attendance_check.attendance_check."
+		with patch(module + "production_domain", return_value=0), patch(module + "sendemail") as send:
+			notify_attendance_mismatches("2024-02-07")
+		send.assert_not_called()
+
+	def test_mismatch_email_sent_on_production(self):
+		attendance = self.make_attendance("2024-02-08")
+		attendance.db_set("comment", "<script>alert(1)</script>")
+		module = "one_fm.one_fm.doctype.attendance_check.attendance_check."
+		with patch(module + "production_domain", return_value=1), \
+				patch(module + "fetch_attendance_manager_user", return_value="Administrator"), \
+				patch(module + "sendemail") as send:
+			notify_attendance_mismatches("2024-02-08")
+		send.assert_called_once()
+		self.assertEqual(send.call_args.kwargs["recipients"], ["Administrator"])
+		self.assertNotIn("<script>", send.call_args.kwargs["message"])
+		self.assertTrue(send.call_args.kwargs["is_scheduler_email"])
 
 	# Shift Permission arrival after the shift end
 	def shift_permission(self, arrival_time):

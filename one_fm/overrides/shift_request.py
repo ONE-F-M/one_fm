@@ -729,6 +729,7 @@ def mark_past_day_off_attendance(shift_request, past_shift_assignments):
                 frappe.db.set_value("Attendance", attendance.name, {
                     "status": "Day Off",
                     "working_hours": 0,
+                    "day_off_ot": 0,
                     "reference_doctype": "Shift Request",
                     "reference_docname": shift_request.name,
                     "comment": comment,
@@ -755,6 +756,9 @@ def mark_past_day_off_attendance(shift_request, past_shift_assignments):
                 frappe.db.savepoint("past_day_off_attendance")
                 attendance.insert(ignore_permissions=True)
                 attendance.submit()
+                # after_insert copies day_off_ot from the schedule through the linked assignment; a Day Off is never OT
+                if attendance.day_off_ot:
+                    attendance.db_set("day_off_ot", 0)
             except Exception:
                 # Never block the Shift Request approval; the daily attendance mismatch email lists the day
                 frappe.db.rollback(save_point="past_day_off_attendance")

@@ -6,8 +6,8 @@ from frappe.model.document import Document
 from one_fm.processor import sendemail
 import frappe
 from frappe import _
-from frappe.utils import add_days, format_date, getdate, now, today
-from one_fm.utils import fetch_attendance_manager_user
+from frappe.utils import add_days, escape_html, format_date, getdate, now, today
+from one_fm.utils import fetch_attendance_manager_user, production_domain
 
 # Fields copied from the grace-period source Attendance Check (the check linked
 # to the active Attendance Check Action) onto a new Attendance Check while the
@@ -549,6 +549,9 @@ def get_attendance_mismatches(attendance_date=None, lookback_days=30):
 def notify_attendance_mismatches(attendance_date=None):
     """Daily safety net before payroll: email the Attendance Manager every Attendance that
     disagrees with its Attendance Check, or that is Absent with no check at all."""
+    # Same gate as the Attendance Check creation: staging and test sites must not email HR
+    if not production_domain():
+        return
     mismatches = get_attendance_mismatches(attendance_date)
     approved_not_applied = mismatches["approved_not_applied"]
     absent_without_check = mismatches["absent_without_check"]
@@ -566,7 +569,7 @@ def notify_attendance_mismatches(attendance_date=None):
             lines.append(
                 _("{0}: {1} on {2}, check {3}, attendance {4}").format(
                     row.attendance_check,
-                    row.employee_name or row.employee,
+                    escape_html(row.employee_name or row.employee),
                     format_date(row.date),
                     _(row.attendance_status),
                     (row.attendance + " " + _(row.attendance_status_marked)) if row.attendance else _("not marked"),
@@ -577,11 +580,14 @@ def notify_attendance_mismatches(attendance_date=None):
             format_date(mismatches["attendance_date"])) + "</b>")
         for row in absent_without_check:
             lines.append(
-                _("{0}: {1}, {2}").format(row.attendance, row.employee_name or row.employee, row.comment or "")
+                _("{0}: {1}, {2}").format(
+                    row.attendance, escape_html(row.employee_name or row.employee), escape_html(row.comment or "")
+                )
             )
 
     sendemail(
         recipients=[recipient],
         subject=_("Attendance to review before payroll"),
         message="<br>".join(lines),
+        is_scheduler_email=True,
     )
