@@ -9,17 +9,12 @@ def execute(filters=None):
 	return get_columns(), get_data(filters)
 
 def get_data(filters):
-	conditions = " "
+	Bed = frappe.qb.DocType("Bed")
+	query = frappe.qb.from_(Bed).select("*").distinct()
 	if filters.accommodation:
-		conditions += " AND accommodation = '%s'" % (filters.accommodation)
+		query = query.where(Bed.accommodation == filters.accommodation)
 
-	# if filters.nationality:
-	# 	conditions += " AND nationality = '%s'" % (filters.nationality)
-
-	results = frappe.db.sql(f"""
-		SELECT DISTINCT * FROM `tabBed` WHERE 1=1 
-		{conditions}
-	""", as_dict=1)
+	results = query.run(as_dict=True)
 
 	accommodation_dict = {}
 	for row in frappe.db.get_list("Accommodation", fields=['name', 'accommodation']):
@@ -264,7 +259,7 @@ def get_columns():
 				'fieldtype': 'Link',
 				'width': 100,
 				'options': 'Nationality'
-			} for i in frappe.db.sql("SELECT DISTINCT nationality FROM `tabBed`", as_dict=1) if i.nationality
+			} for i in frappe.qb.from_("Bed").select("nationality").distinct().run(as_dict=True) if i.nationality
 		]+[
 			{
 				'fieldname': 'actual',
