@@ -7,6 +7,7 @@ from frappe.model.db_query import DatabaseQuery
 def get_data(rfm=None, rfp=None, por=None,
 	start=0, sort_by='', sort_order='desc'):
 	'''Return data to render the item dashboard'''
+	frappe.has_permission('Purchase Order', 'read', throw=True)
 	filters_rfm = []
 	if rfm:
 		filters_rfm.append(['name', '=', rfm])
@@ -57,15 +58,15 @@ def get_data(rfm=None, rfp=None, por=None,
 				item.update({'po_status': frappe.db.get_value('Purchase Order', exists_po, 'docstatus')})
 				item.update({'po_workflow': frappe.db.get_value('Purchase Order', exists_po, 'workflow_state')})
 				# exists_pr = frappe.db.exists('Purchase Receipt', {'purchase_order': exists_po})
-				query = """
-					select
-						distinct pr.name, pr.docstatus
-					from
-						`tabPurchase Receipt` pr, `tabPurchase Receipt Item` pri
-					where
-						pri.parent=pr.name and pri.purchase_order=%s
-				"""
-				pr_list = frappe.db.sql(query, (exists_po), as_dict=True)
+				Receipt = frappe.qb.DocType('Purchase Receipt')
+				ReceiptItem = frappe.qb.DocType('Purchase Receipt Item')
+				pr_list = (
+					frappe.qb.from_(Receipt)
+					.inner_join(ReceiptItem).on(ReceiptItem.parent == Receipt.name)
+					.select(Receipt.name, Receipt.docstatus)
+					.distinct()
+					.where(ReceiptItem.purchase_order == exists_po)
+				).run(as_dict=True)
 				if pr_list:
 					item.update({'progress': 80})
 					i = 1
@@ -73,15 +74,15 @@ def get_data(rfm=None, rfp=None, por=None,
 						if i == 1:
 							item.update({'pr': pr.name})
 							item.update({'pr_status': pr.docstatus})
-							query = """
-								select
-									distinct pi.name, pi.docstatus
-								from
-									`tabPurchase Invoice` pi, `tabPurchase Invoice Item` pii
-								where
-									pii.parent=pi.name and pii.purchase_receipt=%s
-							"""
-							pi_list = frappe.db.sql(query, (pr.name), as_dict=True)
+							Invoice = frappe.qb.DocType('Purchase Invoice')
+							InvoiceItem = frappe.qb.DocType('Purchase Invoice Item')
+							pi_list = (
+								frappe.qb.from_(Invoice)
+								.inner_join(InvoiceItem).on(InvoiceItem.parent == Invoice.name)
+								.select(Invoice.name, Invoice.docstatus)
+								.distinct()
+								.where(InvoiceItem.purchase_receipt == pr.name)
+							).run(as_dict=True)
 							if pi_list:
 								item.update({'progress': 100})
 								item.update({'progress_bgc': 'blue;'})

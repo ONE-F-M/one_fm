@@ -7,6 +7,8 @@ import frappe, json
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
+from frappe.query_builder.functions import Sum
+from pypika import Case
 from frappe.utils import nowdate, getdate, get_url, get_fullname, today
 from one_fm.data import flt
 from one_fm.processor import sendemail
@@ -235,33 +237,26 @@ class RequestforPurchase(Document):
 
 		rfm_name = self.request_for_material
 
-		delete_condition = ""
+		Row = frappe.qb.DocType("Request for Purchase Quotation Item")
+		Rfp = frappe.qb.DocType("Request for Purchase")
+		stock_qty = (
+			Case()
+			.when(Row.stock_qty.isnotnull() & (Row.stock_qty > 0), Row.stock_qty)
+			.when((Row.uom != Row.stock_uom) & Row.conversion_factor.isnotnull(), Row.qty * Row.conversion_factor)
+			.else_(Row.qty)
+		)
+		query = (
+			frappe.qb.from_(Row)
+			.inner_join(Rfp).on(Row.parent == Rfp.name)
+			.select(Row.request_for_material_item, Sum(stock_qty).as_("total_rfp_qty"))
+			.where(Rfp.request_for_material == rfm_name)
+			.where(Rfp.docstatus != 2)
+			.where(Row.request_for_material_item.isnotnull())
+			.groupby(Row.request_for_material_item)
+		)
 		if delete_event:
-			delete_condition = " AND rfp.name != %(current_rfp)s "
-		
-		rfp_item_totals = frappe.db.sql("""
-			SELECT
-				rfpqi.request_for_material_item,
-				SUM(
-					CASE 
-						WHEN rfpqi.stock_qty IS NOT NULL AND rfpqi.stock_qty > 0 
-						THEN rfpqi.stock_qty
-						WHEN rfpqi.uom != rfpqi.stock_uom AND rfpqi.conversion_factor IS NOT NULL
-						THEN rfpqi.qty * rfpqi.conversion_factor
-						ELSE rfpqi.qty
-					END
-				) as total_rfp_qty
-			FROM
-				`tabRequest for Purchase Quotation Item` AS rfpqi
-			JOIN
-				`tabRequest for Purchase` AS rfp ON rfpqi.parent = rfp.name
-			WHERE
-				rfp.request_for_material = %(rfm_name)s
-				AND rfp.docstatus != 2 """ + delete_condition + """
-				AND rfpqi.request_for_material_item IS NOT NULL
-			GROUP BY
-				rfpqi.request_for_material_item
-		""", {"rfm_name": rfm_name, 'current_rfp': self.name}, as_dict=1)
+			query = query.where(Rfp.name != self.name)
+		rfp_item_totals = query.run(as_dict=True)
 
 		rfp_totals_map = {
 			d.request_for_material_item: d.total_rfp_qty
@@ -623,13 +618,15 @@ def update_rfp_status(rfp_name):
 	total_required_qty = sum(item.qty for item in rfp.items)
 
 	# Calculate the total quantity ordered across all submitted POs
-	ordered_qty = frappe.db.sql("""
-		SELECT SUM(item.qty)
-		FROM `tabPurchase Order Item` item
-		JOIN `tabPurchase Order` po ON item.parent = po.name
-		WHERE po.one_fm_request_for_purchase = %s
-		AND po.docstatus = 1
-	""", rfp_name)[0][0] or 0
+	Item = frappe.qb.DocType("Purchase Order Item")
+	Order = frappe.qb.DocType("Purchase Order")
+	ordered_qty = (
+		frappe.qb.from_(Item)
+		.inner_join(Order).on(Item.parent == Order.name)
+		.select(Sum(Item.qty))
+		.where(Order.one_fm_request_for_purchase == rfp_name)
+		.where(Order.docstatus == 1)
+	).run()[0][0] or 0
 
 	# Determine the new status based on the quantities
 	new_status = None
@@ -843,36 +840,33 @@ def get_rfm_item_uom_data(rfm_item_names):
 	return rfm_items
 
 @frappe.whitelist()
-def get_last_purchase_details(item_codes):
+def get_last_purchase_details(item_codes: str | list):
+	frappe.has_permission("Purchase Order", "read", throw=True)
 	if isinstance(item_codes, str):
 		item_codes = json.loads(item_codes)
-	
+
 	if not item_codes:
 		return {}
-	
+
+	Item = frappe.qb.DocType("Purchase Order Item")
+	Order = frappe.qb.DocType("Purchase Order")
 	last_purchase_details = {}
-	
+
 	for item_code in item_codes:
-		result = frappe.db.sql("""
-			SELECT
-				po.supplier,
-				poi.rate
-			FROM
-				`tabPurchase Order Item` AS poi
-			JOIN
-				`tabPurchase Order` AS po ON poi.parent = po.name
-			WHERE
-				poi.item_code = %s
-				AND po.docstatus = 1
-			ORDER BY
-				po.transaction_date DESC
-			LIMIT 1
-		""", (item_code,), as_dict=True)
-		
+		result = (
+			frappe.qb.from_(Item)
+			.inner_join(Order).on(Item.parent == Order.name)
+			.select(Order.supplier, Item.rate)
+			.where(Item.item_code == item_code)
+			.where(Order.docstatus == 1)
+			.orderby(Order.transaction_date, order=frappe.qb.desc)
+			.limit(1)
+		).run(as_dict=True)
+
 		if result:
 			last_purchase_details[item_code] = {
 				'supplier': result[0].supplier,
 				'rate': result[0].rate
 			}
-	
+
 	return last_purchase_details
