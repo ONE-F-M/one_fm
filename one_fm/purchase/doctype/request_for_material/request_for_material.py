@@ -9,6 +9,7 @@ from erpnext.stock.doctype.item.item import  get_uom_conv_factor
 from collections import defaultdict
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
+from frappe.query_builder.functions import Sum
 from frappe.utils import flt, get_url, get_fullname,cstr
 from frappe import _
 from frappe.utils import nowdate, cstr
@@ -281,37 +282,25 @@ class RequestforMaterial(BuyingController):
         pass
 
     def _get_total_rfp_quantity(self):
-        return frappe.db.sql("""
-            SELECT SUM(qty)
-            FROM `tabRequest for Purchase Item`
-            WHERE parent IN (
-                SELECT name
-                FROM `tabRequest for Purchase`
-                WHERE request_for_material = %s AND docstatus = 1
-            )
-        """, self.name)[0][0] or 0
+        return self._sum_linked_qty("Request for Purchase", "Request for Purchase Item", "request_for_material")
 
     def _get_total_ordered_quantity(self):
-        return frappe.db.sql("""
-            SELECT SUM(qty)
-            FROM `tabPurchase Order Item`
-            WHERE parent IN (
-                SELECT name
-                FROM `tabPurchase Order`
-                WHERE request_for_material = %s AND docstatus = 1
-            )
-        """, self.name)[0][0] or 0
+        return self._sum_linked_qty("Purchase Order", "Purchase Order Item", "request_for_material")
 
     def _get_total_received_quantity(self):
-        return frappe.db.sql("""
-            SELECT SUM(qty)
-            FROM `tabPurchase Receipt Item`
-            WHERE parent IN (
-                SELECT name
-                FROM `tabPurchase Receipt`
-                WHERE custom_request_for_material = %s AND docstatus = 1
-            )
-        """, self.name)[0][0] or 0
+        return self._sum_linked_qty("Purchase Receipt", "Purchase Receipt Item", "custom_request_for_material")
+
+
+    def _sum_linked_qty(self, doctype: str, child_doctype: str, link_field: str) -> float:
+        Parent = frappe.qb.DocType(doctype)
+        Child = frappe.qb.DocType(child_doctype)
+        linked = (
+            frappe.qb.from_(Parent)
+            .select(Parent.name)
+            .where(Parent[link_field] == self.name)
+            .where(Parent.docstatus == 1)
+        )
+        return frappe.qb.from_(Child).select(Sum(Child.qty)).where(Child.parent.isin(linked)).run()[0][0] or 0
 
     def update_purchase_rfm_status(self):
         if self.purpose != "Purchase":
@@ -357,20 +346,18 @@ class RequestforMaterial(BuyingController):
             the purchase_rfm_quantity  field """
             
 
-            purchased_qty = frappe.db.sql("""
-                    SELECT 
-                        SUM(rfmi.stock_qty)
-                    FROM 
-                        `tabRequest for Material Item` AS rfmi
-                    JOIN 
-                        `tabRequest for Material` AS rfm ON rfmi.parent = rfm.name
-                    WHERE 
-                        rfm.issue_transfer_rfm = %s 
-                        AND rfm.purpose = 'Purchase' 
-                        AND rfm.docstatus = 1
-                        AND rfm.workflow_state != 'Rejected'
-                        AND rfmi.item_code = %s
-                """, (self.issue_transfer_rfm, item.item_code))[0][0] or 0
+            Row = frappe.qb.DocType("Request for Material Item")
+            Rfm = frappe.qb.DocType("Request for Material")
+            purchased_qty = (
+                frappe.qb.from_(Row)
+                .inner_join(Rfm).on(Row.parent == Rfm.name)
+                .select(Sum(Row.stock_qty))
+                .where(Rfm.issue_transfer_rfm == self.issue_transfer_rfm)
+                .where(Rfm.purpose == "Purchase")
+                .where(Rfm.docstatus == 1)
+                .where(Rfm.workflow_state != "Rejected")
+                .where(Row.item_code == item.item_code)
+            ).run()[0][0] or 0
             purchase_dict[item.item_code] = purchased_qty
         rfm_doc = frappe.get_doc('Request for Material', self.issue_transfer_rfm)
         for one in rfm_doc.items:
@@ -390,10 +377,15 @@ class RequestforMaterial(BuyingController):
         for d in self.get("items"):
             if d.name in mr_items:
                 if self.type in ("Individual", "Project", "Project Mobilization","Stock","Onboarding"):
-                    d.purchased_qty =  flt(frappe.db.sql("""select sum(qty)
-                        from `tabPurchase Order Item` where material_request = %s
-                        and material_request_item = %s and docstatus = 1""",
-                        (self.name, d.name))[0][0])
+                    Order = frappe.qb.DocType("Purchase Order Item")
+                    d.purchased_qty = flt(
+                        frappe.qb.from_(Order)
+                        .select(Sum(Order.qty))
+                        .where(Order.material_request == self.name)
+                        .where(Order.material_request_item == d.name)
+                        .where(Order.docstatus == 1)
+                        .run()[0][0]
+                    )
                     d.ordered_qty = d.ordered_qty + d.purchased_qty
 
                 frappe.db.set_value(d.doctype, d.name, "purchased_qty", d.purchased_qty)
