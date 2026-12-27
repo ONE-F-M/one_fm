@@ -27,8 +27,8 @@ from one_fm.tests.test_api_lookup_security import QUOTE, _seed, _user
 VIEWER = "report-viewer@example.com"
 OUTSIDER = "report-outsider@example.com"
 
-# both fail on import, so neither can run
-UNRUNNABLE = {"issue_type.py", "item_reservation_stock_balance.py"}
+# fails on import, so it cannot run
+UNRUNNABLE = {"issue_type.py"}
 
 HELPERS = [
 	payroll_report.get_attendance_years,
