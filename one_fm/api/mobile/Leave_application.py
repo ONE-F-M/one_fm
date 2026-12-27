@@ -165,7 +165,7 @@ def create_new_leave_application(employee_id,from_date,to_date,leave_type,reason
             return response("Resource Not Found", 404, None, "No employee found with {employee_id}".format(employee_id=employee_id))
 
         employee_doc = frappe.get_doc("Employee", employee)
-        leave_approver = fetch_leave_approver(employee)
+        leave_approver = _get_leave_approver(employee)
 
         if not leave_approver:
             return response("Resource Not Found", 404, None, "No leave approver found for {employee}.".format(employee=employee_id))
@@ -250,6 +250,10 @@ def fetch_leave_approver(employee: str):
     if not has_employee_access(employee):
         frappe.throw(_("You can only do this for your own account."), frappe.PermissionError)
 
+    return _get_leave_approver(employee)
+
+
+def _get_leave_approver(employee: str):
     approver = frappe.db.get_value('Employee', employee, 'leave_approver')
     if not approver:
         department = frappe.db.get_value('Employee', employee, 'department')
