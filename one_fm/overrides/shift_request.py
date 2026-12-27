@@ -708,7 +708,7 @@ def mark_past_day_off_attendance(shift_request, past_shift_assignments):
 
     A Shift Assignment for a past day is kept (it may carry history), so without this the hourly attendance
     job finds it with no check-in and marks the day Absent, and the Attendance Check job then skips the
-    employee because the schedule now says Day Off (HD 1999534).
+    employee because the schedule now says Day Off, so nobody reviews it.
 
     For each past day:
     - left alone when payroll for the day is already submitted, or when an Attendance Check exists for it
