@@ -239,6 +239,15 @@ class TestApiLookupSecurity(FrappeTestCase):
 			self.assertEqual(_call(v2_dashboard.get_employee_shift, self.employee).status_code, 403)
 			self.assertRaises(frappe.PermissionError, desk_dashboard.get_employee_shift, self.employee)
 
+	def test_search_page_links_escape_the_search_text(self):
+		payload = '"><script>alert(1)</script>'
+		html = frappe.render_template(
+			"one_fm/www/knowledge_base/search/index.html",
+			{"categories": {}, "search_data": frappe._dict(results=[], prev=1, next=3, q=payload)},
+		)
+		self.assertNotIn(payload, html)
+		self.assertEqual(html.count("q=%22%3E%3Cscript%3Ealert%281%29%3C/script%3E&page="), 2)
+
 	def test_own_employee_without_hr_role_is_allowed(self):
 		with self.set_user(OUTSIDER):
 			self.assertIsNone(mobile_leave.fetch_leave_approver(self.other))
