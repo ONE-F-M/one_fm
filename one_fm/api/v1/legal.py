@@ -347,6 +347,11 @@ def get_shift_employee_list(shift: str = None, penalty_occurrence_time: str = No
     frappe.has_permission("Penalty Issuance", "create", throw=True)
 
     try:
+        start_date = getdate(penalty_occurrence_time)
+    except frappe.ValidationError:
+        return response("Bad Request", 400, None, "penalty_ocurrence_time must be a date.")
+
+    try:
         Assignment = frappe.qb.DocType("Shift Assignment")
         Employee = frappe.qb.DocType("Employee")
         result = (
@@ -354,7 +359,7 @@ def get_shift_employee_list(shift: str = None, penalty_occurrence_time: str = No
             .inner_join(Employee).on(Assignment.employee == Employee.name)
             .select(Assignment.employee.as_("name"), Assignment.employee_name, Employee.designation)
             .where(Assignment.shift == shift)
-            .where(Assignment.start_date == getdate(penalty_occurrence_time))
+            .where(Assignment.start_date == start_date)
         ).run(as_dict=True)
         return response("Success", 200, result)
     except Exception as error:

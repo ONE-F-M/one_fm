@@ -239,6 +239,49 @@ class TestApiLookupSecurity(FrappeTestCase):
 			self.assertEqual(_call(v2_dashboard.get_employee_shift, self.employee).status_code, 403)
 			self.assertRaises(frappe.PermissionError, desk_dashboard.get_employee_shift, self.employee)
 
+	def test_own_employee_without_hr_role_is_allowed(self):
+		with self.set_user(OUTSIDER):
+			self.assertIsNone(mobile_leave.fetch_leave_approver(self.other))
+			self.assertNotEqual(_call(v1_dashboard.get_employee_shift, self.other).status_code, 403)
+
+	def test_leave_filed_for_another_employee_finds_the_approver(self):
+		with (
+			patch.object(mobile_leave, "check_if_backdate_allowed", return_value=True),
+			patch.object(mobile_leave, "proof_document_required_for_leave_type", return_value=False),
+			patch.object(mobile_leave, "new_leave_application", return_value={}) as create,
+			self.set_user(OUTSIDER),
+		):
+			_call(
+				mobile_leave.create_new_leave_application,
+				"LKP-1",
+				today(),
+				today(),
+				"Annual Leave",
+				"trip",
+			)
+		self.assertEqual(create.call_args.args[6], ISSUER)
+
+	def test_bad_penalty_date_is_a_bad_request(self):
+		with self.set_user(ISSUER):
+			response = _call(v1_legal.get_shift_employee_list, self.active_shift, "abc")
+		self.assertEqual(response.status_code, 400, response)
+
+	def test_uniform_items_are_issued_ones_newest_first(self):
+		for name, kind, days in (("Old", "Issue", -30), ("New", "Issue", -1), ("Back", "Return", 0)):
+			uniform = _seed(
+				"Employee Uniform",
+				name,
+				employee=self.other,
+				type=kind,
+				docstatus=1,
+				issued_on=add_days(today(), days),
+			)
+			_seed("Employee Uniform Item", f"{name} Row", parent=uniform, item=f"{PREFIX} {name}")
+		self.assertEqual(
+			[row["item_code"] for row in uniform_request._issued_uniform_items(self.other)],
+			[f"{PREFIX} New", f"{PREFIX} Old"],
+		)
+
 	def test_leave_approver(self):
 		with self.set_user(ISSUER):
 			self.assertEqual(mobile_leave.fetch_leave_approver(self.employee), ISSUER)
