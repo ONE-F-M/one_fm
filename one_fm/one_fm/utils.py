@@ -286,10 +286,6 @@ def manage_attendance_on_holiday(doc, method):
         if method is "on_cancel", then cancel the compensatory leave request and additional salary, that is created for the attendance
     '''
 
-    # A Day Off marked from an approved Shift Request is not work on a holiday (the scheduled Day Off marking skips this hook too)
-    if doc.flags.get("skip_holiday_attendance"):
-        return
-
     # Get holiday list of dicts with `holiday_date` and `description`
     holidays = get_holidays_for_employee(doc.employee, doc.attendance_date, doc.attendance_date, only_non_weekly=True)
 
