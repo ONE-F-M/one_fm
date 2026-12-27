@@ -12,8 +12,13 @@ from one_fm.accommodation.report.accommodation_nationalities import (
 	accommodation_nationalities as nationalities_report,
 )
 from one_fm.one_fm.report.employee_indemnity_summary import employee_indemnity_summary as indemnity_report
+from one_fm.hiring.report.erf_report.erf_report import get_joined_count
+from one_fm.one_fm.report.operations_monthly_attendance_sheet import (
+	operations_monthly_attendance_sheet as monthly_sheet,
+)
 from one_fm.one_fm.report.payroll_report import payroll_report
 from one_fm.one_fm.report.post_attendance_sheet import post_attendance_sheet
+from one_fm.one_fm.report.proof_of_work import proof_of_work
 from one_fm.one_fm.report.roster_employee import roster_employee
 from one_fm.one_fm.report.roster_post import roster_post
 from one_fm.patches.v15_0 import remove_employee_role_from_reports as patch_roles
@@ -27,6 +32,8 @@ UNRUNNABLE = {"issue_type.py", "item_reservation_stock_balance.py"}
 
 HELPERS = [
 	payroll_report.get_attendance_years,
+	proof_of_work.get_attendance_years,
+	monthly_sheet.get_attendance_years,
 	post_attendance_sheet.get_attendance_years,
 	roster_post.get_years,
 	roster_post.get_operations_roles_not_filled,
@@ -112,3 +119,7 @@ class TestReportQueries(FrappeTestCase):
 			"name ASC, (select 1)",
 			"Any Company",
 		)
+
+	def test_erf_without_a_code_has_nobody_joined(self):
+		self.assertEqual(get_joined_count(None), 0)
+		self.assertEqual(get_joined_count(""), 0)
