@@ -102,27 +102,13 @@ class OperationsShift(Document):
 
 	def update_post_status(self):
 		if frappe.db.exists("Operations Post", {'site_shift':self.name}):
-			frappe.db.sql(f"""
-				UPDATE `tabOperations Post` set status="{self.status}"
-				WHERE site_shift="{self.name}";
-			""")
+			frappe.db.set_value("Operations Post", {"site_shift": self.name}, "status", self.status, update_modified=False)
 		if frappe.db.exists("Operations Role", {'shift':self.name}):
-			frappe.db.sql(f"""
-				UPDATE `tabOperations Role` set status="{self.status}"
-				WHERE shift="{self.name}";
-			""")
+			frappe.db.set_value("Operations Role", {"shift": self.name}, "status", self.status, update_modified=False)
 
 	def validate_operations_shift_link_to_employees(self):
 		if self.status != 'Active' and self.shift_type:
-			query = """
-				select
-					name, employee_name
-				from
-					`tabEmployee`
-				where
-					status = 'Active' and shift = '{0}'
-			"""
-			employees = frappe.db.sql(query.format(self.name), as_dict=True)
+			employees = frappe.get_all("Employee", filters={"status": "Active", "shift": self.name}, fields=["name", "employee_name"])
 			if employees and len(employees) > 0:
 				msg = "The shift `{0}` is linked with {1} employee(s):<br/>".format(self.name, len(employees))
 				for employee in employees:
@@ -267,29 +253,23 @@ def get_shift_supervisor(shift, date=False):
 	return None
 
 def get_supervisor_operations_shifts(supervisor=None, project=None, site=None):
-	query = """
-		select
-			distinct shift.name
-		from
-			`tabOperations Shift Supervisor` supervisor,
-			`tabOperations Shift` shift
-		where
-			supervisor.parenttype='Operations Shift'
-			and
-			supervisor.parent=shift.name
-			and
-			status='Active'
-	"""
+	Supervisor = frappe.qb.DocType("Operations Shift Supervisor")
+	Shift = frappe.qb.DocType("Operations Shift")
+	query = (
+		frappe.qb.from_(Supervisor)
+		.join(Shift).on(Supervisor.parent == Shift.name)
+		.select(Shift.name)
+		.distinct()
+		.where((Supervisor.parenttype == "Operations Shift") & (Shift.status == "Active"))
+	)
 	if supervisor:
-		query += " and supervisor.supervisor='{0}'".format(supervisor)
+		query = query.where(Supervisor.supervisor == supervisor)
 	if project:
-		query += " and shift.project='{0}'".format(project)
+		query = query.where(Shift.project == project)
 	if site:
-		query += " and shift.site='{0}'".format(site)
+		query = query.where(Shift.site == site)
 
-	shifts = frappe.db.sql(query, as_dict=True)
-
-	return [shift.name for shift in shifts]
+	return query.run(pluck=True)
 
 def update_employee_schedule_shift_type(operations_shift):
 	"""Re-stamp every future Employee Schedule of this post with the hours its date resolves to.

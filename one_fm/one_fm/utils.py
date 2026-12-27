@@ -527,22 +527,15 @@ def has_linked_schedules(field,value):
     return True if bool(employee_schedules) else False
 
 
-@frappe.whitelist()
-def delete_linked_schedules(field,value):
-    """
-        Delete all  future schedules linked to the site
-    
-    """
+@frappe.whitelist(methods=["POST"])
+def delete_linked_schedules(field: str, value: str):
+    """Delete the future schedules of an Operations Site or Operations Shift the user may edit."""
     if field not in ['Operations Site','Operations Shift']:
         return False
+    frappe.has_permission(field, "write", value, throw=True)
     doctype_field_dict = {
         'Operations Site':'site',
         'Operations Shift':'shift'
     }
     doctype_field = doctype_field_dict.get(field)
-    if not doctype_field:
-        return False
-    query = f" DELETE FROM `tabEmployee Schedule`  WHERE {doctype_field} = '{value}' AND date > '{nowdate()}' "
-   
-    frappe.db.sql(query)
-    frappe.db.commit()
+    frappe.db.delete("Employee Schedule", {doctype_field: value, "date": [">", nowdate()]})

@@ -1,86 +1,51 @@
 import frappe
-import json
 from bs4 import BeautifulSoup
-from frappe.utils import get_date_str, getdate, today, month_diff, add_months
+from frappe.utils import cint, cstr, get_date_str, getdate, today, month_diff, add_months
 
 @frappe.whitelist()
 def get_profile():
     return frappe.get_doc("User", frappe.session.user)
 
 
-def generate_cond(dict_):
-    cond = ""
-    for each in dict_:
-        if dict_.get(each):
-            if each == 'date':
-                dateformat = get_date_str(dict_.get(each))
-                cond += f" AND {each} = '{dateformat}' "
-            elif each == 'name':
-                cond += f" AND {each} LIKE '%{dict_.get(each)}%' "
-            else:
-                cond += f" AND {each} = '{dict_.get(each)}' "
-    return cond
+TODO_FILTER_FIELDS = ("name", "date", "reference_type", "priority", "assigned_by", "allocated_to")
+
+
+def get_todo_filters(values):
+    """Turn the filters chosen on the page into list filters."""
+    filters = []
+    for field in TODO_FILTER_FIELDS:
+        value = values.get(field)
+        if not value:
+            continue
+        if field == "name":
+            filters.append([field, "like", f"%{value}%"])
+        else:
+            filters.append([field, "=", get_date_str(value) if field == "date" else cstr(value)])
+    return filters
 
 
 @frappe.whitelist()
-def get_defaults(args=None, has_todo_filter=0, has_assigned_filter=0):
-    if args:
-        args = json.loads(args)
+def get_defaults(args: str | list | None = None, has_todo_filter: str | int = 0, has_assigned_filter: str | int = 0):
+    todo_values, assigned_values = frappe.parse_json(args) if args else ({}, {})
+    todo_filters = get_todo_filters(todo_values) if cint(has_todo_filter) else []
+    assigned_filters = get_todo_filters(assigned_values) if cint(has_assigned_filter) else []
 
-        mytodo_cond = generate_cond(args[0]) if int(has_todo_filter) else ""
-        myassigned_cond = generate_cond(args[1]) if int(has_assigned_filter) else ""
+    user = frappe.session.user
+    mine = [["allocated_to", "=", user], ["status", "=", "Open"]]
+    assigned = [["assigned_by", "=", user], ["status", "=", "Open"], ["allocated_to", "!=", user]]
+    ToDo = frappe.qb.DocType("ToDo")
 
     data = frappe._dict({})
     data.reset_filters  = 0
 
-    data.all_todos = frappe.db.sql(f"""
-                        SELECT * from `tabToDo`
-                        where allocated_to = '{frappe.session.user}'
-                        OR assigned_by ='{frappe.session.user}'
-                        AND status = "Open"
-                        """,as_dict=1)
-    data.my_todo_filters = frappe.db.sql(f"""
-								SELECT  DISTINCT reference_type,  priority, assigned_by from `tabToDo`
-								where allocated_to = '{frappe.session.user}'
-								AND status = "Open"  
-								""",as_dict=1)
-
-    data.assigned_todo_filters = frappe.db.sql(f"""
-									SELECT DISTINCT reference_type, priority, allocated_to from `tabToDo`
-									where assigned_by = '{frappe.session.user}'
-									AND status = "Open"
-									AND allocated_to !='{frappe.session.user} '
-									""",as_dict=1)
-
-    if bool(int(has_todo_filter)):
-        data.my_todos = frappe.db.sql(f"""
-                        SELECT * from `tabToDo`
-                        where allocated_to = '{frappe.session.user}'
-                        AND status = "Open"
-                        {mytodo_cond} ORDER BY date
-                        """,as_dict=1)
-    else:
-        data.my_todos = frappe.db.sql(f"""
-                        SELECT * from `tabToDo`
-                        where allocated_to = '{frappe.session.user}'
-                        AND status = "Open" ORDER BY date
-                        """, as_dict=1)
-
-    if bool(int(has_assigned_filter)):
-        data.assigned_todos = frappe.db.sql(f"""
-                        SELECT * from `tabToDo`
-                        where assigned_by ='{frappe.session.user}'
-                        AND status = "Open"
-                        AND allocated_to != '{frappe.session.user}'
-                        {myassigned_cond} ORDER BY date
-                        """,as_dict=1)
-    else:
-        data.assigned_todos = frappe.db.sql(f"""
-                        SELECT * from `tabToDo`
-                        where assigned_by = '{frappe.session.user}'
-                        AND status = "Open"
-                        AND allocated_to != '{frappe.session.user}' ORDER BY date
-                        """,as_dict=1)
+    data.all_todos = (
+        frappe.qb.from_(ToDo).select("*")
+        .where((ToDo.allocated_to == user) | ((ToDo.assigned_by == user) & (ToDo.status == "Open")))
+    ).run(as_dict=True)
+    data.my_todo_filters = frappe.get_all("ToDo", filters=mine, fields=["reference_type", "priority", "assigned_by"], distinct=True, order_by="")
+    data.assigned_todo_filters = frappe.get_all("ToDo", filters=assigned, fields=["reference_type", "priority", "allocated_to"], distinct=True, order_by="")
+    data.my_todos = frappe.get_all("ToDo", filters=mine + todo_filters, fields=["*"], order_by="date asc")
+    data.assigned_todos = frappe.get_all("ToDo", filters=assigned + assigned_filters, fields=["*"], order_by="date asc")
 
     data.scrum_projects = get_to_do_linked_projects("SCRUM")
     data.personal_projects = get_to_do_linked_projects("Personal")
@@ -98,14 +63,14 @@ def get_defaults(args=None, has_todo_filter=0, has_assigned_filter=0):
     for one in data.assigned_todos:
         one.description= BeautifulSoup(one.description, "lxml").text
     data.filter_references = get_reference_and_users()
-    if not any([bool(mytodo_cond),bool(myassigned_cond)]):
+    if not todo_filters and not assigned_filters:
         data.reset_filters = 1
 
     data.okr_year = get_fiscal_year()
     return data
 
 @frappe.whitelist()
-def get_okr_details(okr_year, okr_quarter):
+def get_okr_details(okr_year: str | None = None, okr_quarter: str | None = None):
 	data = frappe._dict({})
 	data.company_objective = get_company_objective(okr_year=okr_year)
 	data.company_objective_quarter = get_company_objective('Quarterly', okr_year, okr_quarter)
@@ -124,26 +89,21 @@ def get_fiscal_year():
 	'''
 	return frappe.db.sql(query, as_dict=True)
 
-def get_company_objective(okr_for='Yearly', okr_year=False, okr_quarter=False):
-	query = '''
-		select
-			name, okr_title, employee, description, year, quarter, okr_for, start_date, end_date
-		from
-			`tabObjective Key Result`
-		where
-			company_objective = 1
-			and
-			okr_for = '{0}'
-	'''.format(okr_for)
-
-	if okr_year:
-		query += " and year = '{0}'".format(okr_year)
-		if okr_quarter:
-			query += " and quarter = '{0}'".format(okr_quarter)
+def get_objectives(filters, year=None, quarter=None):
+	"""Return the objectives of a year and quarter, or those running today when no year is given."""
+	if year:
+		filters["year"] = cstr(year)
+		if quarter:
+			filters["quarter"] = cstr(quarter)
 	else:
-		query += " and '{0}' between start_date and end_date".format(getdate(today()))
+		filters.update({"start_date": ["<=", today()], "end_date": [">=", today()]})
+	return frappe.get_all("Objective Key Result", filters=filters, fields=[
+		"name", "okr_title", "employee", "description", "year", "quarter", "okr_for", "start_date", "end_date"
+	])
 
-	results = frappe.db.sql(query, as_dict=True)
+
+def get_company_objective(okr_for='Yearly', okr_year=False, okr_quarter=False):
+	results = get_objectives({"company_objective": 1, "okr_for": okr_for}, okr_year, okr_quarter)
 	if results:
 		if okr_year or okr_for == 'Yearly':
 			return results[0]
@@ -185,32 +145,15 @@ def get_company_goal():
 def get_my_objective(year=False, quarter=False):
 	employee = frappe.db.get_value('Employee', {'user_id': frappe.session.user})
 	if employee:
-		query = '''
-			select
-				name, okr_title, employee, description, year, quarter, okr_for, start_date, end_date
-			from
-				`tabObjective Key Result`
-			where
-				employee = '{0}'
-				and
-				okr_for = "Quarterly"
-		'''.format(employee)
-		if year:
-			query += " and year = '{0}'".format(year)
+		results = get_objectives({"employee": employee, "okr_for": "Quarterly"}, year, quarter)
+		if results and year:
+			return results[0]
+		if results:
+			quarter = get_the_quarter(results[0].start_date, results[0].end_date)
 			if quarter:
-				query += " and quarter = '{0}'".format(quarter)
-			results = frappe.db.sql(query, as_dict=True)
-			if results:
-				return results[0]
-		else:
-			query += " and '{0}' between start_date and end_date".format(getdate(today()))
-			results = frappe.db.sql(query, as_dict=True)
-			if results:
-				quarter = get_the_quarter(results[0].start_date, results[0].end_date)
-				if quarter:
-					for result in results:
-						if result.quarter == quarter:
-							return result
+				for result in results:
+					if result.quarter == quarter:
+						return result
 
 		return False
 
@@ -222,10 +165,10 @@ def get_to_do_linked_routine_task():
 			`tabTask` ta, `tabToDo` t
 		where
 			t.reference_type = "Task" and t.reference_name = ta.name and ta.is_routine_task = 1
-			and t.allocated_to = '{0}'
+			and t.allocated_to = %s
 	'''
 
-	return frappe.db.sql(query.format(frappe.session.user), as_dict=True)
+	return frappe.db.sql(query, (frappe.session.user,), as_dict=True)
 
 def get_to_do_linked_projects(type):
     query = '''
@@ -234,11 +177,11 @@ def get_to_do_linked_projects(type):
         from
             `tabProject` p, `tabToDo` t
         where
-            t.reference_type = "Project" and t.reference_name = p.name and p.type = '{0}'
-            and t.allocated_to = '{1}'
+            t.reference_type = "Project" and t.reference_name = p.name and p.type = %s
+            and t.allocated_to = %s
     '''
 
-    return frappe.db.sql(query.format(type, frappe.session.user), as_dict=True)
+    return frappe.db.sql(query, (type, frappe.session.user), as_dict=True)
 
 def get_reference_and_users():
     """
