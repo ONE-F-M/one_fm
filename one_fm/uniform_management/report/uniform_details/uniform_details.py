@@ -48,15 +48,7 @@ def execute(filters=None):
 		if (re_order_level or re_order_qty) and re_order_level > bin.projected_qty:
 			shortage_qty = re_order_level - flt(bin.projected_qty)
 		distributed = 0
-		query = """
-			select
-				ui.quantity, ui.returned
-			from
-				`tabEmployee Uniform Item` ui, `tabEmployee Uniform` u
-			where
-				ui.parent=u.name and u.docstatus=1 and u.type='Issue' and ui.quantity > ui.returned and item = '{0}'
-		"""
-		distribution_list = frappe.db.sql(query.format(item.name), as_dict=True)
+		distribution_list = get_distributions(item.name)
 		for distribution in distribution_list:
 			distributed += distribution.quantity - distribution.returned
 		data.append([item.name, item.description, item.item_group,
@@ -80,24 +72,47 @@ def get_columns():
 		{"label": _("Used Uniform"), "fieldname": "planned_qty", "fieldtype": "Float", "width": 110, "convertible": "qty"}
 	]
 
-def get_bin_list(filters):
-	conditions = []
+def get_distributions(item_code):
+	Item = frappe.qb.DocType("Employee Uniform Item")
+	Uniform = frappe.qb.DocType("Employee Uniform")
+	return (
+		frappe.qb.from_(Item)
+		.inner_join(Uniform).on(Item.parent == Uniform.name)
+		.select(Item.quantity, Item.returned)
+		.where(Uniform.docstatus == 1)
+		.where(Uniform.type == "Issue")
+		.where(Item.quantity > Item.returned)
+		.where(Item.item == item_code)
+	).run(as_dict=True)
 
+def get_bin_list(filters):
+	Bin = frappe.qb.DocType("Bin")
+	query = (
+		frappe.qb.from_(Bin)
+		.select(
+			Bin.item_code, Bin.warehouse, Bin.actual_qty, Bin.planned_qty, Bin.indented_qty, Bin.ordered_qty,
+			Bin.reserved_qty, Bin.reserved_qty_for_production, Bin.reserved_qty_for_sub_contract, Bin.projected_qty,
+		)
+		.orderby(Bin.item_code)
+		.orderby(Bin.warehouse)
+	)
 	if filters.item_code:
-		conditions.append("item_code = '%s' "%filters.item_code)
+		query = query.where(Bin.item_code == filters.item_code)
 
 	if filters.warehouse:
 		warehouse_details = frappe.db.get_value("Warehouse", filters.warehouse, ["lft", "rgt"], as_dict=1)
 
 		if warehouse_details:
-			conditions.append(" exists (select name from `tabWarehouse` wh \
-				where wh.lft >= %s and wh.rgt <= %s and bin.warehouse = wh.name)"%(warehouse_details.lft,
-				warehouse_details.rgt))
+			Warehouse = frappe.qb.DocType("Warehouse")
+			within = (
+				frappe.qb.from_(Warehouse)
+				.select(Warehouse.name)
+				.where(Warehouse.lft >= warehouse_details.lft)
+				.where(Warehouse.rgt <= warehouse_details.rgt)
+			)
+			query = query.where(Bin.warehouse.isin(within))
 
-	bin_list = frappe.db.sql("""select item_code, warehouse, actual_qty, planned_qty, indented_qty,
-		ordered_qty, reserved_qty, reserved_qty_for_production, reserved_qty_for_sub_contract, projected_qty
-		from tabBin bin {conditions} order by item_code, warehouse
-		""".format(conditions=" where " + " and ".join(conditions) if conditions else ""), as_dict=1)
+	bin_list = query.run(as_dict=True)
 
 	used_warehouse_bin_list = get_used_uniform_qty()
 	for bin in bin_list:
@@ -114,33 +129,34 @@ def get_used_uniform_qty(item_code=None):
 def get_item_map(item_code, include_uom):
 	"""Optimization: get only the item doc and re_order_levels table"""
 
-	condition = ""
-	if item_code:
-		condition = 'and item_code = {0}'.format(frappe.db.escape(item_code, percent=False))
-
-	cf_field = cf_join = ""
+	Item = frappe.qb.DocType("Item")
+	Bin = frappe.qb.DocType("Bin")
+	query = (
+		frappe.qb.from_(Item)
+		.select(Item.name, Item.item_name, Item.description, Item.item_group, Item.brand, Item.stock_uom)
+		.where(Item.is_stock_item == 1)
+		.where(Item.disabled == 0)
+		.where((Item.end_of_life > today()) | Item.end_of_life.isnull() | (Item.end_of_life == "0000-00-00"))
+		.where(Item.name.isin(frappe.qb.from_(Bin).select(Bin.item_code)))
+	)
 	if include_uom:
-		cf_field = ", ucd.conversion_factor"
-		cf_join = "left join `tabUOM Conversion Detail` ucd on ucd.parent=item.name and ucd.uom=%(include_uom)s"
-
-	items = frappe.db.sql("""
-		select item.name, item.item_name, item.description, item.item_group, item.brand, item.stock_uom{cf_field}
-		from `tabItem` item
-		{cf_join}
-		where item.is_stock_item = 1
-		and item.disabled=0
-		{condition}
-		and (item.end_of_life > %(today)s or item.end_of_life is null or item.end_of_life='0000-00-00')
-		and exists (select name from `tabBin` bin where bin.item_code=item.name)"""\
-		.format(cf_field=cf_field, cf_join=cf_join, condition=condition),
-		{"today": today(), "include_uom": include_uom}, as_dict=True)
-
-	condition = ""
+		Conversion = frappe.qb.DocType("UOM Conversion Detail")
+		query = (
+			query.left_join(Conversion)
+			.on((Conversion.parent == Item.name) & (Conversion.uom == include_uom))
+			.select(Conversion.conversion_factor)
+		)
 	if item_code:
-		condition = 'where parent={0}'.format(frappe.db.escape(item_code, percent=False))
+		query = query.where(Item.item_code == item_code)
+	items = query.run(as_dict=True)
+
+	Reorder = frappe.qb.DocType("Item Reorder")
+	reorder_query = frappe.qb.from_(Reorder).select("*")
+	if item_code:
+		reorder_query = reorder_query.where(Reorder.parent == item_code)
 
 	reorder_levels = frappe._dict()
-	for ir in frappe.db.sql("""select * from `tabItem Reorder` {condition}""".format(condition=condition), as_dict=1):
+	for ir in reorder_query.run(as_dict=True):
 		if ir.parent not in reorder_levels:
 			reorder_levels[ir.parent] = []
 

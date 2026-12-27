@@ -32,35 +32,28 @@ def get_columns(filters):
         ]
 
 
-def get_conditions(filters):
-    conditions = ""
-
-    doc_status = {"Pending": 0, "Submitted": 1, "Rejected": 2}
-
-    if filters.get("docstatus"):
-        conditions += " and docstatus = {0}".format(doc_status[filters.get("docstatus")])
-
-    if filters.get("requested_by"):
-        conditions += " and requested_by = '{0}' ".format(filters.get("requested_by"))
-
-    if filters.get("supplier"):
-        conditions += " and supplier = '{0}' ".format(filters.get("supplier"))
-
-    if filters.get("project"):
-        conditions += " and code = '{0}' ".format(filters.get("project"))
-
-    if filters.get("from_date"):
-        conditions += " and delivery_date>='{0}' ".format(filters.get("from_date"))
-    if filters.get("to_date"):
-        conditions += " and delivery_date<='{0}' ".format(filters.get("to_date"))
-
-    return conditions
 
 
 def get_data(filters):
-    conditions = get_conditions(filters)
     data=[]
-    li_list=frappe.db.sql("""select name, purchase_request, requested_by, requester_name, supplier, supplier_name, place_of_delivery, delivery_date, code, docstatus, workflow_state from `tabSupplier Purchase Order` where 1=1 {0} """.format(conditions),as_dict=1)
+    Record = frappe.qb.DocType("Supplier Purchase Order")
+    query = frappe.qb.from_(Record).select(
+        Record.name, Record.purchase_request, Record.requested_by, Record.requester_name, Record.supplier, Record.supplier_name, Record.place_of_delivery, Record.delivery_date, Record.code, Record.docstatus, Record.workflow_state
+    )
+    doc_status = {"Pending": 0, "Submitted": 1, "Rejected": 2}
+    if filters.get("docstatus"):
+        query = query.where(Record.docstatus == doc_status[filters.get("docstatus")])
+    if filters.get("requested_by"):
+        query = query.where(Record.requested_by == filters.get("requested_by"))
+    if filters.get("supplier"):
+        query = query.where(Record.supplier == filters.get("supplier"))
+    if filters.get("project"):
+        query = query.where(Record.code == filters.get("project"))
+    if filters.get("from_date"):
+        query = query.where(Record.delivery_date >= filters.get("from_date"))
+    if filters.get("to_date"):
+        query = query.where(Record.delivery_date <= filters.get("to_date"))
+    li_list = query.run(as_dict=True)
     pending_state = ''
 
     for purchase in li_list:
