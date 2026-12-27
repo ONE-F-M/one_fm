@@ -31,23 +31,28 @@ def get_data(filters):
 	data=[]
 	conditions = []
 
-	query = """
-		select
-			u.employee, u.employee_id, u.employee_name, ui.item, ui.item_name, ui.issued_on, ui.quantity,
-			ui.returned, ui.rate, ui.expire_on, u.designation, u.warehouse
-		from
-			`tabEmployee Uniform` u, `tabEmployee Uniform Item` ui
-		where
-			u.name = ui.parent and u.type='Issue' and u.docstatus = 1 and ui.quantity > ui.returned
-	"""
+	Uniform = frappe.qb.DocType("Employee Uniform")
+	Item = frappe.qb.DocType("Employee Uniform Item")
+	query = (
+		frappe.qb.from_(Uniform)
+		.inner_join(Item).on(Uniform.name == Item.parent)
+		.select(
+			Uniform.employee, Uniform.employee_id, Uniform.employee_name, Item.item, Item.item_name,
+			Item.issued_on, Item.quantity, Item.returned, Item.rate, Item.expire_on, Uniform.designation,
+			Uniform.warehouse,
+		)
+		.where(Uniform.type == "Issue")
+		.where(Uniform.docstatus == 1)
+		.where(Item.quantity > Item.returned)
+	)
 
 	if filters.employee:
-		query += "and u.employee = '%s' "%filters.employee
+		query = query.where(Uniform.employee == filters.employee)
 
 	if filters.issued_before:
-		query += "and u.issued_on <= '%s' "%filters.issued_before
+		query = query.where(Uniform.issued_on <= filters.issued_before)
 
-	uniform_list=frappe.db.sql(query,as_dict=1)
+	uniform_list = query.run(as_dict=True)
 	for uniform in uniform_list:
 		employee_status = frappe.db.get_value("Employee", uniform.employee, "status")
 		days_left_for_expiry = date_diff(uniform.expire_on, getdate())
