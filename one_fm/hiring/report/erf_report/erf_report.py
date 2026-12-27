@@ -32,7 +32,10 @@ def get_data(filters):
 	for erf_name in erf_list:
 		erf = frappe.get_doc('ERF', erf_name.name)
 		total_no_of_applicants = frappe.db.count('Job Applicant', {'one_fm_erf': erf.erf_code})
-		total_no_of_joined = frappe.db.sql( """SELECT COUNT(DISTINCT employee) FROM (SELECT employee FROM `tabERF Employee` WHERE parent = %s UNION SELECT employee FROM `tabEmployee` WHERE one_fm_erf = %s) AS joined_employees""", (erf.erf_code, erf.erf_code), as_dict=True)[0]['COUNT(DISTINCT employee)']
+		total_no_of_joined = len({
+			*frappe.get_all('ERF Employee', {'parent': erf.erf_code}, pluck='employee'),
+			*frappe.get_all('Employee', {'one_fm_erf': erf.erf_code}, pluck='employee'),
+		} - {None})
 		total_no_of_rejected = frappe.db.count('Job Applicant', {'one_fm_erf': erf.erf_code, 'status':'Rejected'})
 		total_no_of_selected =  frappe.db.count('Job Applicant', {'one_fm_erf': erf.erf_code, 'one_fm_applicant_status':'Selected'})
 		total_no_of_no_action = frappe.db.count('Job Offer', {'one_fm_erf': erf.erf_code, 'status':'Awaiting Response'})

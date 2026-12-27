@@ -21,7 +21,7 @@ def get_columns():
 
 def get_data():
 	data=[]
-	jop_list = frappe.db.sql("""select * from `tabJob Applicant`""",as_dict=1)
+	jop_list = frappe.qb.from_("Job Applicant").select("*").run(as_dict=True)
 	for jop in jop_list:
 		row = [
 			jop.applicant_name,

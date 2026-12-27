@@ -20,28 +20,10 @@ def get_columns():
 		_("Consumption") + ":Float:120"
     ]
 
-def get_conditions(filters):
-	conditions = ""
-	if filters.get('accommodation'):
-		conditions += " and reference_doctype='Accommodation' and reference_name={0} ".format(filters.get('accommodation'))
-	elif filters.get('accommodation_unit'):
-		conditions += " and reference_doctype='Accommodation Unit' and reference_name={0} ".format(filters.get('accommodation_unit'))
-	if filters.get('start_date') and filters.get('to_date'):
-		conditions += " and reading_date between '{0}' and '{1}'".format(filters.get('start_date'), filters.get('to_date'))
-	return conditions
 
 def get_data(filters):
 	data=[]
-	query = """
-		select
-			*
-		from
-			`tabAccommodation Meter Reading Record`
-		where
-			docstatus = 1 {0}
-	"""
-	conditions = get_conditions(filters)
-	reading_list=frappe.db.sql(query.format(conditions), as_dict=1)
+	reading_list = get_readings(filters)
 	for reading in reading_list:
 		row = [
 			reading.accommodation,
@@ -55,3 +37,14 @@ def get_data(filters):
 		data.append(row)
 
 	return data
+
+def get_readings(filters):
+	Reading = frappe.qb.DocType("Accommodation Meter Reading Record")
+	query = frappe.qb.from_(Reading).select("*").where(Reading.docstatus == 1)
+	if filters.get("accommodation"):
+		query = query.where(Reading.accommodation == filters.get("accommodation"))
+	elif filters.get("accommodation_unit"):
+		query = query.where(Reading.accommodation_unit == filters.get("accommodation_unit"))
+	if filters.get("start_date") and filters.get("to_date"):
+		query = query.where(Reading.reading_date.between(filters.get("start_date"), filters.get("to_date")))
+	return query.run(as_dict=True)

@@ -21,16 +21,14 @@ def get_columns():
 		_("Vacant Bed") + ":Data:100"
     ]
 
-def get_conditions(filters):
-    conditions = ""
-    if filters.get("accommodation"):
-        conditions += " where accommodation='{0}' ".format(filters.get("accommodation"))
-    return conditions
 
 def get_data(filters):
 	data=[]
-	conditions = get_conditions(filters)
-	acc_list=frappe.db.sql("""select * from `tabAccommodation Unit` {0}""".format(conditions), as_dict=1)
+	Unit = frappe.qb.DocType("Accommodation Unit")
+	query = frappe.qb.from_(Unit).select(Unit.name, Unit.accommodation)
+	if filters.get("accommodation"):
+		query = query.where(Unit.accommodation == filters.get("accommodation"))
+	acc_list = query.run(as_dict=True)
 	for acc in acc_list:
 		filters['accommodation_unit'] = acc.name
 		filters['disabled'] = 0
