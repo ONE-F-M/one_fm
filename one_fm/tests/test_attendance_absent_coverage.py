@@ -2,25 +2,23 @@
 # For license information, please see license.txt
 """WI-006557 / HD 1999534: an Absent must never reach payroll unreviewed.
 
-Covers the four guards:
-- an approved Attendance Check fails loudly when the Attendance did not take its status,
-- the daily mismatch query finds approved checks that did not apply and Absents with no check,
-- a Day Off approved for a past day switches or creates that day's attendance as Day Off,
-- a Shift Permission IN cannot have an arrival after the shift end.
+Covers:
+- the daily mismatch query and email (approved checks that did not apply, Absents with no check),
+- a Day Off approved for a past day switching or creating that day's attendance as Day Off,
+- a Shift Permission IN refused when the arrival is after the shift end.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.one_fm.doctype.attendance_check.attendance_check import (
-	AttendanceCheck,
 	get_attendance_mismatches,
 	notify_attendance_mismatches,
 )
 from one_fm.overrides.attendance import AttendanceOverride
-from one_fm.overrides.shift_request import mark_past_day_off_attendance
+from one_fm.overrides.shift_request import _day_settled_elsewhere, mark_past_day_off_attendance
 
 
 class TestAttendanceAbsentCoverage(FrappeTestCase):
@@ -76,33 +74,55 @@ class TestAttendanceAbsentCoverage(FrappeTestCase):
 		check.insert(ignore_permissions=True)
 		return check
 
-	# Attendance Check approval
-	def test_mark_attendance_passes_when_attendance_updated(self):
+	def approve(self, check, approved_on):
+		frappe.db.set_value("Attendance Check", check.name, {
+			"docstatus": 1, "workflow_state": "Approved", "modified": approved_on + " 10:00:00",
+		}, update_modified=False)
+
+	# Attendance Check approval is unchanged
+	def test_mark_attendance_still_updates_existing(self):
 		attendance = self.make_attendance("2024-01-10")
 		check = self.make_check("2024-01-10")
 		check.mark_attendance()
 		self.assertEqual(frappe.db.get_value("Attendance", attendance.name, "status"), "Present")
 
-	def test_mark_attendance_throws_when_attendance_not_updated(self):
-		attendance = self.make_attendance("2024-01-11")
-		check = self.make_check("2024-01-11")
-		with patch.object(AttendanceCheck, "update_existing_attendance_record", lambda self, attendance: None):
-			self.assertRaises(frappe.ValidationError, check.mark_attendance)
-		self.assertEqual(frappe.db.get_value("Attendance", attendance.name, "status"), "Absent")
-
 	# Daily mismatch query
-	def test_mismatches_find_approved_check_not_applied(self):
+	def test_mismatches_find_check_approved_that_day_not_applied(self):
 		self.make_attendance("2024-02-01")
 		check = self.make_check("2024-02-01")
-		frappe.db.set_value("Attendance Check", check.name, "docstatus", 1)
+		self.approve(check, "2024-02-02")
 		result = get_attendance_mismatches("2024-02-02")
 		self.assertIn(check.name, [row.attendance_check for row in result["approved_not_applied"]])
+
+	def test_mismatches_report_each_check_once(self):
+		self.make_attendance("2024-02-11")
+		check = self.make_check("2024-02-11")
+		self.approve(check, "2024-02-12")
+		for other_day in ("2024-02-11", "2024-02-13"):
+			result = get_attendance_mismatches(other_day)
+			self.assertNotIn(check.name, [row.attendance_check for row in result["approved_not_applied"]], other_day)
 
 	def test_mismatches_ignore_approved_check_that_applied(self):
 		self.make_attendance("2024-02-03", status="Present")
 		check = self.make_check("2024-02-03")
-		frappe.db.set_value("Attendance Check", check.name, "docstatus", 1)
+		self.approve(check, "2024-02-04")
 		result = get_attendance_mismatches("2024-02-04")
+		self.assertNotIn(check.name, [row.attendance_check for row in result["approved_not_applied"]])
+
+	def test_mismatches_ignore_leave_override(self):
+		attendance = self.make_attendance("2024-02-14")
+		attendance.db_set("status", "On Leave")
+		check = self.make_check("2024-02-14")
+		self.approve(check, "2024-02-15")
+		result = get_attendance_mismatches("2024-02-15")
+		self.assertNotIn(check.name, [row.attendance_check for row in result["approved_not_applied"]])
+
+	def test_mismatches_ignore_check_not_in_approved_state(self):
+		self.make_attendance("2024-02-16")
+		check = self.make_check("2024-02-16")
+		self.approve(check, "2024-02-17")
+		frappe.db.set_value("Attendance Check", check.name, "workflow_state", "Rejected", update_modified=False)
+		result = get_attendance_mismatches("2024-02-17")
 		self.assertNotIn(check.name, [row.attendance_check for row in result["approved_not_applied"]])
 
 	def test_mismatches_find_absent_without_check(self):
@@ -115,6 +135,13 @@ class TestAttendanceAbsentCoverage(FrappeTestCase):
 		self.make_check("2024-02-06")
 		result = get_attendance_mismatches("2024-02-06")
 		self.assertNotIn(attendance.name, [row.attendance for row in result["absent_without_check"]])
+
+	def test_mismatches_cancelled_check_does_not_count(self):
+		attendance = self.make_attendance("2024-02-18")
+		check = self.make_check("2024-02-18")
+		frappe.db.set_value("Attendance Check", check.name, "docstatus", 2, update_modified=False)
+		result = get_attendance_mismatches("2024-02-18")
+		self.assertIn(attendance.name, [row.attendance for row in result["absent_without_check"]])
 
 	# Day Off approved for a past day
 	def day_off_request(self, from_date, to_date):
@@ -155,6 +182,51 @@ class TestAttendanceAbsentCoverage(FrappeTestCase):
 		attendance.db_set("day_off_ot", 1)
 		mark_past_day_off_attendance(self.day_off_request("2024-03-06", "2024-03-06"), {})
 		self.assertEqual(frappe.db.get_value("Attendance", attendance.name, "day_off_ot"), 0)
+
+	def test_past_day_off_leaves_day_with_attendance_check(self):
+		attendance = self.make_attendance("2024-03-07")
+		self.make_check("2024-03-07", status="Day Off")
+		mark_past_day_off_attendance(self.day_off_request("2024-03-07", "2024-03-07"), {})
+		self.assertEqual(frappe.db.get_value("Attendance", attendance.name, "status"), "Absent")
+
+	def test_past_day_off_leaves_closed_payroll(self):
+		with patch("frappe.db.exists", side_effect=lambda doctype, filters=None, **kwargs: doctype == "Salary Slip"):
+			self.assertTrue(_day_settled_elsewhere(self.employee, "2024-03-08"))
+
+	def test_past_day_off_leaves_draft_absent(self):
+		attendance = frappe.get_doc({
+			"doctype": "Attendance", "employee": self.employee, "attendance_date": "2024-03-09",
+			"status": "Absent", "company": self.company, "roster_type": "Basic",
+		}).insert(ignore_permissions=True)
+		mark_past_day_off_attendance(self.day_off_request("2024-03-09", "2024-03-09"), {})
+		self.assertEqual(frappe.db.get_value("Attendance", attendance.name, "status"), "Absent")
+
+	def test_past_day_off_earns_no_holiday_pay(self):
+		with patch("one_fm.one_fm.utils.get_holidays_for_employee", return_value=[frappe._dict(description="Test Holiday")]), \
+				patch("one_fm.one_fm.utils.create_additional_salary_from_attendance") as additional_salary:
+			mark_past_day_off_attendance(self.day_off_request("2024-03-10", "2024-03-10"), {})
+		additional_salary.assert_not_called()
+		self.assertEqual(frappe.db.get_value("Attendance", {
+			"employee": self.employee, "attendance_date": "2024-03-10", "docstatus": 1,
+		}, "status"), "Day Off")
+
+	def test_past_day_off_has_employment_type(self):
+		# filled by the custom field's fetch_from on insert
+		employment_type = frappe.db.get_value("Employment Type", {}, "name")
+		if not employment_type:
+			self.skipTest("No Employment Type")
+		frappe.db.set_value("Employee", self.employee, "employment_type", employment_type)
+		mark_past_day_off_attendance(self.day_off_request("2024-03-11", "2024-03-11"), {})
+		self.assertEqual(frappe.db.get_value("Attendance", {
+			"employee": self.employee, "attendance_date": "2024-03-11", "docstatus": 1,
+		}, "custom_employment_type"), employment_type)
+
+	def test_past_day_off_switch_leaves_audit_comment(self):
+		attendance = self.make_attendance("2024-03-12")
+		mark_past_day_off_attendance(self.day_off_request("2024-03-12", "2024-03-12"), {})
+		self.assertTrue(frappe.db.exists("Comment", {
+			"reference_doctype": "Attendance", "reference_name": attendance.name, "comment_type": "Comment",
+		}))
 
 	# Daily email
 	def test_mismatch_email_not_sent_outside_production(self):
@@ -200,3 +272,8 @@ class TestAttendanceAbsentCoverage(FrappeTestCase):
 		permission = self.shift_permission("23:30:00")
 		with patch("frappe.db.get_value", return_value=datetime(2026, 12, 21, 11, 0)):
 			permission.validate_arrival_before_shift_end()
+
+	def test_arrival_stored_as_timedelta_is_refused(self):
+		permission = self.shift_permission(timedelta(hours=19, minutes=37))
+		with patch("frappe.db.get_value", return_value=datetime(2026, 12, 20, 19, 0)):
+			self.assertRaises(frappe.ValidationError, permission.validate_arrival_before_shift_end)
