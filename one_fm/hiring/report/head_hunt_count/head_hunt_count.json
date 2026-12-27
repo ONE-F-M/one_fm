@@ -29,7 +29,7 @@
  "idx": 0,
  "is_standard": "Yes",
  "letter_head": "ONE FM - Job Offer",
- "modified": "2022-03-13 12:21:45.510518",
+ "modified": "2026-12-27 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Hiring",
  "name": "Head Hunt Count",
@@ -47,9 +47,6 @@
   },
   {
    "role": "HR User"
-  },
-  {
-   "role": "Employee"
   }
  ]
 }
