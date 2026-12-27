@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from hrms.hr.report.employee_leave_balance.employee_leave_balance import get_data as get_leave_balance
 from one_fm.api.utils import response
+from one_fm.api.v1.utils import count_issued_penalties, has_employee_access
 
 @frappe.whitelist()
 def get_employee_shift(employee_id, date_type='month'):
@@ -33,6 +34,9 @@ def get_employee_shift(employee_id, date_type='month'):
 		"shift_location": "",
 		"shift_latitude_and_longitude": ""
 	}
+	if not has_employee_access(employee_id):
+		frappe.throw(_("You can only do this for your own account."), frappe.PermissionError)
+
 	try:
 		employee = frappe.get_doc('Employee', employee_id)
 		shift_assignment =  frappe.db.get_list('Shift Assignment',
@@ -56,13 +60,9 @@ def get_employee_shift(employee_id, date_type='month'):
 		    fields=['COUNT(*) as count', 'name', 'employee', 'status', 'attendance_date'],
 		    order_by='modified desc',
 		 	)[0].count
-			penalties = frappe.db.sql(f"""
-				SELECT COUNT(*) as count
-				FROM `tabPenalty` p
-				WHERE p.recipient_employee="{employee.name}"
-				AND p.workflow_state = 'Penalty Issued'
-				AND p.penalty_issuance_time BETWEEN "{penalty_start_date} 00:00:00" AND "{penalty_end_date} 23:59:59";
-			""", as_dict=1)[0].count
+			penalties = count_issued_penalties(
+				employee.name, penalty_start_date, f"{penalty_end_date} 23:59:59"
+			)
 			# get leav balance filters
 			filters=frappe._dict({'from_date':_start, 'to_date':_end, 'employee':employee.name})
 			leave_balance = sum([i.closing_balance for i in get_leave_balance(filters)])

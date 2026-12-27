@@ -10,17 +10,20 @@ def get_tasks():
 	try:
 		user, user_roles, user_employee = get_current_user_details()
 		print(user, user_employee)
-		tasks = frappe.db.sql("""
-			SELECT
-				name, subject, project, site, description, status
-			FROM `tabTask`
-			WHERE
-				name IN
-			(SELECT
-				reference_name FROM `tabToDo`
-			WHERE
-				reference_type="Task" AND owner="{0}" AND status<>"Cancelled")
-			""".format(user), as_dict=1)
+		Task = frappe.qb.DocType("Task")
+		ToDo = frappe.qb.DocType("ToDo")
+		assigned = (
+			frappe.qb.from_(ToDo)
+			.select(ToDo.reference_name)
+			.where(ToDo.reference_type == "Task")
+			.where(ToDo.owner == user)
+			.where(ToDo.status != "Cancelled")
+		)
+		tasks = (
+			frappe.qb.from_(Task)
+			.select(Task.name, Task.subject, Task.project, Task.site, Task.description, Task.status)
+			.where(Task.name.isin(assigned))
+		).run(as_dict=True)
 		
 		print(tasks)
 		return tasks

@@ -2,8 +2,13 @@ from datetime import datetime
 from random import choice
 
 import frappe, base64, json, grpc
-from frappe.utils import cint, now
-from one_fm.legal.doctype.penalty_issuance.penalty_issuance import get_filtered_employees, submit_through_process
+from frappe.utils import cint, getdate, now
+from one_fm.legal.doctype.penalty_issuance.penalty_issuance import (
+	get_filtered_employees,
+	list_penalty_types,
+	list_shifts_with_location,
+	submit_through_process,
+)
 from frappe import _
 from one_fm.proto import facial_recognition_pb2_grpc, facial_recognition_pb2
 from one_fm.api.v1.utils import response
@@ -50,8 +55,9 @@ def get_employee_list(shift: str = None, penalty_occurence_time: str = None) -> 
 @frappe.whitelist()
 def get_penalty_types():
     """ This method gets the list of penalty types. """
+    frappe.has_permission("Penalty Issuance", "create", throw=True)
     try:
-        result = frappe.db.sql("""SELECT name, penalty_name_arabic FROM `tabPenalty Type` """, as_dict=1)
+        result = list_penalty_types()
         return response("Success", 200, result)
     except Exception as error:
         return response("Internal Server Error", 500, None, error)
@@ -59,12 +65,9 @@ def get_penalty_types():
 
 @frappe.whitelist()
 def get_all_shifts():
+    frappe.has_permission("Penalty Issuance", "create", throw=True)
     try:
-        result = frappe.db.sql("""SELECT osh.name, osh.site, osh.project, ost.site_location 
-			FROM `tabOperations Shift` osh, `tabOperations Site` ost  
-			WHERE osh.site=ost.name 
-			AND osh.status="Active"	
-			ORDER BY name ASC """, as_dict=1)
+        result = list_shifts_with_location(active_only=True)
 
         return response("Success", 200, result)
     except Exception as error:
@@ -341,12 +344,18 @@ def get_shift_employee_list(shift: str = None, penalty_occurrence_time: str = No
     if not isinstance(penalty_occurrence_time, str):
         return response("Bad Request", 400, None, "penalty_ocurrence_time must be of type str.")
 
+    frappe.has_permission("Penalty Issuance", "create", throw=True)
+
     try:
-        result = frappe.db.sql("""
-								SELECT sh.employee as name, sh.employee_name, emp.designation
-								FROM `tabShift Assignment` as sh, `tabEmployee` as emp
-								WHERE sh.shift="{shift}" AND sh.start_date=DATE("{date}") AND sh.employee=emp.name
-							""".format(shift=shift, date=penalty_occurrence_time), as_dict=1)
+        Assignment = frappe.qb.DocType("Shift Assignment")
+        Employee = frappe.qb.DocType("Employee")
+        result = (
+            frappe.qb.from_(Assignment)
+            .inner_join(Employee).on(Assignment.employee == Employee.name)
+            .select(Assignment.employee.as_("name"), Assignment.employee_name, Employee.designation)
+            .where(Assignment.shift == shift)
+            .where(Assignment.start_date == getdate(penalty_occurrence_time))
+        ).run(as_dict=True)
         return response("Success", 200, result)
     except Exception as error:
         return response("Internal Server Error", 500, None, error)
