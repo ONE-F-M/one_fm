@@ -774,3 +774,11 @@ one_fm.patches.v15_0.remove_process_roadmap #2026-12-23 the Process Roadmap doct
 one_fm.patches.v15_0.move_timesheet_lifecycle_to_processa #2026-12-24 Timesheet Lifecycle map drives the record; Workflow and assignment rules off
 one_fm.patches.v15_0.move_employee_checkin_issue_lifecycle_to_processa #2026-12-25 Employee Checkin Issue Lifecycle map drives the record; Workflow, assignment rule and its tasks removed
 one_fm.patches.v15_0.add_stock_entry_processa_fields #2026-12-26 Stock Entry maps need a workflow state and a source marker
+one_fm.patches.v15_0.remove_employee_duration_of_work_permit #2026-12-26 WI-006051 Duration of Work Permit is empty on every Employee and unused
+one_fm.patches.v15_0.remove_employee_workflow_state #2026-12-26 WI-006051 Employee has no Workflow; its hidden Workflow State field is empty and unused
+one_fm.patches.v15_0.remove_employee_bank_account #2026-12-26 WI-006051 Employee Bank Account only repeats the Bank Account party link
+one_fm.patches.v15_0.remove_employee_signature #2026-12-26 WI-006051 hidden Employee Signature field is empty; its only readers return nothing
+one_fm.patches.v15_0.remove_employee_photo #2026-12-26 WI-006051 Employee Photo holds one value, for an employee who has left
+one_fm.patches.v15_0.remove_employee_image #2026-12-26 WI-006051 Employee Image only displayed the removed Employee Photo
+one_fm.patches.v15_0.remove_employee_annual_leave_balance #2026-12-26 WI-006051 Employee Annual Leave Balance is never read or updated; the leave ledger holds the real balance
+one_fm.patches.v15_0.remove_employee_signature_field #2026-12-26 WI-006051 Employee Signature is only written by the retired Electronic Signature Declaration and never read
