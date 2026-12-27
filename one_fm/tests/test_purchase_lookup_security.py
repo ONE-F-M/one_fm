@@ -203,7 +203,6 @@ class TestPurchaseLookupSecurity(FrappeTestCase):
 			(purchase_utils.get_payment_details_for_po, (self.po,)),
 			(purchase_utils.get_supplier_list, ("Supplier", "", "name", 0, 20, {})),
 			(item_dashboard_1.get_data, (self.rfm,)),
-			(request_for_purchase.get_last_purchase_details, ([self.item],)),
 			(item_reservation.get_item_balance, (self.item,)),
 			(item_reservation.get_rfm_items, ("Request for Material", self.rfm, "name", 0, 20, {})),
 		)
@@ -211,6 +210,43 @@ class TestPurchaseLookupSecurity(FrappeTestCase):
 			for method, arguments in calls:
 				with self.subTest(method=method.__name__):
 					self.assertRaises(frappe.PermissionError, method, *arguments)
+
+	def test_last_purchase_is_hidden_without_order_access(self):
+		with self.set_user(OUTSIDER):
+			self.assertEqual(request_for_purchase.get_last_purchase_details([self.item]), {})
+
+	def test_draft_receipt_does_not_mean_delivery(self):
+		frappe.db.set_value("Purchase Receipt", self.receipt, "docstatus", 0)
+		self.addCleanup(frappe.db.set_value, "Purchase Receipt", self.receipt, "docstatus", 1)
+		self.assertEqual(purchase_utils.get_payment_details_for_po(self.po)["mode_of_payment"], "Cash")
+
+	def test_drafts_are_not_counted(self):
+		frappe.db.savepoint("drafts")
+		self.addCleanup(frappe.db.rollback, save_point="drafts")
+		for doctype, child, link in (
+			("Purchase Order", "Purchase Order Item", "request_for_material"),
+			("Purchase Receipt", "Purchase Receipt Item", "custom_request_for_material"),
+			("Request for Purchase", "Request for Purchase Item", "request_for_material"),
+		):
+			parent = _seed(doctype, "Draft", docstatus=0, **{link: self.rfm})
+			_seed(child, "Draft Row", parent=parent, parenttype=doctype, parentfield="items", qty=100)
+		frappe.db.set_value("Purchase Order", f"{PREFIX} Draft", "one_fm_request_for_purchase", self.rfp)
+		frappe.db.set_value(
+			"Purchase Order Item",
+			f"{PREFIX} Draft Row",
+			{"material_request": self.rfm, "material_request_item": self.rfm_item},
+		)
+		rfm = frappe.get_doc("Request for Material", self.rfm)
+		self.assertEqual(rfm._get_total_rfp_quantity(), 10)
+		self.assertEqual(rfm._get_total_ordered_quantity(), 4)
+		self.assertEqual(rfm._get_total_received_quantity(), 3)
+		with patch.object(rfm, "_update_percent_field"):
+			rfm.update_purchased_qty()
+		self.assertEqual(rfm.items[0].purchased_qty, 4)
+		with patch("frappe.db.commit"):
+			request_for_purchase.update_rfp_status(self.rfp)
+		status = frappe.db.get_value("Request for Purchase", self.rfp, "status")
+		self.assertEqual(status, "Partially Ordered")
 
 	def test_reservable_items_check_the_source_document(self):
 		script = _seed("Server Script", "Script")
@@ -302,6 +338,10 @@ class TestPurchaseLookupSecurity(FrappeTestCase):
 		draft.item_code = self.item
 		draft.from_date = add_days(today(), 15)
 		draft.to_date = add_days(today(), 30)
+		self.assertRaises(frappe.ValidationError, draft.validate_reservation_date)
+		# only the end date falls inside the booking
+		draft.from_date = add_days(today(), 5)
+		draft.to_date = add_days(today(), 15)
 		self.assertRaises(frappe.ValidationError, draft.validate_reservation_date)
 		draft.item_code = 'x" OR "1"="1'
 		draft.validate_reservation_date()

@@ -841,7 +841,9 @@ def get_rfm_item_uom_data(rfm_item_names):
 
 @frappe.whitelist()
 def get_last_purchase_details(item_codes: str | list):
-	frappe.has_permission("Purchase Order", "read", throw=True)
+	# the form has already cleared its table when it asks, so answer with no hints instead of refusing
+	if not frappe.has_permission("Purchase Order", "read"):
+		return {}
 	if isinstance(item_codes, str):
 		item_codes = json.loads(item_codes)
 

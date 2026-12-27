@@ -4,8 +4,8 @@ import frappe
 from frappe.model.db_query import DatabaseQuery
 
 @frappe.whitelist()
-def get_data(rfm=None, rfp=None, por=None,
-	start=0, sort_by='', sort_order='desc'):
+def get_data(rfm: str | None = None, rfp: str | None = None, por: str | None = None,
+	start: int = 0, sort_by: str = '', sort_order: str = 'desc'):
 	'''Return data to render the item dashboard'''
 	frappe.has_permission('Purchase Order', 'read', throw=True)
 	filters_rfm = []
