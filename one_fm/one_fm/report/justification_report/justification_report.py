@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe.query_builder.functions import Count
 from frappe.utils import getdate
 from datetime import timedelta, date
 
@@ -110,18 +111,15 @@ def set_day_total_approved_attendance_check(cur_date, column_date_field, datapac
 
 def set_attendance_status_day_count(cur_date, column_date_field, datapack):
     #Get the attendance status counts for the date
-    query = f"""
-        select
-            attendance_status, count(attendance_status) as count_attendance_status
-        from
-            `tabAttendance Check`
-        where
-            docstatus = 1 and date = "{cur_date}" and workflow_state = "Approved"
-        group by
-            attendance_status
-    """
-    attendance_status_counts = frappe.db.sql(query, as_dict=1)
-
+    Check = frappe.qb.DocType("Attendance Check")
+    attendance_status_counts = (
+        frappe.qb.from_(Check)
+        .select(Check.attendance_status, Count(Check.attendance_status).as_("count_attendance_status"))
+        .where(Check.docstatus == 1)
+        .where(Check.date == cur_date)
+        .where(Check.workflow_state == "Approved")
+        .groupby(Check.attendance_status)
+    ).run(as_dict=True)
     status_count_data = {item['attendance_status']: item['count_attendance_status'] for item in attendance_status_counts}
 
     # Get attendance status options from the doctype definition of Attendance Check
@@ -150,17 +148,16 @@ def set_justification_details(cur_date, column_date_field, datapack, row_index):
     justifications.pop(0)
 
     #Get the attendance checks for the date
-    query = f"""
-        select
-            justification, count(justification) as count_justification
-        from
-            `tabAttendance Check`
-        where
-            docstatus = 1 and justification !=""  and date = "{cur_date}" and workflow_state = "Approved"
-        group by
-            justification
-    """
-    attendance_checks = frappe.db.sql(query, as_dict=1)
+    Check = frappe.qb.DocType("Attendance Check")
+    attendance_checks = (
+        frappe.qb.from_(Check)
+        .select(Check.justification, Count(Check.justification).as_("count_justification"))
+        .where(Check.docstatus == 1)
+        .where(Check.justification != "")
+        .where(Check.date == cur_date)
+        .where(Check.workflow_state == "Approved")
+        .groupby(Check.justification)
+    ).run(as_dict=True)
 
     for justification in justifications:
         if len(datapack) == row_index:
@@ -197,19 +194,18 @@ def set_action_details(cur_date, column_date_field, datapack):
     ]
 
     # Get action counts for the date (all Attendance Checks, not just approved)
-    action_counts = frappe.db.sql(f"""
-        SELECT
-            IFNULL(NULLIF(action, ''), 'No Action Required') as action_value,
-            COUNT(*) as action_count
-        FROM
-            `tabAttendance Check`
-        WHERE
-            date = "{cur_date}" AND docstatus < 2
-        GROUP BY
-            action_value
-    """, as_dict=1)
-
-    action_count_map = {row.action_value: row.action_count for row in action_counts}
+    Check = frappe.qb.DocType("Attendance Check")
+    action_counts = (
+        frappe.qb.from_(Check)
+        .select(Check.action, Count("*").as_("action_count"))
+        .where(Check.date == cur_date)
+        .where(Check.docstatus < 2)
+        .groupby(Check.action)
+    ).run(as_dict=True)
+    action_count_map = {}
+    for row in action_counts:
+        action = row.action or "No Action Required"
+        action_count_map[action] = action_count_map.get(action, 0) + row.action_count
 
     for action_option in action_options:
         count = action_count_map.get(action_option, 0)

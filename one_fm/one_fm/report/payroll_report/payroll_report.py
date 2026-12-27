@@ -4,6 +4,10 @@
 import frappe
 from frappe.utils import *
 import datetime
+from collections import Counter
+from frappe.desk.query_report import get_report_doc
+from pypika.functions import Extract
+from frappe.query_builder.functions import Count
 
 def execute(filters=None):
 	if not filters: filters = {}
@@ -248,21 +252,7 @@ def get_data(filters):
 
 	first_day_of_month = str(get_first_day(report_date))
 	last_day_of_month = str(get_last_day(report_date))
-	query = frappe.db.sql(f"""
-		SELECT DISTINCT e.name as employee_id, e.employee_name, e.project, e.work_permit_salary, e.one_fm_civil_id, e.bank_ac_no,
-		e.day_off_category, e.shift_working as shift_work_type, e.attendance_by_timesheet as att_by_timesheet, e.auto_attendance, 
-		e.holiday_list, e.number_of_days_off , e.pam_file_number as shoon_file, ssa.base, pe.start_date, pe.end_date
-		FROM `tabEmployee` e JOIN `tabSalary Structure Assignment` ssa ON e.name=ssa.employee
-			JOIN `tabPayroll Employee Detail` ped ON e.name=ped.employee
-			JOIN `tabPayroll Entry` pe ON pe.name=ped.parent
-			JOIN `tabAttendance` at ON at.employee=e.name
-		WHERE ssa.docstatus=1 AND pe.end_date BETWEEN '{first_day_of_month}' and '{last_day_of_month}'
-			AND at.attendance_date BETWEEN pe.start_date AND pe.end_date
-			AND at.roster_type='Basic'
-			AND pe.salary_slips_created=1
-		GROUP BY e.name
-		ORDER BY e.name ASC
-	""", as_dict=1)
+	query = get_payroll_employees(first_day_of_month, last_day_of_month)
 
 	# payroll_cycle = get_payroll_cycle(filters)
 	employee_list = get_employee_list(query)
@@ -302,6 +292,34 @@ def get_data(filters):
 		frappe.msgprint(("No Payroll Submitted or Salary Slip Created from the Payroll Entry this month!"), alert=True, indicator="Blue")
 
 	return query
+
+def get_payroll_employees(first_day_of_month, last_day_of_month):
+	e = frappe.qb.DocType("Employee")
+	ssa = frappe.qb.DocType("Salary Structure Assignment")
+	ped = frappe.qb.DocType("Payroll Employee Detail")
+	pe = frappe.qb.DocType("Payroll Entry")
+	at = frappe.qb.DocType("Attendance")
+	return (
+		frappe.qb.from_(e)
+		.inner_join(ssa).on(e.name == ssa.employee)
+		.inner_join(ped).on(e.name == ped.employee)
+		.inner_join(pe).on(pe.name == ped.parent)
+		.inner_join(at).on(at.employee == e.name)
+		.select(
+			e.name.as_("employee_id"), e.employee_name, e.project, e.work_permit_salary, e.one_fm_civil_id,
+			e.bank_ac_no, e.day_off_category, e.shift_working.as_("shift_work_type"),
+			e.attendance_by_timesheet.as_("att_by_timesheet"), e.auto_attendance, e.holiday_list,
+			e.number_of_days_off, e.pam_file_number.as_("shoon_file"), ssa.base, pe.start_date, pe.end_date,
+		)
+		.distinct()
+		.where(ssa.docstatus == 1)
+		.where(pe.end_date[first_day_of_month:last_day_of_month])
+		.where(at.attendance_date[pe.start_date:pe.end_date])
+		.where(at.roster_type == "Basic")
+		.where(pe.salary_slips_created == 1)
+		.groupby(e.name)
+		.orderby(e.name)
+	).run(as_dict=True)
 
 def get_employee_list(query):
 	employee = {}
@@ -353,74 +371,35 @@ def get_attendance(employee_list):
 		end_date = employee_list[employee]['end_date']
 		attendance_dict[employee]={'working_days':0, 'do_roster_se':0, 'do_ot': 0, 'do_roster_nse':0, 'present_days': 0, 'present_days_ot':0, 'sl':0, 'al':0, 'ab':0, 'ol':0, 'do_att':0, 'h':0}
 		
-		working_days = frappe.db.sql(f"""
-			SELECT COUNT(*) as working_days FROM `tabEmployee Schedule` es
-			WHERE es.employee = '{employee}'
-			AND es.date BETWEEN '{start_date}' AND '{end_date}'
-			AND es.employee_availability = 'Working'
-			AND es.roster_type='Basic'
-		""", as_dict=1)
+		period = {"employee": employee, "roster_type": "Basic"}
+		schedule = {**period, "date": ["between", [start_date, end_date]]}
+		marked = {**period, "attendance_date": ["between", [start_date, end_date]]}
+		working_days = frappe.db.count("Employee Schedule", {**schedule, "employee_availability": "Working"})
+		days_off = {**schedule, "employee_availability": "Day Off"}
+		day_off = frappe.db.count("Employee Schedule", {**days_off, "day_off_ot": 0})
+		day_off_ot = frappe.db.count("Employee Schedule", {**days_off, "day_off_ot": 1})
 
-		day_off = frappe.db.sql(f"""SELECT
-										COUNT(CASE WHEN es.day_off_ot = 0 THEN 1 END) AS do,
-										COUNT(CASE WHEN es.day_off_ot = 1 THEN 1 END) AS do_ot
-									FROM `tabEmployee Schedule` es  
-									WHERE  es.employee = '{employee}'
-									AND es.employee_availability = 'Day Off'
-									AND es.date BETWEEN '{start_date}' AND '{end_date}'
-									AND es.roster_type='Basic'
-									GROUP BY es.employee
-								""", as_dict=1)
-		
-		do_roster_nse = frappe.db.sql(f"""Select count(*) as do from `tabHoliday` h JOIN `tabEmployee` e ON e.holiday_list=h.parent
-												WHERE e.name = '{employee}'
-												AND h.holiday_date BETWEEN '{start_date}' AND '{end_date}' 
-	 											AND h.weekly_off = 1""", as_dict=1)
-		
-		ph = frappe.db.sql(f"""Select count(*) as holiday from `tabHoliday` h JOIN `tabEmployee` e ON e.holiday_list=h.parent
-												WHERE e.name = '{employee}'
-												AND h.holiday_date BETWEEN '{start_date}' AND '{end_date}' 
-	 											AND h.weekly_off = 0""", as_dict=1)
-
-		attendance = frappe.db.sql(f"""SELECT 
-									COUNT(CASE WHEN at.status IN ("Present", "Work From Home") THEN 1 END) AS present_days,
-									COUNT(CASE WHEN at.status = "Absent" THEN 1 END) AS absent,
-									COUNT(CASE WHEN at.status = "Holiday" THEN 1 END) AS holiday,
-									COUNT(CASE WHEN at.status = "Day Off" THEN 1 END) AS do
-									FROM `tabAttendance` at 
-									WHERE  at.employee = '{employee}'
-									AND at.attendance_date BETWEEN '{start_date}' AND '{end_date}'
-									AND at.roster_type='Basic'
-									GROUP BY at.employee
-								""", as_dict=1)
-		present_list_ot = frappe.db.sql(f"""
-			SELECT COUNT(*) as present_days_ot FROM `tabAttendance` at
-			WHERE at.employee = '{employee}'
-			AND at.attendance_date BETWEEN '{start_date}' AND '{end_date}'
-			AND at.status IN ("Present", "Work From Home")
-			AND at.roster_type='Over-Time'
-			GROUP BY at.employee
-		""", as_dict=1)
-
-		attendance_leave_details = frappe.db.sql(f"""
-			SELECT at.leave_type, COUNT(at.leave_type) AS leave_count FROM `tabAttendance` at
-				WHERE at.employee = '{employee}'
-				AND at.status = "On Leave"
-				AND at.attendance_date BETWEEN '{start_date}' AND '{end_date}'
-				Group by at.leave_type;
-			""", as_dict=1)
-
-
-		attendance_dict[employee]['working_days'] = working_days[0].working_days if working_days else 0
-		attendance_dict[employee]['do_roster_se'] = day_off[0].do if day_off else 0
-		attendance_dict[employee]['do_ot'] = day_off[0].do_ot if day_off else 0
-		attendance_dict[employee]['do_roster_nse'] = do_roster_nse[0].do if do_roster_nse else 0
-		attendance_dict[employee]['do_att'] = attendance[0].do if attendance else 0
-		attendance_dict[employee]['present_days'] = attendance[0].present_days if attendance else 0
-		attendance_dict[employee]['present_days_ot']  = present_list_ot[0].present_days_ot if present_list_ot else 0
-		attendance_dict[employee]['ab'] = attendance[0].absent if attendance else 0
-		attendance_dict[employee]['h'] = attendance[0].holiday if attendance else 0	
-		attendance_dict[employee]['ph'] = ph[0].holiday if attendance else 0	
+		holidays = {
+			"parent": cstr(frappe.db.get_value("Employee", employee, "holiday_list")),
+			"holiday_date": ["between", [start_date, end_date]],
+		}
+		do_roster_nse = frappe.db.count("Holiday", {**holidays, "weekly_off": 1})
+		ph = frappe.db.count("Holiday", {**holidays, "weekly_off": 0})
+		attendance = Counter(frappe.get_all("Attendance", filters=marked, pluck="status"))
+		present_days_ot = frappe.db.count(
+			"Attendance", {**marked, "roster_type": "Over-Time", "status": ["in", ["Present", "Work From Home"]]}
+		)
+		attendance_leave_details = get_leave_counts(employee, start_date, end_date)
+		attendance_dict[employee]['working_days'] = working_days
+		attendance_dict[employee]['do_roster_se'] = day_off
+		attendance_dict[employee]['do_ot'] = day_off_ot
+		attendance_dict[employee]['do_roster_nse'] = do_roster_nse
+		attendance_dict[employee]['do_att'] = attendance["Day Off"]
+		attendance_dict[employee]['present_days'] = attendance["Present"] + attendance["Work From Home"]
+		attendance_dict[employee]['present_days_ot']  = present_days_ot
+		attendance_dict[employee]['ab'] = attendance["Absent"]
+		attendance_dict[employee]['h'] = attendance["Holiday"]
+		attendance_dict[employee]['ph'] = ph if attendance else 0
 		for row in attendance_leave_details:
 			if row.leave_type == 'Sick Leave':
 				attendance_dict[employee]['sl'] = row.leave_count
@@ -430,10 +409,24 @@ def get_attendance(employee_list):
 				attendance_dict[employee]['ol'] = row.leave_count
 	return attendance_dict
 
+def get_leave_counts(employee, start_date, end_date):
+	at = frappe.qb.DocType("Attendance")
+	return (
+		frappe.qb.from_(at)
+		.select(at.leave_type, Count(at.leave_type).as_("leave_count"))
+		.where(at.employee == employee)
+		.where(at.status == "On Leave")
+		.where(at.attendance_date[start_date:end_date])
+		.groupby(at.leave_type)
+	).run(as_dict=True)
+
+
 @frappe.whitelist()
 def get_attendance_years():
-	year_list = frappe.db.sql_list("""select distinct YEAR(attendance_date) from tabAttendance ORDER BY YEAR(attendance_date) DESC""")
+	get_report_doc("Payroll Report")
+	Record = frappe.qb.DocType("Attendance")
+	year = Extract("year", Record.attendance_date)
+	year_list = frappe.qb.from_(Record).select(year).distinct().orderby(year, order=frappe.qb.desc).run(pluck=True)
 	if not year_list:
 		year_list = [getdate().year]
-
 	return "\n".join(str(year) for year in year_list)

@@ -5,6 +5,8 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, cint, getdate, add_to_date
 from calendar import monthrange
+from frappe.desk.query_report import get_report_doc
+from pypika.functions import Extract
 import pandas as pd
 
 employees_not_rostered = set()
@@ -186,14 +188,16 @@ class RosterEmployee(object):
 
 @frappe.whitelist()
 def get_years():
-    year_list = frappe.db.sql_list(
-        """select distinct YEAR(date) from `tabEmployee Schedule` ORDER BY YEAR(date) DESC""")
+    get_report_doc("Roster Employee")
+    Record = frappe.qb.DocType("Employee Schedule")
+    year = Extract("year", Record.date)
+    year_list = frappe.qb.from_(Record).select(year).distinct().orderby(year, order=frappe.qb.desc).run(pluck=True)
     if not year_list:
         year_list = [getdate().year]
-
     return "\n".join(str(year) for year in year_list)
 
 
 @frappe.whitelist()
 def get_employees_not_rostered():
+    get_report_doc("Roster Employee")
     return employees_not_rostered

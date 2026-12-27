@@ -3,6 +3,7 @@
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Count
 
 
 def execute(filters=None):
@@ -22,25 +23,24 @@ def get_data(filters):
     roster_type = filters.get("roster_type")
     status = filters.get("status")
 
-    base_query = """
-        SELECT name, employee, employee_name, attendance_date, roster_type, COUNT(name) as records 
-        FROM `tabAttendance`
-        WHERE attendance_date=%s AND roster_type=%s
-    """
+    Attendance = frappe.qb.DocType("Attendance")
+    query = (
+        frappe.qb.from_(Attendance)
+        .select(
+            Attendance.name, Attendance.employee, Attendance.employee_name, Attendance.attendance_date,
+            Attendance.roster_type, Count(Attendance.name).as_("records"),
+        )
+        .where(Attendance.attendance_date == attendance_date)
+        .where(Attendance.roster_type == roster_type)
+        .groupby(Attendance.employee, Attendance.attendance_date, Attendance.roster_type)
+        .having(Count(Attendance.name) > 1)
+    )
 
-    params = [attendance_date, roster_type]
-    
     # Attach status with base query if set in filter
     if status:
-        base_query += " AND status=%s"
-        params.append(status)
-    
-    base_query += """
-        GROUP BY employee, attendance_date, roster_type
-        HAVING records > 1
-    """
-    
-    result = frappe.db.sql(base_query, params, as_dict=1)
+        query = query.where(Attendance.status == status)
+
+    result = query.run(as_dict=True)
 
     data = []
 
