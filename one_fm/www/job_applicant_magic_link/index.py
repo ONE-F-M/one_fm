@@ -10,10 +10,20 @@ from dateutil.parser import parse
 from frappe import _
 from frappe.utils.password import decrypt
 from frappe.model.document import Document
-from one_fm.one_fm.doctype.magic_link.magic_link import authorize_magic_link, send_magic_link
+from one_fm.one_fm.doctype.magic_link.magic_link import get_linked_job_applicant
 from one_fm.utils import set_expire_magic_link
 
 # initialize mindee
+
+FORM_FIELDS = (
+    'one_fm_first_name', 'one_fm_second_name', 'one_fm_third_name', 'one_fm_last_name',
+    'one_fm_gender', 'one_fm_marital_status', 'one_fm_date_of_birth', 'one_fm_religion',
+    'one_fm_educational_qualification', 'one_fm_university', 'country', 'one_fm_nationality',
+    'one_fm_country_code', 'one_fm_cid_number', 'one_fm_cid_expire', 'one_fm_passport_number',
+    'one_fm_passport_type', 'one_fm_passport_issued', 'one_fm_passport_expire',
+    'one_fm_place_of_birth', 'one_fm_passport_holder_of',
+)
+
 
 @frappe.whitelist(allow_guest=True)
 def get_magic_link():
@@ -27,7 +37,7 @@ def get_magic_link():
             decrypted_magic_link = decrypt(frappe.form_dict.magic_link)
             if (frappe.db.exists("Magic Link", {'name':decrypted_magic_link})):
                 magic_link = frappe.get_doc("Magic Link", {'name':decrypted_magic_link})
-                if magic_link.expired:
+                if magic_link.expired or (magic_link.reference_doctype, magic_link.link_for) != ('Job Applicant', 'Job Applicant'):
                     result = {}
                 else:
                     job_applicant = frappe.get_doc('Job Applicant', magic_link.reference_docname)
@@ -104,8 +114,10 @@ def get_magic_link():
         frappe.log_error(message=frappe.get_traceback(), title='Magic Link')
         return result
 
-@frappe.whitelist(allow_guest=True)
-def upload_image():
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def upload_image(magic_link: str | None = None):
+    reference_doctype = 'Job Applicant'
+    reference_docname = get_linked_job_applicant(magic_link, 'Job Applicant')
     bench_path = frappe.utils.get_bench_path()
     file_path = cstr(frappe.local.site)+"/public/files/user/magic_link/"
 
@@ -114,12 +126,10 @@ def upload_image():
         os.makedirs(file_path)
 
     full_path = bench_path+'/sites/'+file_path
-    applicant_name = frappe.db.get_value(frappe.form_dict.reference_doctype, frappe.form_dict.reference_docname, 'applicant_name')
+    applicant_name = frappe.db.get_value(reference_doctype, reference_docname, 'applicant_name')
     response_data = {}
     errors = []
     # process passport
-    reference_doctype = frappe.form_dict.reference_doctype
-    reference_docname = frappe.form_dict.reference_docname
     if frappe.form_dict.passport_data_page:
         data_content = frappe._dict(frappe.form_dict.passport_data_page)
         data = data_content.data
@@ -133,8 +143,8 @@ def upload_image():
             "doctype":"File",
             "is_private":0,
             "file_url":"/files/user/magic_link/"+filename,
-            "attached_to_doctype":frappe.form_dict.reference_doctype,
-            "attached_to_name":frappe.form_dict.reference_docname
+            "attached_to_doctype":reference_doctype,
+            "attached_to_name":reference_docname
         }).insert(ignore_permissions=True)
         filedoc.db_set('file_url', file_url)
         frappe.db.set_value(reference_doctype, reference_docname, 'passport_data_page', file_url)
@@ -194,8 +204,8 @@ def upload_image():
 
             for k, v in dict(result_dict).items():
                 if(k=="country") and v:
-                    frappe.db.set_value(frappe.form_dict.reference_doctype, frappe.form_dict.reference_docname, k, country_code)
-                    frappe.db.set_value(frappe.form_dict.reference_doctype, frappe.form_dict.reference_docname, 'one_fm_passport_holder_of', country_code)
+                    frappe.db.set_value(reference_doctype, reference_docname, k, country_code)
+                    frappe.db.set_value(reference_doctype, reference_docname, 'one_fm_passport_holder_of', country_code)
                 if(k=="gender" and v):
                     # Normalize before matching — Mindee may return "F"/"f"/"Female"/" F "
                     # (case, whitespace, or full word). An exact "==" check would wrongly
@@ -245,8 +255,6 @@ def upload_image():
     # process high school certificate   
     if frappe.form_dict.high_school_certificate_page:
         data_content = frappe._dict(frappe.form_dict.high_school_certificate_page)
-        reference_doctype = frappe.form_dict.reference_doctype
-        reference_docname = frappe.form_dict.reference_docname
         data = data_content.data
         filename = "high_school-"+applicant_name+"_"+hashlib.md5(str(datetime.datetime.now()).encode('utf-8')).hexdigest()[:5]+"-"+data_content.name
         content = base64.b64decode(data)
@@ -258,8 +266,8 @@ def upload_image():
             "doctype":"File",
             "is_private":0,
             "file_url":"/files/user/magic_link/"+filename,
-            "attached_to_doctype":frappe.form_dict.reference_doctype,
-            "attached_to_name":frappe.form_dict.reference_docname
+            "attached_to_doctype":reference_doctype,
+            "attached_to_name":reference_docname
         }).insert(ignore_permissions=True)
         filedoc.db_set('file_url', file_url)
         frappe.db.set_value(reference_doctype, reference_docname, 'custom_high_school_certificate', file_url)
@@ -276,8 +284,6 @@ def upload_image():
     # civil id front
     if frappe.form_dict.civil_id_front:
         data_content = frappe._dict(frappe.form_dict.civil_id_front)
-        reference_doctype = frappe.form_dict.reference_doctype
-        reference_docname = frappe.form_dict.reference_docname
         data = data_content.data
         filename = "civil_id_front-"+applicant_name+"_"+hashlib.md5(str(datetime.datetime.now()).encode('utf-8')).hexdigest()[:5]+"-"+data_content.name
         content = base64.b64decode(data)
@@ -289,8 +295,8 @@ def upload_image():
             "doctype":"File",
             "is_private":0,
             "file_url":"/files/user/magic_link/"+filename,
-            "attached_to_doctype":frappe.form_dict.reference_doctype,
-            "attached_to_name":frappe.form_dict.reference_docname
+            "attached_to_doctype":reference_doctype,
+            "attached_to_name":reference_docname
         }).insert(ignore_permissions=True)
         filedoc.db_set('file_url', file_url)
         frappe.db.set_value(reference_doctype, reference_docname, 'civil_id_front', file_url)
@@ -373,8 +379,6 @@ def upload_image():
     # civil id Back
     if frappe.form_dict.civil_id_back:
         data_content = frappe._dict(frappe.form_dict.civil_id_back)
-        reference_doctype = frappe.form_dict.reference_doctype
-        reference_docname = frappe.form_dict.reference_docname
         data = data_content.data
         filename = "civil_id_back-"+applicant_name+"_"+hashlib.md5(str(datetime.datetime.now()).encode('utf-8')).hexdigest()[:5]+"-"+data_content.name
         content = base64.b64decode(data)
@@ -386,8 +390,8 @@ def upload_image():
             "doctype":"File",
             "is_private":0,
             "file_url":"/files/user/magic_link/"+filename,
-            "attached_to_doctype":frappe.form_dict.reference_doctype,
-            "attached_to_name":frappe.form_dict.reference_docname
+            "attached_to_doctype":reference_doctype,
+            "attached_to_name":reference_docname
         }).insert(ignore_permissions=True)
         filedoc.db_set('file_url', file_url)
         frappe.db.set_value(reference_doctype, reference_docname, 'civil_id_back', file_url)
@@ -436,36 +440,39 @@ def delete_existing_files(reference_doctype,reference_docname, file_url_filter, 
         frappe.log_error(message=frappe.get_traceback(), title="Error deleting existing files")
 
 
-@frappe.whitelist(allow_guest=True)
-def update_job_applicant():
-    try:
-        data = frappe.form_dict
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def update_job_applicant(field: str, value: str, magic_link: str | None = None):
+    job_applicant = get_linked_job_applicant(magic_link, 'Job Applicant')
+    if field not in FORM_FIELDS:
+        frappe.throw(_("This field cannot be changed from this form."))
 
+    try:
         # All fields for name
-        name_fields = ['applicant_name', 'one_fm_first_name', 'one_fm_second_name', 'one_fm_third_name', 'one_fm_fourth_name', 'one_fm_last_name']
+        name_fields = ['one_fm_first_name', 'one_fm_second_name', 'one_fm_third_name', 'one_fm_last_name']
 
         # If updated field is a name field then convert it into title case
-        if data.field in name_fields:
-            data.value = data.value.title()
+        if field in name_fields:
+            value = value.title()
 
         # Update field
-        frappe.db.set_value(data.doctype, data.docname, data.field, data.value)
+        frappe.db.set_value('Job Applicant', job_applicant, field, value)
 
-        if data.field=='one_fm_last_name':
-            frappe.db.set_value(data.doctype, data.docname, 'applicant_name', frappe.db.get_value(data.doctype, data.docname, 'one_fm_first_name') + ' ' + data.value)
-        if data.field=='one_fm_first_name':
-            frappe.db.set_value(data.doctype, data.docname, 'applicant_name', data.value+' '+frappe.db.get_value(data.doctype, data.docname, 'one_fm_last_name'))
+        if field=='one_fm_last_name':
+            frappe.db.set_value('Job Applicant', job_applicant, 'applicant_name', frappe.db.get_value('Job Applicant', job_applicant, 'one_fm_first_name') + ' ' + value)
+        if field=='one_fm_first_name':
+            frappe.db.set_value('Job Applicant', job_applicant, 'applicant_name', value+' '+frappe.db.get_value('Job Applicant', job_applicant, 'one_fm_last_name'))
     except Exception as e:
         return {'error':str(e)}
 
     return {'msg':'success'}
 
 
-@frappe.whitelist(allow_guest=True)
-def submit_job_applicant(job_applicant):
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def submit_job_applicant(magic_link: str | None = None):
+    job_applicant = get_linked_job_applicant(magic_link, 'Job Applicant')
     try:
-        set_expire_magic_link('Job Applicant', job_applicant, 'Job Applicant')
         select_applicant_on_magic_link_submit(job_applicant)
+        set_expire_magic_link('Job Applicant', job_applicant, 'Job Applicant')
         return {'msg':'Your application has been successfully submitted, we will be intouch soonest.'}
     except Exception as e:
         frappe.log_error(message=frappe.get_traceback(), title='Magic Link: submit_job_applicant')
