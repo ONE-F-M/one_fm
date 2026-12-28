@@ -3,6 +3,8 @@
 from pathlib import Path
 
 import frappe
+from frappe.desk.query_report import get_report_doc, run
+from frappe.modules.import_file import import_file_by_path
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.accommodation.report.accommodation_checkin_checkout_report import (
@@ -29,9 +31,56 @@ from one_fm.tests.test_api_lookup_security import QUOTE, _seed, _user
 
 VIEWER = "report-viewer@example.com"
 OUTSIDER = "report-outsider@example.com"
+ALL_ROLES = "report-all-roles@example.com"
+EMPLOYEE = "report-employee@example.com"
+NOBODY = "report-nobody@example.com"
 
 # fails on import, so it cannot run
 UNRUNNABLE = {"issue_type.py"}
+
+REWRITTEN = [
+	"Accommodation Checkin Checkout Report",
+	"Accommodation List",
+	"Accommodation Meter Reading Report",
+	"Accommodation Nationalities",
+	"Annual Leave Tracker",
+	"Applicant Lead Report",
+	"Attendance Status per Supervisor",
+	"Bed Space Detailed Report",
+	"Bug Fix Prompt Counts",
+	"Daily Roster Projection View",
+	"Duplicate Attendance",
+	"ERF Report",
+	"Employee Annual Leave Calculation",
+	"Employee Indemnity Summary",
+	"Employees Not Using App",
+	"Head Hunt Count",
+	"Item Reservation Stock Balance",
+	"Job Applicant Report",
+	"Job Applicant Score",
+	"Justification Report",
+	"Monthly Consumption Report",
+	"Operations Monthly Attendance Sheet",
+	"Payroll Report",
+	"Post Attendance Sheet",
+	"Proof of Work",
+	"Purchase Request",
+	"Purchase Tracker",
+	"Quotation Comparison Sheet Report",
+	"Request for Material Report",
+	"Request for Purchase Report",
+	"Request for Supplier Quotation",
+	"Roster Employee",
+	"Roster Post",
+	"Roster Projection View",
+	"Shift-Area-Post Details",
+	"Summary Attendance Report",
+	"Supplier Purchase Order",
+	"Uniform Details",
+	"Uniform Expiry Report",
+	"Uniform Issued Report",
+	"Units List Report",
+]
 
 HELPERS = [
 	payroll_report.get_attendance_years,
@@ -64,6 +113,45 @@ class TestReportRoles(FrappeTestCase):
 		left = frappe.get_all("Has Role", {"parent": custom, "parenttype": "Custom Role"}, pluck="role")
 		self.assertNotIn("Employee", left)
 		self.assertIn("Support Team", left)
+
+
+class TestReportAccess(FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		roles = frappe.get_all("Has Role", {"parenttype": "Report", "parent": ["in", REWRITTEN]}, pluck="role")
+		_user(ALL_ROLES, sorted(set(roles) | {"System Manager"}))
+		_user(EMPLOYEE, ["Employee"])
+		_user(NOBODY, [])
+		# apply the report files and the patch, as migrate does on deploy
+		for report in patch_roles.REPORT_ROLES:
+			module = frappe.db.get_value("Report", report, "module")
+			folder = frappe.scrub(report)
+			import_file_by_path(frappe.get_module_path(module, "report", folder, f"{folder}.json"))
+		patch_roles.execute()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def test_a_user_with_the_roles_may_open_every_rewritten_report(self):
+		frappe.set_user(ALL_ROLES)
+		for report in REWRITTEN:
+			with self.subTest(report=report):
+				self.assertEqual(get_report_doc(report).name, report)
+
+	def test_a_user_without_access_cannot_run_any_rewritten_report(self):
+		frappe.set_user(NOBODY)
+		for report in REWRITTEN:
+			with self.subTest(report=report):
+				self.assertRaises(frappe.PermissionError, run, report)
+
+	def test_employee_cannot_run_the_reports_it_was_removed_from(self):
+		frappe.set_user(EMPLOYEE)
+		for report in patch_roles.REPORT_ROLES:
+			if not frappe.db.exists("Report", {"name": report, "disabled": 0}):
+				continue
+			with self.subTest(report=report):
+				self.assertRaises(frappe.PermissionError, run, report)
 
 
 class TestReportQueries(FrappeTestCase):
