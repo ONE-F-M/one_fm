@@ -13,10 +13,13 @@ from one_fm.api.mobile import Leave_application as mobile_leave
 from one_fm.api.mobile import legal as mobile_legal
 from one_fm.api.mobile import task_management
 from one_fm.api.v1 import dashboard_utils as v1_dashboard
+from one_fm.api.v1 import leave_application as v1_leave
 from one_fm.api.v1 import legal as v1_legal
 from one_fm.api.v2 import dashboard_utils as v2_dashboard
+from one_fm.api.v2 import leave_application as v2_leave
 from one_fm.api.v2 import legal as v2_legal
 from one_fm.api.v2 import uniform_request
+from one_fm.legal.doctype.penalty_issuance.penalty_issuance import get_current_penalty_location
 from one_fm.one_fm.doctype.item_request.item_request import get_data
 from one_fm.one_fm.doctype.purchase_request.purchase_request import get_sites
 from one_fm.www.knowledge_base.kbcategory import index as category_page
@@ -225,6 +228,20 @@ class TestApiLookupSecurity(FrappeTestCase):
 				with self.subTest(method=f"{method.__module__}.{method.__name__}"):
 					self.assertRaises(frappe.PermissionError, method, *args)
 
+	def test_penalty_location_finds_the_shift_at_the_site(self):
+		frappe.db.set_value("Operations Shift", self.active_shift, {"start_time": "00:00:00", "end_time": "23:59:59"})
+		frappe.db.set_value("Operations Shift", self.idle_shift, {"start_time": None, "end_time": None})
+		now = f"{today()} 12:00:00"
+		with self.set_user(ISSUER):
+			self.assertEqual(get_current_penalty_location("29.0,48.0", now)["shift"], self.active_shift)
+			# the backslash and quote would end a hand-built string literal
+			self.assertEqual(get_current_penalty_location("29.0,48.0", '\\" OR 1=1 -- '), "")
+			self.assertRaises(
+				frappe.ValidationError, get_current_penalty_location, "29.0) OR (1,48.0", now
+			)
+		with self.set_user(OUTSIDER):
+			self.assertRaises(frappe.PermissionError, get_current_penalty_location, "29.0,48.0", now)
+
 	def test_shift_dashboard_for_own_employee(self):
 		with self.set_user(ISSUER):
 			response = _call(v1_dashboard.get_employee_shift, self.employee)
@@ -298,6 +315,19 @@ class TestApiLookupSecurity(FrappeTestCase):
 			self.assertIsNone(mobile_leave.fetch_leave_approver(self.other))
 		with self.set_user(OUTSIDER):
 			self.assertRaises(frappe.PermissionError, mobile_leave.fetch_leave_approver, self.employee)
+
+	def test_older_leave_approver_endpoints_check_the_employee(self):
+		# who the approver is does not matter here, only who may ask
+		for module, resolver, result in (
+			(v1_leave, "get_approver_user", ISSUER),
+			(v2_leave, "get_action_user", (ISSUER, None)),
+		):
+			with self.subTest(module=module.__name__), patch.object(module, resolver, return_value=result):
+				with self.set_user(ISSUER):
+					module.fetch_leave_approver(self.employee)
+					module.fetch_leave_approver(self.other)  # HR can look up another employee
+				with self.set_user(OUTSIDER):
+					self.assertRaises(frappe.PermissionError, module.fetch_leave_approver, self.employee)
 
 	def test_tasks_are_the_callers_own(self):
 		if not frappe.db.has_column("Task", "site"):
