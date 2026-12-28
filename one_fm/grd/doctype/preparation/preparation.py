@@ -610,15 +610,85 @@ def handle_creation_of_grd_docs(row,source):
 
     preparation = frappe.get_doc("Preparation", source)
     task_data = {"row_names": [row.name]}
+    result = {}
     exec(script, {  # noqa: S102
         **task_data,
         "__builtins__": __builtins__,
         "frappe": frappe,
         "doc": preparation,
         "task_data": task_data,
-        "result": {},
+        "result": result,
         "context_doctype": preparation.doctype,
         "context_docname": preparation.name,
+    })
+    return result
+
+
+def row_has_documents(preparation, employee):
+    """Whether the batch already opened any document for this employee."""
+    return any(
+        frappe.db.exists(doctype, {"preparation": preparation, "employee": employee})
+        for doctype in BATCH_DOCUMENTS
+    )
+
+
+def open_batch_documents(preparation, user=None):
+    """Open the documents of every row of a submitted Preparation, in a background job.
+
+    The Create Preparation Documents script queues this on submit. Each row takes several
+    seconds, so a large batch run inside the submit request outlived the web timeout and
+    stopped part way, leaving the later rows with no documents and nothing in the log.
+
+    Each row is committed on its own, so a job that stops keeps the rows it finished, and
+    a row that already has documents is skipped, so the job can simply be run again. It
+    runs as the user who submitted, because the documents' tasks are assigned to their
+    owner. Rows that could not be opened are sent to that user as a notification, in
+    place of the message the submit used to show.
+    """
+    if user and frappe.db.get_value("User", user, "enabled"):
+        frappe.set_user(user)
+
+    doc = frappe.get_doc("Preparation", preparation)
+    if doc.docstatus != 1:
+        return
+
+    failed = []
+    for row in doc.preparation_record:
+        if not row.employee or row_has_documents(doc.name, row.employee):
+            continue
+        try:
+            result = handle_creation_of_grd_docs(row, doc.name)
+            frappe.db.commit()
+            if (result or {}).get("documents_not_created"):
+                failed.append(row)
+        except Exception:
+            frappe.db.rollback()
+            frappe.log_error(
+                title=_("Preparation {0}: documents not created for {1}").format(doc.name, row.employee),
+                reference_doctype="Preparation",
+                reference_name=doc.name,
+            )
+            failed.append(row)
+
+    if failed:
+        notify_rows_not_opened(doc, failed)
+
+
+def notify_rows_not_opened(doc, rows):
+    """Tell the submitter which rows are missing documents, so they can correct and reopen them."""
+    from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
+
+    names = "".join(
+        "<li>{0}: {1}</li>".format(escape_html(cstr(row.employee)), escape_html(cstr(row.full_name)))
+        for row in rows
+    )
+    enqueue_create_notification(frappe.session.user, {
+        "subject": _("{0}: documents could not be created for {1} employee(s)").format(doc.name, len(rows)),
+        "email_content": "<p>" + _("Correct the cause and open them from the employee's record, or amend the row's Action.")
+            + "</p><ul>" + names + "</ul><p>" + _("The details are in the Error Log.") + "</p>",
+        "document_type": "Preparation",
+        "document_name": doc.name,
+        "type": "Alert",
     })
 
 
