@@ -5,6 +5,7 @@
 from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
+from one_fm.one_fm.doctype.item_request.item_request import search_project_sites
 from frappe.utils import cint, cstr, flt, nowdate, comma_and, date_diff, getdate
 
 class PurchaseRequest(Document):
@@ -64,22 +65,10 @@ class PurchaseRequest(Document):
 
 
 @frappe.whitelist()
-def get_sites(doctype, txt, searchfield, start, page_len, filters):
-    return frappe.db.sql("""select site from `tabProject Sites`
-        where parent=%(project)s
-            and ({key} like %(txt)s
-                or site like %(txt)s)
-        order by
-            if(locate(%(_txt)s, site), locate(%(_txt)s, site), 99999),
-            idx desc,
-            site
-        limit %(start)s, %(page_len)s""".format(**{
-            'key': searchfield
-        }), {
-            'txt': "%s%%" % txt,
-            '_txt': txt.replace("%", ""),
-            'start': start,
-            'page_len': page_len,
-            'project': filters.get('project')
-        })
+@frappe.validate_and_sanitize_search_inputs
+def get_sites(doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict):
+    frappe.has_permission("Purchase Request", "read", throw=True)
+    Site = frappe.qb.DocType("Project Sites")
+    matches = Site[searchfield].like(f"{txt}%") | Site.site.like(f"{txt}%")
+    return search_project_sites(filters.get("project"), matches, txt, start, page_len)
 

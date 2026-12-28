@@ -122,29 +122,9 @@ def get_columns():
 
 def get_data(filters):
 	data = []
-	conditions, values = get_conditions(filters)
 	
 	# Fetch Leave Applications
-	query = f"""
-		SELECT
-			la.name, la.employee, la.employee_name, la.from_date, la.to_date, 
-			la.status, la.workflow_state, la.modified,
-			la.custom_reliever_ as reliever_id, la.custom_reliever_name as reliever_name,
-			la.return_ticket_submitted, la.actual_return_date,
-			emp.designation, emp.project, emp.reports_to, emp.status as employee_status,
-            emp.site as employee_site
-		FROM
-			`tabLeave Application` la
-		LEFT JOIN
-			`tabEmployee` emp ON la.employee = emp.name
-		WHERE
-			la.leave_type = 'Annual Leave'
-			and la.docstatus != 2
-			{conditions}
-		ORDER BY la.from_date DESC
-	"""
-	
-	leaves = frappe.db.sql(query, values, as_dict=1)
+	leaves = get_leaves(filters)
 
 	for leave in leaves:
 		row = leave.copy()
@@ -211,28 +191,32 @@ def get_data(filters):
 		
 	return data
 
-def get_conditions(filters):
-	conditions = ""
-	values = {}
-	
+def get_leaves(filters):
+	la = frappe.qb.DocType("Leave Application")
+	emp = frappe.qb.DocType("Employee")
+	query = (
+		frappe.qb.from_(la)
+		.left_join(emp).on(la.employee == emp.name)
+		.select(
+			la.name, la.employee, la.employee_name, la.from_date, la.to_date,
+			la.status, la.workflow_state, la.modified,
+			la.custom_reliever_.as_("reliever_id"), la.custom_reliever_name.as_("reliever_name"),
+			la.return_ticket_submitted, la.actual_return_date,
+			emp.designation, emp.project, emp.reports_to, emp.status.as_("employee_status"),
+			emp.site.as_("employee_site"),
+		)
+		.where(la.leave_type == "Annual Leave")
+		.where(la.docstatus != 2)
+		.orderby(la.from_date, order=frappe.qb.desc)
+	)
 	if filters.get("employee"):
-		conditions += " AND la.employee = %(employee)s"
-		values["employee"] = filters.get("employee")
-		
+		query = query.where(la.employee == filters.get("employee"))
 	if filters.get("department"):
-		conditions += " AND emp.department = %(department)s"
-		values["department"] = filters.get("department")
-		
+		query = query.where(emp.department == filters.get("department"))
 	if filters.get("project"):
-		conditions += " AND emp.project = %(project)s"
-		values["project"] = filters.get("project")
-		
+		query = query.where(emp.project == filters.get("project"))
 	if filters.get("from_date"):
-		conditions += " AND la.from_date >= %(from_date)s"
-		values["from_date"] = filters.get("from_date")
-		
+		query = query.where(la.from_date >= filters.get("from_date"))
 	if filters.get("to_date"):
-		conditions += " AND la.to_date <= %(to_date)s"
-		values["to_date"] = filters.get("to_date")
-		
-	return conditions, values
+		query = query.where(la.to_date <= filters.get("to_date"))
+	return query.run(as_dict=True)

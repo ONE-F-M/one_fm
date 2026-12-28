@@ -5,6 +5,7 @@ from itertools import groupby
 
 import frappe
 from frappe import _
+from frappe.desk.query_report import get_report_doc
 from frappe.query_builder.functions import Count, Extract, Sum
 from frappe.utils import cint, cstr, getdate
 
@@ -155,6 +156,7 @@ def get_attendance_records(filters):
 @frappe.whitelist()
 def get_attendance_years():
 	"""Returns all the years for which attendance records exist"""
+	get_report_doc("Proof of Work")
 	Attendance = frappe.qb.DocType("Attendance")
 	year_list = (
 		frappe.qb.from_(Attendance).select(Extract("year", Attendance.attendance_date).as_("year")).distinct()

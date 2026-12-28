@@ -250,20 +250,18 @@ def get_uniform_items() -> dict:
 
 def _issued_uniform_items(employee) -> list:
 	"""What this employee was actually issued, most recent first, one row per item."""
-	rows = frappe.db.sql(
-		"""
-		SELECT eui.item AS item_code, eui.item_name
-		FROM `tabEmployee Uniform Item` eui
-		JOIN `tabEmployee Uniform` eu ON eu.name = eui.parent
-		WHERE eu.employee = %(employee)s
-		  AND eu.type = 'Issue'
-		  AND eu.docstatus = 1
-		  AND eui.item IS NOT NULL
-		ORDER BY eu.issued_on DESC
-		""",
-		{"employee": employee},
-		as_dict=True,
-	)
+	Item = frappe.qb.DocType("Employee Uniform Item")
+	Uniform = frappe.qb.DocType("Employee Uniform")
+	rows = (
+		frappe.qb.from_(Item)
+		.inner_join(Uniform).on(Uniform.name == Item.parent)
+		.select(Item.item.as_("item_code"), Item.item_name)
+		.where(Uniform.employee == employee)
+		.where(Uniform.type == "Issue")
+		.where(Uniform.docstatus == 1)
+		.where(Item.item.isnotnull())
+		.orderby(Uniform.issued_on, order=frappe.qb.desc)
+	).run(as_dict=True)
 
 	seen, items = set(), []
 	for row in rows:

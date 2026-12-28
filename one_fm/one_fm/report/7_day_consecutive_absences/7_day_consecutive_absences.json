@@ -11,7 +11,7 @@
  "is_standard": "Yes",
  "letter_head": "ONEFM",
  "letterhead": null,
- "modified": "2025-08-26 00:16:10.032208",
+ "modified": "2026-12-27 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "one_fm",
  "name": "7-Day Consecutive Absences",
@@ -33,12 +33,6 @@
   },
   {
    "role": "Payroll Operator"
-  },
-  {
-   "role": "Employee"
-  },
-  {
-   "role": "Employee Self Service"
   }
  ],
  "timeout": 0

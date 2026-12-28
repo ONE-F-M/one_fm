@@ -2,73 +2,59 @@
 # For license information, please see license.txt
 
 import frappe
+from pypika.functions import Date
 
 def get_data(filters):
     filters = filters or {}
-    conditions = ["rfp.docstatus = 1"] # only submitted RFP
-    params = {}
+    rfp = frappe.qb.DocType("Request for Purchase")
+    item = frappe.qb.DocType("Request for Purchase Quotation Item")
+    rfm = frappe.qb.DocType("Request for Material")
+    query = (
+        frappe.qb.from_(rfp)
+        .inner_join(item).on(item.parent == rfp.name)
+        .left_join(rfm).on(rfm.name == rfp.request_for_material)
+        .select(
+            rfp.name.as_("rfp_no"),
+            Date(rfp.creation).as_("rfp_date"),
+            rfp.type.as_("type"),
+            rfp.currency,
+            rfp.employee.as_("employee_id"),
+            rfp.employee_name.as_("employee_name"),
+            rfp.department.as_("department"),
+            rfp.project.as_("project"),
+            rfm.site.as_("operation_site"),
+            rfm.erf.as_("erf_no"),
+            item.item_code.as_("item_code"),
+            item.qty.as_("qty"),
+            item.uom.as_("uom"),
+            item.supplier.as_("supplier"),
+            (item.rate * item.qty).as_("rfp_amount"),
+            item.base_amount.as_("rfp_amount_company_currency"),
+        )
+        .where(rfp.docstatus == 1)  # only submitted RFP
+        .where(item.item_code.isnotnull())
+        .orderby(rfp.creation)
+    )
 
     # Date range on creation
     if filters.get("from_date"):
-        conditions.append("DATE(rfp.creation) >= %(from_date)s")
-        params["from_date"] = filters.get("from_date")
+        query = query.where(Date(rfp.creation) >= filters.get("from_date"))
     if filters.get("to_date"):
-        conditions.append("DATE(rfp.creation) <= %(to_date)s")
-        params["to_date"] = filters.get("to_date")
+        query = query.where(Date(rfp.creation) <= filters.get("to_date"))
 
-    if filters.get("rfp_no"):
-        conditions.append("rfp.name = %(rfp_no)s")
-        params["rfp_no"] = filters.get("rfp_no")
-    if filters.get("rfp_type"):
-        conditions.append("rfp.type = %(rfp_type)s")
-        params["rfp_type"] = filters.get("rfp_type")
-    if filters.get("project"):
-        conditions.append("rfp.project = %(project)s")
-        params["project"] = filters.get("project")
-    if filters.get("site"):
-        conditions.append("rfm.site = %(site)s")
-        params["site"] = filters.get("site")
-    if filters.get("employee_id"):
-        conditions.append("rfp.employee = %(employee_id)s")
-        params["employee_id"] = filters.get("employee_id")
-    if filters.get("department"):
-        conditions.append("rfp.department = %(department)s")
-        params["department"] = filters.get("department")
-    if filters.get("erf_no"):
-        conditions.append("rfm.erf = %(erf_no)s")
-        params["erf_no"] = filters.get("erf_no")
+    for key, column in (
+        ("rfp_no", rfp.name),
+        ("rfp_type", rfp.type),
+        ("project", rfp.project),
+        ("site", rfm.site),
+        ("employee_id", rfp.employee),
+        ("department", rfp.department),
+        ("erf_no", rfm.erf),
+    ):
+        if filters.get(key):
+            query = query.where(column == filters.get(key))
 
-    where_clause = " AND ".join(conditions) if conditions else "1=1"
-
-    rows = frappe.db.sql(
-        f"""
-        SELECT
-            rfp.name AS rfp_no,
-            DATE(rfp.creation) AS rfp_date,
-            rfp.type AS type,
-            rfp.currency,
-            rfp.employee AS employee_id,
-            rfp.employee_name AS employee_name,
-            rfp.department AS department,
-            rfp.project AS project,
-            rfm.site AS operation_site,
-            rfm.erf AS erf_no,
-            item.item_code AS item_code,
-            item.qty AS qty,
-            item.uom AS uom,
-            item.supplier AS supplier,
-            (item.rate * item.qty) AS rfp_amount,
-            item.base_amount AS rfp_amount_company_currency
-        FROM `tabRequest for Purchase` rfp
-        INNER JOIN `tabRequest for Purchase Quotation Item` item ON item.parent = rfp.name
-        LEFT JOIN `tabRequest for Material` rfm ON rfm.name = rfp.request_for_material
-        WHERE {where_clause}
-          AND item.item_code IS NOT NULL
-        ORDER BY rfp.creation ASC
-        """,
-        params,
-        as_dict=True,
-    )
+    rows = query.run(as_dict=True)
 
     # Collect RFP/item pairs for Purchase Orders mapping
     if not rows:
@@ -77,17 +63,15 @@ def get_data(filters):
     # Build mapping: (rfp_no, item_code) -> set of PO names
     rfp_nos = {r["rfp_no"] for r in rows}
     # Fetch all relevant PO names and items in one query
-    po_rows = frappe.db.sql(
-        """
-        SELECT po.name AS po_name, poi.item_code, po.one_fm_request_for_purchase AS rfp_no
-        FROM `tabPurchase Order` po
-        INNER JOIN `tabPurchase Order Item` poi ON poi.parent = po.name
-        WHERE po.docstatus IN (0,1)
-          AND po.one_fm_request_for_purchase IN (%s)
-        """ % (",".join(["%s"] * len(rfp_nos))),
-        tuple(rfp_nos),
-        as_dict=True,
-    )
+    po = frappe.qb.DocType("Purchase Order")
+    poi = frappe.qb.DocType("Purchase Order Item")
+    po_rows = (
+        frappe.qb.from_(po)
+        .inner_join(poi).on(poi.parent == po.name)
+        .select(po.name.as_("po_name"), poi.item_code, po.one_fm_request_for_purchase.as_("rfp_no"))
+        .where(po.docstatus.isin([0, 1]))
+        .where(po.one_fm_request_for_purchase.isin(list(rfp_nos)))
+    ).run(as_dict=True)
     po_map = {}
     for pr in po_rows:
         if not pr.get("item_code"):

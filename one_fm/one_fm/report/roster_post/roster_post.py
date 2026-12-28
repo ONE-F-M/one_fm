@@ -6,6 +6,8 @@ from frappe import _
 from frappe.utils import cstr, cint, getdate, add_to_date
 from calendar import monthrange
 from frappe import msgprint
+from frappe.desk.query_report import get_report_doc
+from pypika.functions import Extract
 import pandas as pd
 
 operations_roles_not_filled = set()
@@ -142,13 +144,16 @@ class RosterPost(object):
 
 @frappe.whitelist()
 def get_years():
-	year_list = frappe.db.sql_list("""select distinct YEAR(date) from `tabEmployee Schedule` ORDER BY YEAR(date) DESC""")
+	get_report_doc("Roster Post")
+	Record = frappe.qb.DocType("Employee Schedule")
+	year = Extract("year", Record.date)
+	year_list = frappe.qb.from_(Record).select(year).distinct().orderby(year, order=frappe.qb.desc).run(pluck=True)
 	if not year_list:
 		year_list = [getdate().year]
-
 	return "\n".join(str(year) for year in year_list)
 
 
 @frappe.whitelist()
 def get_operations_roles_not_filled():
-	return operations_roles_not_filled	
+	get_report_doc("Roster Post")
+	return operations_roles_not_filled

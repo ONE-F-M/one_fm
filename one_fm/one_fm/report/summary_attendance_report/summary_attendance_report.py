@@ -4,6 +4,7 @@
 import frappe
 import time
 from frappe import _
+from frappe.query_builder.functions import Count
 from frappe.utils import getdate
 from datetime import timedelta, date
 
@@ -15,25 +16,16 @@ def execute(filters=None):
     return columns, data
 
 def use_the_app(date):
-    sql_result = frappe.db.sql(f"SELECT  employee from  `tabEmployee Checkin` where date = '{date}'",as_dict=1)
-    if sql_result:
-        employees=[each.employee for each in sql_result]
-        employees_set = set(employees) # remove duplicates
-        employee_list = list(employees_set)
-        return len(employee_list)
-    else:
-        return 0
+    return len(set(get_checked_in_employees(date)))
+
+def get_checked_in_employees(date):
+    return frappe.get_all("Employee Checkin", filters={"date": date}, pluck="employee")
     
 
 def fetch_no_checkin(date,active_employees):
-    sql_result = frappe.db.sql(f"SELECT  employee from  `tabEmployee Checkin` where date = '{date}'",as_dict=1)
-    if sql_result:
-        employees=[each.employee for each in sql_result]
-        employees_set = set(employees) # remove duplicates
-        employee_list = list(employees_set)
-        # checkin_employees = [i.employee for i in sql_result]
-        no_checkin_employees =  [one for one in active_employees if one not in employee_list]
-        return len(no_checkin_employees)
+    employee_list = set(get_checked_in_employees(date))
+    if employee_list:
+        return len([one for one in active_employees if one not in employee_list])
     return 0
         
 
@@ -47,22 +39,16 @@ def get_not_applicable(date,active_employees):
 
 
 def get_scheduled_employees(date):
-    value = frappe.db.sql(f"""SELECT DISTINCT employee from `tabEmployee Schedule` where date = '{date}'  """,as_dict=1)
-    return [each.employee for each in value] if value else list() 
+    return frappe.get_all("Employee Schedule", filters={"date": date}, pluck="employee")
     
 
 def get_assigned_shift(date):
-    value = frappe.db.sql(f"""SELECT DISTINCT employee from `tabShift Assignment` where start_date = '{date}'  """,as_dict=1)
-    return [each.employee for each in value] if value else list() 
+    return frappe.get_all("Shift Assignment", filters={"start_date": date}, pluck="employee")
 
 
 def get_exited_employees(date):
     # Get the count of justified records from that date
-    sql_result = frappe.db.sql(f"""SELECT Count(name) as exited from `tabEmployee` where status = 'Left' and relieving_date = '{date}' """,as_dict = 1)
-    if sql_result:
-        return sql_result[0].get('exited')
-    else:
-        return 0
+    return frappe.db.count("Employee", {"status": "Left", "relieving_date": date})
     
 
 
@@ -74,10 +60,26 @@ def get_row(value,datapack):
 
 def get_justified(selected_date):
     #Get the count of justified records from that date
-    sql_result = frappe.db.sql(f"""SELECT Count(justification) as c_justification from `tabAttendance Check` where docstatus = 1 and date = '{selected_date}' and justification IS NOT NULL""",as_dict = 1)
-    if sql_result:
-        return sql_result[0].get('c_justification')
-    return 0
+    Check = frappe.qb.DocType("Attendance Check")
+    return (
+        frappe.qb.from_(Check)
+        .select(Count(Check.justification))
+        .where(Check.docstatus == 1)
+        .where(Check.date == selected_date)
+        .where(Check.justification.isnotnull())
+    ).run()[0][0]
+
+def get_day_counts(cur_date):
+    def attendance(status, **filters):
+        return frappe.db.count("Attendance", {"docstatus": 1, "status": status, "attendance_date": cur_date, **filters})
+
+    return frappe._dict(
+        absent=frappe.db.count("Attendance Check", {"docstatus": 1, "attendance_status": "Absent", "date": cur_date}),
+        day_off=attendance("Day Off"),
+        sick_leave=attendance("On Leave", leave_type="Sick Leave"),
+        annual_leave=attendance("On Leave", leave_type="Annual Leave"),
+        work_from_home=attendance("Work From Home"),
+    )
 
 
 
@@ -87,15 +89,7 @@ def update_data(cur_date,dates,datapack,active_employees):
     value_fields = ['Use the App','Justified','Absent (AB)','Day Off (DO)','Sick Leave (SL)',\
               'Annual Leave (AL)','Work From Home (WFH)','Exited (EX)',"NA","Didn't Use the App"]
     #Get the attendance for each day
-    sql_query = f"""SELECT 
-                                (Select count(status) from `tabAttendance` where docstatus=1 and status = 'Present' and  attendance_date ='{cur_date}') as present,
-                                (Select count(attendance_status) from `tabAttendance Check` where docstatus=1 and attendance_status = 'Absent' and  date ='{cur_date}') as absent,
-                                (Select count(status) from `tabAttendance` where docstatus=1 and status = 'Day Off' and  attendance_date ='{cur_date}') as day_off,
-                                (Select count(status) from `tabAttendance` where docstatus=1 and status = 'On Leave' and leave_type ='Sick Leave' and  attendance_date ='{cur_date}') as sick_leave,
-                                (Select count(status) from `tabAttendance` where docstatus=1 and status = 'On Leave' and leave_type ='Annual Leave' and  attendance_date ='{cur_date}') as annual_leave,
-                                (Select count(status) from `tabAttendance` where docstatus=1 and status = 'Work From Home'  and  attendance_date ='{cur_date}') as work_from_home
-                """
-    sql_result = frappe.db.sql(sql_query,as_dict=1)
+    sql_result = [get_day_counts(cur_date)]
     for one in value_fields:
         if (datapack):
             index = get_row(one,datapack)

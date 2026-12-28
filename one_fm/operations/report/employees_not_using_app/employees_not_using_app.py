@@ -16,22 +16,33 @@ def execute(filters=None):
 
 
 def get_data(filters):
-	conditions = f""" sa.start_date='{filters.date}' AND sa.company="{filters.company}" """
-	if filters.supervisor:
-		conditions += f""" AND os.supervisor='{filters.supervisor}'"""
-	query = frappe.db.sql(f"""
-		SELECT sa.employee, sa.employee_name, sa.start_date, os.supervisor, os.supervisor_name,
-		sa.name as shift_assignment, sa.shift as operations_shift, em.employee_id
-		FROM `tabShift Assignment` sa RIGHT JOIN `tabOperations Shift` os ON os.name=sa.shift
-		RIGHT JOIN `tabEmployee` em ON sa.employee=em.name
-		WHERE {conditions}
-		AND sa.employee IN (
-			SELECT employee FROM `tabAttendance`
-			WHERE attendance_date='{filters.date}' AND status='Absent'
+	Assignment = frappe.qb.DocType("Shift Assignment")
+	Shift = frappe.qb.DocType("Operations Shift")
+	Employee = frappe.qb.DocType("Employee")
+	Attendance = frappe.qb.DocType("Attendance")
+	absent = (
+		frappe.qb.from_(Attendance)
+		.select(Attendance.employee)
+		.where(Attendance.attendance_date == filters.date)
+		.where(Attendance.status == "Absent")
+	)
+	query = (
+		frappe.qb.from_(Assignment)
+		.inner_join(Shift).on(Shift.name == Assignment.shift)
+		.inner_join(Employee).on(Assignment.employee == Employee.name)
+		.select(
+			Assignment.employee, Assignment.employee_name, Assignment.start_date, Shift.supervisor,
+			Shift.supervisor_name, Assignment.name.as_("shift_assignment"),
+			Assignment.shift.as_("operations_shift"), Employee.employee_id,
 		)
-		ORDER BY sa.employee_name
-	""", as_dict=1)
-	return query
+		.where(Assignment.start_date == filters.date)
+		.where(Assignment.company == filters.company)
+		.where(Assignment.employee.isin(absent))
+		.orderby(Assignment.employee_name)
+	)
+	if filters.supervisor:
+		query = query.where(Shift.supervisor == filters.supervisor)
+	return query.run(as_dict=True)
 
 def get_columns():
 	return [
@@ -88,18 +99,3 @@ def get_columns():
 			'width': 350,
 		},
 	]
-
-
-
-def get_supervisors():
-	frappe.db.sql("""
-		SELECT DISTINCT supervisor, supervisor_name
-		FROM `tabOperations Shift`
-		WHERE supervisor NOT IN ('')
-	""", as_dict=1)
-
-
-@frappe.whitelist()
-def get_filter_supervisor():
-	#  for the browser filters
-	return [i.supervisor for i in get_supervisors()]
