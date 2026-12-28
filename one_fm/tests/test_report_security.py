@@ -21,6 +21,9 @@ from one_fm.one_fm.report.post_attendance_sheet import post_attendance_sheet
 from one_fm.one_fm.report.proof_of_work import proof_of_work
 from one_fm.one_fm.report.roster_employee import roster_employee
 from one_fm.one_fm.report.roster_post import roster_post
+from one_fm.purchase.report.item_reservation_stock_balance import (
+	item_reservation_stock_balance as reservation_report,
+)
 from one_fm.patches.v15_0 import remove_employee_role_from_reports as patch_roles
 from one_fm.tests.test_api_lookup_security import QUOTE, _seed, _user
 
@@ -123,3 +126,27 @@ class TestReportQueries(FrappeTestCase):
 	def test_erf_without_a_code_has_nobody_joined(self):
 		self.assertEqual(get_joined_count(None), 0)
 		self.assertEqual(get_joined_count(""), 0)
+
+	def test_reservation_stock_balance(self):
+		item = _seed("Item", "Stock", item_name="Stock", item_group="Stock", stock_uom="Nos")
+		for warehouse, qty in (("A", 10), ("B", 4)):
+			_seed(
+				"Stock Ledger Entry", warehouse, item_code=item, warehouse=warehouse, company="Stock Co",
+				posting_date="2025-01-05", posting_datetime="2025-01-05 10:00:00", actual_qty=qty,
+				qty_after_transaction=qty, stock_value_difference=qty, docstatus=1, voucher_type="Stock Entry",
+			)
+		_seed(
+			"Item Reservation", "Reservation", item_code=item, qty=3, from_date="2025-01-10",
+			to_date="2025-03-01", status="Active", docstatus=1,
+		)
+		_seed("Item Reorder", "Reorder", parent=item, parenttype="Item", warehouse="B", warehouse_reorder_level=2)
+		filters = {"company": "Stock Co", "from_date": "2025-01-01", "to_date": "2025-01-31", "item_code": item}
+		columns, data = reservation_report.execute(filters)
+
+		self.assertEqual([(row.warehouse, row.bal_qty) for row in data], [("A", 10), ("B", 4)])
+		self.assertEqual([row.get("reserved_qty") for row in data], [3, None])
+		self.assertEqual([row.reorder_level for row in data], [0, 2])
+		self.assertIn("reserved_qty", [column["fieldname"] for column in columns])
+		self.assertEqual(reservation_report.execute(dict(filters, item_code=QUOTE))[1], [])
+		self.assertEqual(reservation_report.execute(dict(filters, warehouse_type="x' OR '1'='1", item_code=None))[1], [])
+		self.assertRaises(frappe.ValidationError, reservation_report.execute, dict(filters, to_date=None))
