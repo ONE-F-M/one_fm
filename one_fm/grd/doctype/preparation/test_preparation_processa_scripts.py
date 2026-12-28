@@ -158,7 +158,7 @@ if not row_names:
 	# Each row takes seconds, so a large batch cannot be opened inside the submit request.
 	frappe.enqueue("one_fm.grd.doctype.preparation.preparation.open_batch_documents", queue="long", timeout=3600,
 		enqueue_after_commit=True, job_id="open_batch_documents:" + doc.name, deduplicate=True,
-		preparation=doc.name, user=frappe.session.user)
+		preparation=doc.name)
 
 CURRENT_ROW = {}
 for row in doc.preparation_record:
@@ -277,7 +277,7 @@ class TestCreatePreparationDocuments(FrappeTestCase):
 			if c.args and c.args[0] == "one_fm.grd.doctype.preparation.preparation.open_batch_documents"]
 		self.assertEqual(len(queued), 1)
 		self.assertEqual(queued[0].kwargs["preparation"], doc.name)
-		self.assertEqual(queued[0].kwargs["user"], frappe.session.user)
+		self.assertNotIn("user", queued[0].kwargs)
 		self.assertEqual(queued[0].kwargs["queue"], "long")
 		self.assertTrue(queued[0].kwargs["deduplicate"])
 
@@ -374,7 +374,7 @@ class TestOpenBatchDocuments(FrappeTestCase):
 	def residencies(self, employee):
 		return frappe.db.count("Residency", {"preparation": self.batch_name, "employee": employee.name})
 
-	def run_job(self, doc, user=None, **extra):
+	def run_job(self, doc, **extra):
 		from one_fm.grd.doctype.preparation.preparation import open_batch_documents
 
 		with patch.object(frappe.db, "commit"), patch("frappe.msgprint"), \
@@ -382,7 +382,7 @@ class TestOpenBatchDocuments(FrappeTestCase):
 			for target, value in extra.items():
 				patch(target, value).start()
 			try:
-				open_batch_documents(doc.name, user=user)
+				open_batch_documents(doc.name)
 			finally:
 				patch.stopall()
 		return notify
@@ -435,20 +435,12 @@ class TestOpenBatchDocuments(FrappeTestCase):
 		notify.assert_called_once()
 		self.assertEqual([r.employee for r in notify.call_args.args[1]], [employees[0].name])
 
-	def test_it_runs_as_the_submitter(self):
+	def test_the_documents_belong_to_the_user_who_queued_the_job(self):
 		employees = self.employees(1)
 		doc = self.submitted_batch(employees)
-		with patch("frappe.set_user") as set_user:
-			self.run_job(doc, user="Administrator")
-		set_user.assert_called_once_with("Administrator")
-
-	def test_an_unknown_submitter_leaves_the_job_user_as_it_is(self):
-		employees = self.employees(1)
-		doc = self.submitted_batch(employees)
-		with patch("frappe.set_user") as set_user:
-			self.run_job(doc, user="nobody-" + frappe.generate_hash(length=6) + "@example.com")
-		set_user.assert_not_called()
-		self.assertEqual(self.residencies(employees[0]), 1)
+		self.run_job(doc)
+		owner = frappe.db.get_value("Residency", {"preparation": doc.name, "employee": employees[0].name}, "owner")
+		self.assertEqual(owner, frappe.session.user)
 
 	def test_a_draft_batch_is_left_alone(self):
 		employees = self.employees(1)

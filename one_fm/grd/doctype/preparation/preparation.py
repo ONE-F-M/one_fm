@@ -632,7 +632,7 @@ def row_has_documents(preparation, employee):
     )
 
 
-def open_batch_documents(preparation, user=None):
+def open_batch_documents(preparation):
     """Open the documents of every row of a submitted Preparation, in a background job.
 
     The Create Preparation Documents script queues this on submit. Each row takes several
@@ -640,14 +640,11 @@ def open_batch_documents(preparation, user=None):
     stopped part way, leaving the later rows with no documents and nothing in the log.
 
     Each row is committed on its own, so a job that stops keeps the rows it finished, and
-    a row that already has documents is skipped, so the job can simply be run again. It
-    runs as the user who submitted, because the documents' tasks are assigned to their
-    owner. Rows that could not be opened are sent to that user as a notification, in
-    place of the message the submit used to show.
+    a row that already has documents is skipped, so the job can simply be run again. A
+    background job runs as the user who queued it, here the one who submitted, so the
+    documents and their tasks are theirs as before. Rows that could not be opened are sent
+    to that user as a notification, in place of the message the submit used to show.
     """
-    if user and frappe.db.get_value("User", user, "enabled"):
-        frappe.set_user(user)
-
     doc = frappe.get_doc("Preparation", preparation)
     if doc.docstatus != 1:
         return
