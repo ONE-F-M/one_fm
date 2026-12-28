@@ -69,3 +69,36 @@ def validate_iban(doc, method=None):
 
 	if len(cleaned) != IBAN_LENGTH:
 		frappe.throw(_("IBAN must be exactly {0} characters long.").format(IBAN_LENGTH))
+
+
+def autoname(doc, method=None):
+	"""Keep a Bank Account name unique when another account already holds it (WI-006559).
+
+	ERPNext names a Bank Account "<account_name> - <bank>". Two employees with the same
+	full name at the same bank therefore collide, and the insert dies with a
+	DuplicateEntryError. In onboarding that halts the Bank Account step and hides every
+	action button (HD 1996880).
+
+	This runs after the ERPNext controller has set the standard name and only acts when
+	that name is taken. It puts the Employee ID (or the party name) before the bank, and
+	falls back to a counter when that is taken as well. Account Name itself is never
+	changed, so payroll and the bank form still read the holder's real name.
+	"""
+	if not doc.name or not doc.account_name or not doc.bank:
+		return
+	if not frappe.db.exists("Bank Account", doc.name):
+		return
+
+	holder = ""
+	if doc.party_type == "Employee" and doc.party:
+		holder = frappe.db.get_value("Employee", doc.party, "employee_id") or ""
+	holder = holder or doc.party or ""
+
+	base = f"{doc.account_name} {holder}".strip()
+	name = f"{base} - {doc.bank}"
+	counter = 1
+	while frappe.db.exists("Bank Account", name):
+		counter += 1
+		name = f"{base} {counter} - {doc.bank}"
+
+	doc.name = name

@@ -401,6 +401,7 @@ doc_events = {
 		"on_update": "one_fm.utils.supplier_group_on_update",
 	},
 	"Bank Account": {
+		"autoname": "one_fm.overrides.bank_account.autoname",
 		"on_trash": "one_fm.utils.bank_account_on_trash",
 		"validate": [
 			"one_fm.utils.validate_iban_is_filled",
