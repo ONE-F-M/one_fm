@@ -6,7 +6,7 @@ import datetime
 import collections
 from one_fm.api.api import upload_file
 from one_fm.api.tasks import get_action_user,get_notification_user
-from one_fm.api.v1.utils import response, validate_date
+from one_fm.api.v1.utils import has_employee_access, response, validate_date
 from frappe.utils import cint, cstr, getdate
 from one_fm.utils import check_if_backdate_allowed
 from one_fm.api.utils import validate_sick_leave_attachment
@@ -260,7 +260,7 @@ def create_new_leave_application(employee_id: str = None, from_date: str = None,
             return response("Resource Not Found", 404, None, "No employee found with {employee_id}".format(employee_id=employee_id))
 
         employee_doc = frappe.get_doc("Employee", employee)
-        leave_approver = fetch_leave_approver(employee)
+        leave_approver = _get_leave_approver(employee)
 
         if not leave_approver:
             return response("Resource Not Found", 404, None, "No leave approver found for {employee}.".format(employee=employee_id))
@@ -346,6 +346,13 @@ def fetch_leave_approver(employee: str) -> str:
     Returns:
         str: user id of leave approver
     """
+    if not has_employee_access(employee):
+        frappe.throw(_("You can only do this for your own account."), frappe.PermissionError)
+
+    return _get_leave_approver(employee)
+
+
+def _get_leave_approver(employee: str) -> str:
     reports_to = frappe.get_value("Employee", employee, ["reports_to"])
     employee_shift = frappe.get_list("Shift Assignment",fields=["*"],filters={"employee":employee}, order_by='creation desc',limit_page_length=1)
     if reports_to:
