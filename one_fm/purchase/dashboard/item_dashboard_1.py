@@ -12,7 +12,7 @@ def get_data(rfm: str | None = None, rfp: str | None = None, por: str | None = N
 	if rfm:
 		filters_rfm.append(['name', '=', rfm])
 	if rfp:
-		filters_rfp.append(['name', '=', rfp])
+		filters_rfm.append(['name', '=', frappe.db.get_value('Request for Purchase', rfp, 'request_for_material')])
 	try:
 		# check if user has any restrictions based on user permissions on warehouse
 		if DatabaseQuery('Warehouse', user=frappe.session.user).build_match_conditions():

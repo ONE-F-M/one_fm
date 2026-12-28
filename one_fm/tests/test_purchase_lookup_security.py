@@ -175,6 +175,11 @@ class TestPurchaseLookupSecurity(FrappeTestCase):
 			[self.rfp, self.po, self.receipt, self.invoice, 100],
 		)
 
+	def test_item_dashboard_filters_by_request_for_purchase(self):
+		with self.set_user(BUYER):
+			self.assertEqual(item_dashboard_1.get_data(rfp=self.rfp), item_dashboard_1.get_data(rfm=self.rfm))
+			self.assertEqual(item_dashboard_1.get_data(rfp="No Such Request"), [])
+
 	def test_last_purchase_is_the_newest_order(self):
 		with self.set_user(BUYER):
 			details = request_for_purchase.get_last_purchase_details(frappe.as_json([self.item]))
