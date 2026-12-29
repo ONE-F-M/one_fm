@@ -1,6 +1,11 @@
 import frappe, base64, json, grpc
 from frappe.utils import cint
-from one_fm.legal.doctype.penalty_issuance.penalty_issuance import get_filtered_employees, submit_through_process
+from one_fm.legal.doctype.penalty_issuance.penalty_issuance import (
+	get_filtered_employees,
+	list_penalty_types,
+	list_shifts_with_location,
+	submit_through_process,
+)
 from frappe import _
 from one_fm.proto import facial_recognition_pb2_grpc, facial_recognition_pb2
 from one_fm.api.v1.utils import response
@@ -31,8 +36,9 @@ def get_employee_list(shift: str = None, penalty_occurence_time: str = None) -> 
 @frappe.whitelist()
 def get_penalty_types():
     """ This method gets the list of penalty types. """
+    frappe.has_permission("Penalty Issuance", "create", throw=True)
     try:
-        result = frappe.db.sql("""SELECT name, penalty_name_arabic FROM `tabPenalty Type` """, as_dict=1)
+        result = list_penalty_types()
         return response("Success", 200, result)
     except Exception as error:
         return response("Internal Server Error", 500, None, error)
@@ -40,11 +46,9 @@ def get_penalty_types():
 
 @frappe.whitelist()
 def get_all_shifts():
+    frappe.has_permission("Penalty Issuance", "create", throw=True)
     try:
-        result = frappe.db.sql("""SELECT osh.name, osh.site, osh.project, ost.site_location 
-			FROM `tabOperations Shift` osh, `tabOperations Site` ost  
-			WHERE osh.site=ost.name
-			ORDER BY name ASC """, as_dict=1)
+        result = list_shifts_with_location()
 
         return response("Success", 200, result)
     except Exception as error:

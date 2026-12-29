@@ -1,6 +1,11 @@
 import frappe, base64
 from frappe.utils import cint
-from one_fm.legal.doctype.penalty_issuance.penalty_issuance import get_filtered_employees, submit_through_process
+from one_fm.legal.doctype.penalty_issuance.penalty_issuance import (
+	get_filtered_employees,
+	list_penalty_types,
+	list_shifts_with_location,
+	submit_through_process,
+)
 from frappe import _
 import json
 from one_fm.utils import response
@@ -17,8 +22,9 @@ def get_employee_list(shift, penalty_occurence_time):
 
 @frappe.whitelist()
 def get_penalty_types():
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
 	try:
-		return frappe.db.sql("""SELECT name, penalty_name_arabic FROM `tabPenalty Type` """, as_dict=1)
+		return list_penalty_types()
 	except Exception as exc:
 		print(frappe.get_traceback())
 		frappe.log_error(message=frappe.get_traceback(), title='Get Penalty Types Error')
@@ -27,11 +33,9 @@ def get_penalty_types():
 
 @frappe.whitelist()
 def get_all_shifts():
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
 	try:
-		return frappe.db.sql("""SELECT osh.name, osh.site, osh.project, ost.site_location 
-			FROM `tabOperations Shift` osh, `tabOperations Site` ost  
-			WHERE osh.site=ost.name
-			ORDER BY name ASC """, as_dict=1)
+		return list_shifts_with_location()
 	except Exception as exc:
 		print(frappe.get_traceback())
 		frappe.log_error(message=frappe.get_traceback(), title='Get All Shifts Error')

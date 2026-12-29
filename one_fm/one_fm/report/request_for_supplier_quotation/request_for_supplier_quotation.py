@@ -27,25 +27,22 @@ def get_columns(filters):
         ]
 
 
-def get_conditions(filters):
-    conditions = ""
-    doc_status = {"Pending": 0, "Submitted": 1, "Rejected": 2}
-
-    if filters.get("docstatus"):
-        conditions += " and docstatus = {0}".format(doc_status[filters.get("docstatus")])
-
-    if filters.get("from_date"):
-        conditions += " and transaction_date>='{0}' ".format(filters.get("from_date"))
-    if filters.get("to_date"):
-        conditions += " and transaction_date<='{0}' ".format(filters.get("to_date"))
-
-    return conditions
 
 
 def get_data(filters):
-    conditions = get_conditions(filters)
     data=[]
-    li_list=frappe.db.sql("""select name, request_for_material, request_for_purchase, transaction_date, docstatus, workflow_state from `tabRequest for Supplier Quotation` where 1=1 {0} """.format(conditions),as_dict=1)
+    Record = frappe.qb.DocType("Request for Supplier Quotation")
+    query = frappe.qb.from_(Record).select(
+        Record.name, Record.request_for_material, Record.request_for_purchase, Record.transaction_date, Record.docstatus, Record.workflow_state
+    )
+    doc_status = {"Pending": 0, "Submitted": 1, "Rejected": 2}
+    if filters.get("docstatus"):
+        query = query.where(Record.docstatus == doc_status[filters.get("docstatus")])
+    if filters.get("from_date"):
+        query = query.where(Record.transaction_date >= filters.get("from_date"))
+    if filters.get("to_date"):
+        query = query.where(Record.transaction_date <= filters.get("to_date"))
+    li_list = query.run(as_dict=True)
     pending_state = ''
 
     for purchase in li_list:

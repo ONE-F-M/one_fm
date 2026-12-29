@@ -5,6 +5,8 @@
 from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
+from frappe.query_builder.functions import Locate
+from pypika import Case
 from frappe.utils import cint, cstr, flt, nowdate, comma_and, date_diff, getdate, formatdate ,get_url
 
 class ItemRequest(Document):
@@ -99,21 +101,26 @@ class ItemRequest(Document):
 
 
 @frappe.whitelist()
-def get_data(doctype, txt, searchfield, start, page_len, filters):
-    return frappe.db.sql("""select site from `tabProject Sites`
-        where parent = %(project_parent)s
-            and docstatus < 2
-            and {key} like %(txt)s
-        order by
-            if(locate(%(_txt)s, site), locate(%(_txt)s, site), 99999),
-            idx desc,
-            site
-        limit %(start)s, %(page_len)s""".format(**{
-            'key': searchfield
-        }), {
-            'txt': "%s%%" % txt,
-            '_txt': txt.replace("%", ""),
-            'start': start,
-            'page_len': page_len,
-            'project_parent': filters.get("project_parent")
-        })
+@frappe.validate_and_sanitize_search_inputs
+def get_data(doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict):
+    frappe.has_permission("Item Request", "read", throw=True)
+    Site = frappe.qb.DocType("Project Sites")
+    matches = (Site.docstatus < 2) & Site[searchfield].like(f"{txt}%")
+    return search_project_sites(filters.get("project_parent"), matches, txt, start, page_len)
+
+
+def search_project_sites(project, matches, txt, start, page_len):
+    """Sites of a project, those matching txt earliest first."""
+    Site = frappe.qb.DocType("Project Sites")
+    position = Locate(txt.replace("%", ""), Site.site)
+    return (
+        frappe.qb.from_(Site)
+        .select(Site.site)
+        .where(Site.parent == project)
+        .where(matches)
+        .orderby(Case().when(position > 0, position).else_(99999))
+        .orderby(Site.idx, order=frappe.qb.desc)
+        .orderby(Site.site)
+        .limit(page_len)
+        .offset(start)
+    ).run()

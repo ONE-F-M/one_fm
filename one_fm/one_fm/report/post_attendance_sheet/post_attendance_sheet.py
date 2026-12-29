@@ -5,8 +5,13 @@ from __future__ import unicode_literals
 import frappe
 from frappe.utils import cstr, cint, getdate
 from frappe import msgprint, _
+from frappe.query_builder.functions import Count
+from frappe.desk.query_report import get_report_doc
+from pypika.functions import Extract
 from calendar import monthrange
 import datetime
+
+GROUP_BY_FIELDS = ("branch", "grade", "department", "designation")
 
 status_map = {
 	"Absent": "A",
@@ -42,7 +47,7 @@ def execute(filters=None):
 	if filters.group_by:
 		if filters.group_by == "Operations Role":
 			att_map = get_attendance_list_post(conditions, filters)
-			emp_map, group_by_parameters = get_employee_details_post(filters.company,filters["month"],filters["year"])
+			emp_map, group_by_parameters = get_employee_details_post(filters)
 		else:
 			emp_map, group_by_parameters = get_employee_details(filters.group_by, filters.company)		
 		
@@ -61,14 +66,14 @@ def execute(filters=None):
 	default_holiday_list = frappe.get_cached_value('Company',  filters.get("company"),  "default_holiday_list")
 	holiday_list.append(default_holiday_list)
 	holiday_list = list(set(holiday_list))
-	holiday_map = get_holiday(holiday_list, filters["month"], filters["year"])
+	holiday_map = get_holiday(holiday_list, filters["start_date"], filters["end_date"])
 
 	data = []
 
 	leave_list = None
 	if filters.summarized_view:
-		leave_types = frappe.db.sql("""select name from `tabLeave Type`""", as_list=True)
-		leave_list = [d[0] + ":Float:120" for d in leave_types]
+		leave_types = frappe.qb.from_("Leave Type").select("name").run(pluck=True)
+		leave_list = [d + ":Float:120" for d in leave_types]
 		columns.extend(leave_list)
 		columns.extend([_("Total Late Entries") + ":Float:120", _("Total Early Exits") + ":Float:120"])
 
@@ -211,17 +216,14 @@ def add_data_post(parameter, employee_map, att_map, filters, holiday_map, condit
 
 		if not filters.get("employee"):
 			filters.update({"employee": emp})
-			conditions += " and employee = %(employee)s"
+			conditions = conditions + ["employee"]
 		elif not filters.get("employee") == emp:
 			filters.update({"employee": emp})
 
 		if filters.summarized_view:
-			leave_details = frappe.db.sql("""select leave_type, status, count(*) as count from `tabAttendance`\
-				where leave_type is not NULL %s group by leave_type, status""" % conditions, filters, as_dict=1)
+			leave_details = get_leave_details(conditions, filters)
+			time_default_counts = get_late_and_early_counts(conditions, filters)
 
-			time_default_counts = frappe.db.sql("""select (select count(*) from `tabAttendance` where \
-				late_entry = 1 %s) as late_entry_count, (select count(*) from tabAttendance where \
-				early_exit = 1 %s) as early_exit_count""" % (conditions, conditions), filters)
 
 			leaves = {}
 			for d in leave_details:
@@ -238,7 +240,7 @@ def add_data_post(parameter, employee_map, att_map, filters, holiday_map, condit
 				else:
 					row.append("0.0")
 
-			row.extend([time_default_counts[0][0],time_default_counts[0][1]])
+			row.extend(time_default_counts)
 		emp_att_map[emp] = emp_status_map
 		record.append(row)
 
@@ -306,17 +308,14 @@ def add_data(employee_map, att_map, filters, holiday_map, conditions, default_ho
 
 		if not filters.get("employee"):
 			filters.update({"employee": emp})
-			conditions += " and employee = %(employee)s"
+			conditions = conditions + ["employee"]
 		elif not filters.get("employee") == emp:
 			filters.update({"employee": emp})
 
 		if filters.summarized_view:
-			leave_details = frappe.db.sql("""select leave_type, status, count(*) as count from `tabAttendance`\
-				where leave_type is not NULL %s group by leave_type, status""" % conditions, filters, as_dict=1)
+			leave_details = get_leave_details(conditions, filters)
+			time_default_counts = get_late_and_early_counts(conditions, filters)
 
-			time_default_counts = frappe.db.sql("""select (select count(*) from `tabAttendance` where \
-				late_entry = 1 %s) as late_entry_count, (select count(*) from tabAttendance where \
-				early_exit = 1 %s) as early_exit_count""" % (conditions, conditions), filters)
 
 			leaves = {}
 			for d in leave_details:
@@ -333,7 +332,7 @@ def add_data(employee_map, att_map, filters, holiday_map, conditions, default_ho
 				else:
 					row.append("0.0")
 
-			row.extend([time_default_counts[0][0],time_default_counts[0][1]])
+			row.extend(time_default_counts)
 		emp_att_map[emp] = emp_status_map
 		record.append(row)
 
@@ -360,25 +359,30 @@ def get_columns(filters):
 		columns += [_("Total Present") + ":Float:120", _("Total Leaves") + ":Float:120",  _("Total Absent") + ":Float:120", _("Total Holidays") + ":Float:120", _("Unmarked Days")+ ":Float:120"]
 	return columns, days
 
+def get_attendance_rows(conditions, filters):
+	at, query = attendance_query(conditions, filters)
+	return (
+		query.select(at.employee, at.attendance_date, at.status, at.operations_role)
+		.where(at.docstatus == 1)
+		.orderby(at.employee)
+		.orderby(at.attendance_date)
+	).run(as_dict=True)
+
 def get_attendance_list(conditions, filters):
-	attendance_list = frappe.db.sql("""select employee, day(attendance_date) as day_of_month,
-		status from tabAttendance where docstatus = 1 %s order by employee, attendance_date""" %
-		conditions, filters, as_dict=1)
+	attendance_list = get_attendance_rows(conditions, filters)
 	if not attendance_list:
 		msgprint(_("No attendance record found"), alert=True, indicator="orange")
 	#print(attendance_list)
 	att_map = {}
 
 	for d in attendance_list:
-		att_map.setdefault(d.employee, frappe._dict()).setdefault(d.day_of_month, "")
-		att_map[d.employee][d.day_of_month] = d.status
+		att_map.setdefault(d.employee, frappe._dict()).setdefault(d.attendance_date.day, "")
+		att_map[d.employee][d.attendance_date.day] = d.status
 
 	return att_map
 
 def get_attendance_list_post(conditions, filters):
-	attendance_list = frappe.db.sql("""select employee, day(attendance_date) as day_of_month,
-		status, operations_role from tabAttendance where docstatus = 1 %s order by employee, attendance_date""" %
-		conditions, filters, as_dict=1)
+	attendance_list = get_attendance_rows(conditions, filters)
 	#print(attendance_list)
     
 	if not attendance_list:
@@ -386,8 +390,8 @@ def get_attendance_list_post(conditions, filters):
 
 	att_map = {}
 	for d in attendance_list:
-		att_map.setdefault(d.employee, frappe._dict()).setdefault(d.day_of_month, "")
-		att_map[d.employee][d.day_of_month] = [d.status,d.operations_role]            
+		att_map.setdefault(d.employee, frappe._dict()).setdefault(d.attendance_date.day, "")
+		att_map[d.employee][d.attendance_date.day] = [d.status,d.operations_role]            
 	return att_map
 
 def get_conditions(filters):
@@ -398,27 +402,55 @@ def get_conditions(filters):
 	filters["start_date"] = datetime.date(int(filters["year"]), int(filters["month"]), 1)
 	filters["end_date"] = datetime.date(int(filters["year"]), int(filters["month"]), int(filters["total_days_in_month"]))
 
-	conditions = " and month(attendance_date) = %(month)s and year(attendance_date) = %(year)s"
-
-	if filters.get("company"): conditions += " and company = %(company)s"
-	if filters.get("employee"): conditions += " and employee = %(employee)s"
-	if filters.get("project"): conditions += " and project = %(project)s"
+	conditions = [field for field in ("company", "employee", "project") if filters.get(field)]
 
 	return conditions, filters
 
-def get_employee_details_post(company, month, year):
+def attendance_query(conditions, filters):
+	"""Attendance rows of the report month, narrowed by the fields named in conditions."""
+	at = frappe.qb.DocType("Attendance")
+	query = frappe.qb.from_(at).where(at.attendance_date[filters["start_date"]:filters["end_date"]])
+	for field in conditions:
+		query = query.where(at[field] == filters.get(field))
+	return at, query
+
+def get_leave_details(conditions, filters):
+	at, query = attendance_query(conditions, filters)
+	return (
+		query.select(at.leave_type, at.status, Count("*").as_("count"))
+		.where(at.leave_type.isnotnull())
+		.groupby(at.leave_type, at.status)
+	).run(as_dict=True)
+
+def get_late_and_early_counts(conditions, filters):
+	counts = []
+	for flag in ("late_entry", "early_exit"):
+		at, query = attendance_query(conditions, filters)
+		counts.append(query.select(Count("*")).where(at[flag] == 1).run()[0][0])
+	return counts
+
+def get_employee_details_post(filters):
 	group_by = "operations_role"
 	emp_map = {}
-
-	employee_details = frappe.db.sql("""SELECT DISTINCT Emp.name, Emp.employee_name, Emp.designation, Emp.department, Emp.branch, Emp.company,
-		Emp.holiday_list, At.operations_role from `tabEmployee` Emp, `tabAttendance` At WHERE Emp.name = At.employee AND Emp.company = {company} AND month(attendance_date) = {month} and year(attendance_date) = {year}"""
-		.format(company=frappe.db.escape(company),month=month,year=year), as_dict=1)
+	Emp = frappe.qb.DocType("Employee")
+	At = frappe.qb.DocType("Attendance")
+	employee_details = (
+		frappe.qb.from_(Emp)
+		.inner_join(At).on(Emp.name == At.employee)
+		.select(
+			Emp.name, Emp.employee_name, Emp.designation, Emp.department, Emp.branch, Emp.company,
+			Emp.holiday_list, At.operations_role,
+		)
+		.distinct()
+		.where(Emp.company == filters.company)
+		.where(Extract("month", At.attendance_date) == cint(filters.month))
+		.where(Extract("year", At.attendance_date) == cint(filters.year))
+	).run(as_dict=True)
 	group_by_parameters = []
 	if group_by:
 		group_by_parameters = list(set(detail.get(group_by, "") for detail in employee_details if detail.get(group_by, "")))
 		for parameter in group_by_parameters:
 				emp_map[parameter] = {}
-
 
 	for d in employee_details:
 		if group_by and len(group_by_parameters):
@@ -426,7 +458,6 @@ def get_employee_details_post(company, month, year):
 				emp_map[d.get(group_by)][d.name] = d
 		else:
 			emp_map[d.name] = d
-	#print(emp_map)  
 	if not group_by:
 		return emp_map
 	else:
@@ -434,13 +465,22 @@ def get_employee_details_post(company, month, year):
 
 def get_employee_details(group_by, company):
 	emp_map = {}
-	query = """select name, employee_name, designation, department, branch, company,
-		holiday_list from `tabEmployee` where company = %s """ % frappe.db.escape(company)
-
+	Emp = frappe.qb.DocType("Employee")
+	query = (
+		frappe.qb.from_(Emp)
+		.select(
+			Emp.name, Emp.employee_name, Emp.designation, Emp.department, Emp.branch, Emp.company,
+			Emp.holiday_list,
+		)
+		.where(Emp.company == company)
+	)
 	if group_by:
 		group_by = group_by.lower()
-		query += " order by " + group_by + " ASC"
-	employee_details = frappe.db.sql(query , as_dict=1)
+		if group_by not in GROUP_BY_FIELDS:
+			frappe.throw(_("Invalid Group By"))
+		query = query.orderby(Emp[group_by])
+
+	employee_details = query.run(as_dict=True)
 
 	group_by_parameters = []
 	if group_by:
@@ -462,19 +502,27 @@ def get_employee_details(group_by, company):
 	else:
 		return emp_map, group_by_parameters
 
-def get_holiday(holiday_list, month, year):
+def get_holiday(holiday_list, start_date, end_date):
 	holiday_map = frappe._dict()
+	Holiday = frappe.qb.DocType("Holiday")
 	for d in holiday_list:
 		if d:
-			holiday_map.setdefault(d, frappe.db.sql('''select day(holiday_date), weekly_off from `tabHoliday`
-				where parent=%s and month(holiday_date)=%s and year(holiday_date)=%s''', (d, month, year)))
+			rows = (
+				frappe.qb.from_(Holiday)
+				.select(Holiday.holiday_date, Holiday.weekly_off)
+				.where(Holiday.parent == d)
+				.where(Holiday.holiday_date[start_date:end_date])
+			).run()
+			holiday_map.setdefault(d, [(holiday_date.day, weekly_off) for holiday_date, weekly_off in rows])
 
 	return holiday_map
 
 @frappe.whitelist()
 def get_attendance_years():
-	year_list = frappe.db.sql_list("""select distinct YEAR(attendance_date) from tabAttendance ORDER BY YEAR(attendance_date) DESC""")
+	get_report_doc("Post Attendance Sheet")
+	Record = frappe.qb.DocType("Attendance")
+	year = Extract("year", Record.attendance_date)
+	year_list = frappe.qb.from_(Record).select(year).distinct().orderby(year, order=frappe.qb.desc).run(pluck=True)
 	if not year_list:
 		year_list = [getdate().year]
-
 	return "\n".join(str(year) for year in year_list)

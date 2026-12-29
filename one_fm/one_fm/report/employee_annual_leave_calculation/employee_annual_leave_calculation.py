@@ -13,7 +13,7 @@ from hrms.hr.doctype.leave_application.leave_application \
 
 def execute(filters=None):
 	# Get the list of  Paid annula leave Leave type
-	leave_types = frappe.db.sql_list("select name from `tabLeave Type` where one_fm_is_paid_annual_leave=1 order by name asc")
+	leave_types = frappe.get_all("Leave Type", filters={"one_fm_is_paid_annual_leave": 1}, pluck="name", order_by="name asc")
 
 	columns = get_columns(leave_types, filters)
 	data = get_data(filters, leave_types)
