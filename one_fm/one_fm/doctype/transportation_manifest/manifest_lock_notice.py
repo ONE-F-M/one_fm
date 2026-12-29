@@ -10,6 +10,8 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, getdate, now_datetime, today
 
+from one_fm.operations.doctype.operations_shift.operations_shift import get_shift_supervisor
+
 # Prefix that marks a manifest comment as a lock notice record.
 LOCK_NOTICE_MARKER = "manifest-stop-lock:"
 
@@ -35,33 +37,23 @@ def split_recipients(stop_rows, supervisors) -> tuple:
 	return list(recipients.values()), sorted(missing)
 
 
-def _shift_supervisors(shifts) -> dict:
+def _shift_supervisors(shifts, date) -> dict:
 	"""{Operations Shift: {employee, employee_name, user}} for shifts whose supervisor has a user."""
-	if not shifts:
-		return {}
-	shift_rows = frappe.get_all(
-		"Operations Shift", filters={"name": ["in", sorted(shifts)]}, fields=["name", "supervisor"]
-	)
-	supervisor_ids = {row.supervisor for row in shift_rows if row.supervisor}
-	if not supervisor_ids:
-		return {}
-	employees = {
-		emp.name: emp
-		for emp in frappe.get_all(
-			"Employee",
-			filters={"name": ["in", sorted(supervisor_ids)]},
-			fields=["name", "employee_name", "user_id"],
-		)
+	supervisors = {}
+	for shift, employee in shift_supervisor_ids(shifts, date).items():
+		person = frappe.db.get_value("Employee", employee, ["employee_name", "user_id"], as_dict=True)
+		if person and person.user_id:
+			supervisors[shift] = {"employee": employee, "employee_name": person.employee_name, "user": person.user_id}
+	return supervisors
+
+
+def shift_supervisor_ids(shifts, date) -> dict:
+	"""{Operations Shift: supervisor employee} from the supervisor table, else the supervisor field."""
+	found = {
+		shift: get_shift_supervisor(shift, date) or frappe.db.get_value("Operations Shift", shift, "supervisor")
+		for shift in sorted(shifts)
 	}
-	return {
-		row.name: {
-			"employee": row.supervisor,
-			"employee_name": employees[row.supervisor].employee_name,
-			"user": employees[row.supervisor].user_id,
-		}
-		for row in shift_rows
-		if row.supervisor in employees and employees[row.supervisor].user_id
-	}
+	return {shift: employee for shift, employee in found.items() if employee}
 
 
 def _confirmation(stop_sequence, recipients, missing_projects) -> str:
@@ -95,7 +87,9 @@ def send_lock_notification(doc, stop_rows, stop_sequence: int, trip_id) -> dict:
 		or cstr(stop_sequence)
 	)
 
-	supervisors = _shift_supervisors({row.operations_shift for row in stop_rows if row.operations_shift})
+	supervisors = _shift_supervisors(
+		{row.operations_shift for row in stop_rows if row.operations_shift}, doc.schedule_date
+	)
 	recipients, missing_projects = split_recipients(stop_rows, supervisors)
 
 	subject = _("{0} stop {1} locked: {2} present, {3} absent").format(
@@ -156,7 +150,8 @@ def get_lock_notifications(schedule_date: str | None = None, accommodation: str 
 	if not manifests:
 		return []
 
-	comments = frappe.get_list(
+	# Manifest roles cannot read Comment; the manifest names above are already permission checked
+	comments = frappe.get_all(
 		"Comment",
 		filters={
 			"reference_doctype": "Transportation Manifest",

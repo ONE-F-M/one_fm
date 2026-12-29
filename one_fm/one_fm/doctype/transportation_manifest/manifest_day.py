@@ -59,6 +59,7 @@ def _camp_label(labels, accommodation) -> str:
 
 def compute_project_breakdown(rows, labels) -> dict:
 	"""Staff per project, largest first, with each project's share of the total staff."""
+	rows = [row for row in rows if row.employee_action == BOARDING]
 	total = len({row.employee for row in rows if row.employee})
 	by_project = {}
 	for row in rows:
@@ -83,7 +84,7 @@ def compute_project_breakdown(rows, labels) -> dict:
 def compute_trip_rows(rows, labels) -> list:
 	"""One row per camp, trip departure, stop and site, earliest departure first."""
 	groups = {}
-	for row in rows:
+	for row in (row for row in rows if row.employee_action == BOARDING):
 		key = (
 			row.pickup_accommodation, row.manifest, row.trip_id or "", _clock(row.trip_time),
 			cint(row.stop_sequence), row.operations_site or "",
@@ -172,6 +173,7 @@ def _active_stop_maps(manifests) -> dict:
 
 def _definitions() -> dict:
 	return {
+		"staff": _("Distinct employees on the manifest rows in scope."),
 		"departures": _("A distinct trip plus departure time, so one trip running twice counts twice."),
 		"boarding": _("Employee legs at site stops, excluding the camp departure row, so nobody is counted twice."),
 		"checked_in": _("Those same legs where attendance is Present, out of the Boarding figure."),
@@ -233,7 +235,7 @@ def get_project_trip_rows(
 	labels = _accommodation_labels(list({row.pickup_accommodation for row in rows}))
 	return {
 		"project": project,
-		"total_staff": len({row.employee for row in rows if row.employee}),
+		"total_staff": len({row.employee for row in rows if row.employee and row.employee_action == BOARDING}),
 		"show_camp_column": not accommodation,
 		"rows": compute_trip_rows(rows, labels),
 	}

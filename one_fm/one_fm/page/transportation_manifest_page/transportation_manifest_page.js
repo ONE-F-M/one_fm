@@ -362,16 +362,17 @@ function renderManifest($container, data, partial) {
 			meta.active_stop_sequence = reply.active_stop_sequence;
 		}
 		rerender();
+		window.mfstFind.load();
 	}
 
-	// Redraws whichever view is open, and the counters, from checkerState.
+	// Redraws whichever view is open from checkerState and refetches the day figures.
 	function rerender() {
 		if (MFST_STATE.view === "time") {
 			if (activeSlot) renderSlot(activeSlot);
 		} else if (activeView) {
 			renderRoute(activeView);
 		}
-		renderCounters();
+		window.mfstDay.refresh();
 	}
 
 	// One call for the whole stop, not one per chip. Every row at a stop belongs
@@ -436,7 +437,9 @@ function renderManifest($container, data, partial) {
 			freeze: true,
 			freeze_message: __("Locking stop…"),
 			callback: function (r) {
-				if (r.message) _setActiveStopAndRerender(vehicleLabel, r.message);
+				if (!r.message) return;
+				_setActiveStopAndRerender(vehicleLabel, r.message);
+				window.mfstDay.showLock(r.message.lock_notification);
 			}
 		});
 	};
@@ -530,7 +533,9 @@ function renderManifest($container, data, partial) {
 			? state.replacement.mobile.replace(/[^\d+\-() ]/g, "")
 			: safeMobile;
 
-		if (effectiveMobile || mobile) {
+		if (window.mfstFind.has(rowId)) {
+			phoneIcon = `<span class="mfst-emp-call-btn" role="button" tabindex="0" title="${__("Call")}" onclick="window.mfstFind.phone(event, '${esc(rowId)}')"><span class="material-symbols-outlined">call</span></span>`;
+		} else if (effectiveMobile || mobile) {
 			const mobToUse = effectiveMobile || safeMobile;
 			const isMobile = /Android|iPhone|iPad|iPod|webOS|BlackBerry/i.test(navigator.userAgent);
 			if (isMobile) {
@@ -548,14 +553,17 @@ function renderManifest($container, data, partial) {
 			replacementHtml = `<span class="mfst-chip-reliever"><span class="material-symbols-outlined" style="font-size:13px">person_add</span> ${safeRelieverName}</span>`;
 		}
 
+		if (state.attendance === "Absent" && !state.replacement && window.mfstFind.skipped(rowId)) {
+			statusIcon += `<span class="material-symbols-outlined mfst-chip-status-icon" title="${__("Needs a reliever")}">warning</span>`;
+		}
+
 		const onclickAttr = interactive ? ` onclick="window._mfst_openCheckInModal('${esc(rowId)}', '${safeName}')"` : "";
 
 		// Two-line chip layout for replacements: original name (struck) + reliever name below
+		const lines = window.mfstFind.lines(rowId);
 		const nameBlock = state.replacement
-			? `<span class="mfst-chip-names"><span class="mfst-chip-original">${safeName}</span>${coveringHtml}${replacementHtml}</span>`
-			: (coveringHtml
-				? `<span class="mfst-chip-names"><span class="mfst-chip-name">${safeName}</span>${coveringHtml}</span>`
-				: `<span class="mfst-chip-name">${safeName}</span>`);
+			? `<span class="mfst-chip-names"><span class="mfst-chip-original">${safeName}</span>${lines}${coveringHtml}${replacementHtml}</span>`
+			: `<span class="mfst-chip-names"><span class="mfst-chip-name">${safeName}</span>${lines}${coveringHtml}</span>`;
 
 		return `<span class="${classes}"${onclickAttr}>${nameBlock}${statusIcon}${phoneIcon}</span>`;
 	}
@@ -733,6 +741,16 @@ function renderManifest($container, data, partial) {
 		return acc ? trips.filter((trip) => tripHasCamp(trip, acc)) : trips;
 	}
 
+	// Camp names of the riders on these trips, for the all-accommodations rail.
+	function campNames(trips) {
+		if (MFST_STATE.accommodation) return "";
+		const camps = new Set();
+		trips.forEach((trip) => trip.stops.forEach((stop) => (shipmentEmployees[stop.raw] || []).forEach((e) => {
+			if (e && e.pickup_accommodation) camps.add(campName(e.pickup_accommodation));
+		})));
+		return [...camps].join(", ");
+	}
+
 	function renderNoTrips() {
 		$main.html(`<div class="mfst-empty-state">
 			<span class="material-symbols-outlined mfst-empty-icon">no_transfer</span>
@@ -751,6 +769,7 @@ function renderManifest($container, data, partial) {
 				<span class="mfst-tab-name">${pr.label}</span>
 				${vstr ? `<span class="mfst-tab-plate">${escHtml(vstr)}</span>` : ""}
 				<span class="mfst-tab-time">${fmtTime(pr.route.vehicleStartTime)} → ${fmtTime(pr.route.vehicleEndTime)}</span>
+				<span class="mfst-tab-camp">${escHtml(campNames(campTrips(pr)))}</span>
 			`;
 			// The tabs carry what they can be searched on, so filtering never has to go
 			// back to ROUTE_DATA and cannot disagree with what is rendered.
@@ -797,6 +816,13 @@ function renderManifest($container, data, partial) {
 		return names ? `${count} · ${names}` : count;
 	}
 
+	function slotTrips(slot) {
+		return slot.trips.map((st) => {
+			const pr = parsed.find((p) => p.label === st.vehicle_no);
+			return pr && buildTrips(pr).find((t) => (t.id || "") === st.trip_id);
+		}).filter(Boolean);
+	}
+
 	function refreshSlots() {
 		const camp = MFST_STATE.accommodation;
 		return mfstFetchSlots(camp).then((slots) => {
@@ -824,6 +850,7 @@ function renderManifest($container, data, partial) {
 			tab.innerHTML = `
 				<span class="mfst-tab-name">${escHtml(slot.trip_time)}</span>
 				<span class="mfst-tab-plate">${escHtml(slotVehicleLine(slot))}</span>
+				<span class="mfst-tab-camp">${escHtml(campNames(slotTrips(slot)))}</span>
 			`;
 			tab.addEventListener("click", () => {
 				$container.find(".mfst-tab").removeClass("active");
@@ -915,33 +942,6 @@ function renderManifest($container, data, partial) {
 			${qoaTimes.length ? `<div class="mfst-slot-qoa">${escHtml(__("QoA report time · {0}", [fmtClockValue(qoaTimes[0])]))}</div>` : ""}
 			<div class="mfst-slot-count">${escHtml(counts)}</div>
 		</div>${html}`);
-		renderCounters();
-	}
-
-	// Trips, Boarding, Checked in and QoA failed for the selected camp, every vehicle.
-	function renderCounters() {
-		const camp = MFST_STATE.accommodation;
-		const rows = new Set();
-		let trips = 0;
-		parsed.forEach((pr) => campTrips(pr).forEach((trip) => {
-			trips++;
-			trip.stops.forEach((stop) => (shipmentEmployees[stop.raw] || []).forEach((e) => {
-				if (e && e.row_id && e.employee_action === "Boarding" && (!camp || e.pickup_accommodation === camp)) {
-					rows.add(e.row_id);
-				}
-			}));
-		}));
-		let checked = 0, failed = 0;
-		rows.forEach((rowId) => {
-			const state = window.checkerState[rowId] || {};
-			if (state.attendance === "Present") checked++;
-			if (state.qoa === "Fail") failed++;
-		});
-		const box = (value, label) => `<div class="mfst-counter"><span class="mfst-counter-val">${value}</span><span class="mfst-counter-lbl">${label}</span></div>`;
-		$container.find("#mfst-counters").html(
-			box(trips, __("Trips")) + box(rows.size, __("Boarding"))
-			+ box(checked, __("Checked in")) + box(failed, __("QoA failed"))
-		);
 	}
 
 	function applyView() {
@@ -959,9 +959,13 @@ function renderManifest($container, data, partial) {
 			buildVehicleTabs();
 			applyVehicleSearch();
 		}
-		renderCounters();
 		requestAnimationFrame(syncTabOverflow);
 	}
+
+	window.mfstDay.mount($container.find("#mfst-day"), {
+		$schedule: $container.find(".mfst-tab-bar-wrapper, #mfst-main"),
+		getCamp: () => MFST_STATE.accommodation,
+	});
 
 	const $accSelect = $container.find("#mfst-acc-select");
 	$accSelect.append(`<option value="">${escHtml(__("All accommodations"))}</option>`);
@@ -977,6 +981,8 @@ function renderManifest($container, data, partial) {
 		MFST_STATE.vehicle = null;
 		mfstWriteState();
 		applyView();
+		window.mfstDay.reset();
+		window.mfstFind.render();
 	});
 
 	$container.on("click", ".mfst-view-btn", function () {
@@ -1099,6 +1105,7 @@ function renderManifest($container, data, partial) {
 		`);
 	}
 
+	window.mfstFind.mount($container, { accommodation: () => MFST_STATE.accommodation, onData: rerender });
 	applyView();
 	// The whole day has loaded: trip_time is now synced, so read the slots again.
 	if (!partial && MFST_STATE.view === "time") refreshSlots();
@@ -1260,7 +1267,6 @@ function renderManifest($container, data, partial) {
 		});
 
 		$container.find("#mfst-main").html(html);
-		renderCounters();
 	}
 
 	// One trip of a vehicle: its depart, stop and return cards. Shared by both views.
@@ -2005,39 +2011,26 @@ function renderManifest($container, data, partial) {
 		$container.find("#mfst-checkinModal").removeClass("active");
 	}
 
-	// × close button: when QOA=Fail, route through the save path so state is
-	// persisted (if a reason is already selected) or validation fires (if not).
-	// For all other states, close immediately.
-	$container.on("click", "#mfst-btn-close-checkin", function() {
-		if (tempAttendance === "Present" && tempQoa === "Fail") {
-			autoSaveCheckIn(true);
-		} else {
-			closeCheckInModal();
-		}
-	});
+	$container.on("click", "#mfst-btn-close-checkin", closeCheckInModal);
 
 	$container.on("click", "#mfst-btn-present", function() {
 		tempAttendance = "Present";
 		updateCheckInUI();
-		autoSaveCheckIn();
 	});
 	$container.on("click", "#mfst-btn-absent", function() {
 		tempAttendance = "Absent";
 		tempQoa = null;
 		updateCheckInUI();
-		autoSaveCheckIn();
 	});
 	$container.on("click", "#mfst-btn-pass", function() {
 		if (tempAttendance === "Absent") return;
 		tempQoa = "Pass";
 		updateCheckInUI();
-		autoSaveCheckIn();
 	});
 	$container.on("click", "#mfst-btn-fail", function() {
 		if (tempAttendance === "Absent") return;
 		tempQoa = "Fail";
 		updateCheckInUI();
-		autoSaveCheckIn();
 	});
 
 	// Live update of QOA failure reason
@@ -2048,10 +2041,7 @@ function renderManifest($container, data, partial) {
 		}
 	});
 
-	// Save & Continue — explicit action, always show validation UI if guard fires
-	$container.on("click", "#mfst-btn-qoa-save", function() {
-		autoSaveCheckIn(true);
-	});
+	$container.on("click", "#mfst-btn-qoa-save", saveCheckIn);
 
 	function updateCheckInUI() {
 		$container.find("#mfst-btn-present").attr("class", "mfst-toggle-btn" + (tempAttendance === "Present" ? " active-present" : ""));
@@ -2063,6 +2053,8 @@ function renderManifest($container, data, partial) {
 		$container.find("#mfst-btn-fail").css("opacity", qoaDisabled ? "0.4" : "1");
 
 		// Show/hide the QOA Failure Reason section
+		const complete = tempAttendance === "Absent" || (tempAttendance === "Present" && !!tempQoa);
+		$container.find("#mfst-btn-qoa-save").prop("disabled", !complete);
 		const showReason = (tempAttendance === "Present" && tempQoa === "Fail");
 		if (showReason) {
 			$container.find("#mfst-qoaReasonSection").show();
@@ -2125,26 +2117,19 @@ function renderManifest($container, data, partial) {
 		}));
 	}
 
-	// showValidationUI — only show error banner + shake when called from an
-	// explicit user action (Save & Continue, × in Fail state). Toggle handlers
-	// pass false (default) so the guard silently blocks persistence without
-	// startling the dispatcher before they've had a chance to select a reason.
-	function autoSaveCheckIn(showValidationUI) {
+	function saveCheckIn() {
 		const rowId = currentCheckInEmpId;
 		const empName = currentCheckInEmpName;
 		const att = tempAttendance;
 		const qoa = tempQoa;
 
-		// Guard: QOA=Fail requires a reason before state can be persisted
 		if (att === "Present" && qoa === "Fail" && !tempQoaFailReason) {
-			if (showValidationUI) {
-				$container.find("#mfst-qoaReasonError").show();
-				$container.find("#mfst-qoaReasonSection").css("animation", "none");
-				requestAnimationFrame(() => {
-					$container.find("#mfst-qoaReasonSection").css("animation", "mfst-shake 0.35s ease");
-				});
-			}
-			return; // Always block persistence
+			$container.find("#mfst-qoaReasonError").show();
+			$container.find("#mfst-qoaReasonSection").css("animation", "none");
+			requestAnimationFrame(() => {
+				$container.find("#mfst-qoaReasonSection").css("animation", "mfst-shake 0.35s ease");
+			});
+			return;
 		}
 
 		queueCheckIn({
@@ -2232,6 +2217,7 @@ function renderManifest($container, data, partial) {
 		queueCheckIn({
 			method: "one_fm.one_fm.api.doc_methods.transportation_manifest.update_manifest_row_checkin",
 			args: { row_name: rowId, requires_reliever: 1 },
+			callback: () => window.mfstFind.load(),
 		});
 		rerender();
 	});
@@ -2495,7 +2481,6 @@ function getManifestHTML() {
 						<button type="button" class="mfst-view-btn" data-view="time" aria-pressed="false">${__("Trip time view")}</button>
 					</div>
 				</div>
-				<div class="mfst-counters" id="mfst-counters"></div>
 			</div>
 
 			<!-- HELP PANEL -->
@@ -2526,6 +2511,8 @@ function getManifestHTML() {
 					</div>
 				</div>
 			</div>
+
+			<div class="mfst-day" id="mfst-day"></div>
 
 			<!-- VEHICLE TAB BAR -->
 			<div class="mfst-tab-bar-wrapper">
@@ -2609,11 +2596,11 @@ function getManifestHTML() {
 							<span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;margin-right:4px">error</span>
 							Please select a QOA Failure Reason before continuing.
 						</div>
-						<button class="mfst-qoa-save-btn" id="mfst-btn-qoa-save">
-							<span class="material-symbols-outlined" style="font-size:18px">check_circle</span>
-							Save &amp; Continue
-						</button>
 					</div>
+					<button class="mfst-qoa-save-btn" id="mfst-btn-qoa-save">
+						<span class="material-symbols-outlined" style="font-size:18px">check_circle</span>
+						Save &amp; Continue
+					</button>
 				</div>
 			</div>
 
@@ -3036,10 +3023,34 @@ function getManifestCSS() {
 		.mfst-view-toggle { display: inline-flex; background: rgba(255,255,255,0.18); border-radius: 10px; padding: 3px; gap: 3px; }
 		.mfst-view-btn { min-height: 44px; padding: 0 14px; border: none; border-radius: 8px; background: transparent; color: #fff; font-family: var(--mfst-font-body); font-size: 14px; font-weight: 600; cursor: pointer; }
 		.mfst-view-btn.active { background: #fff; color: var(--mfst-accent); }
-		.mfst-counters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-		.mfst-counter { display: flex; flex-direction: column; min-width: 84px; padding: 6px 10px; border-radius: 10px; background: rgba(255,255,255,0.18); }
-		.mfst-counter-val { font-size: 18px; font-weight: 800; line-height: 1.2; }
-		.mfst-counter-lbl { font-size: 12px; opacity: 0.9; }
+		.mfst-day { padding: 12px 16px; min-width: 0; }
+		.mfst-day-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+		.mfst-day-tab { border: 1px solid var(--mfst-border); background: var(--mfst-bg-card); border-radius: 999px; padding: 6px 14px; font-weight: 600; }
+		.mfst-day-tab[aria-selected="true"] { background: #f97316; border-color: #f97316; color: #fff; }
+		.mfst-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+		.mfst-tile { background: var(--mfst-bg-card); border: 1px solid var(--mfst-border); border-radius: 10px; padding: 10px 12px; }
+		.mfst-tile-val { font-size: 22px; font-weight: 800; line-height: 1.2; }
+		.mfst-tile-val small { font-size: 13px; font-weight: 600; opacity: 0.7; }
+		.mfst-tile-lbl { font-size: 13px; font-weight: 700; }
+		.mfst-tile-def { font-size: 12px; opacity: 0.75; margin-top: 2px; }
+		.mfst-day-total { font-weight: 700; margin-bottom: 8px; }
+		.mfst-day-empty { padding: 20px; text-align: center; opacity: 0.7; }
+		.mfst-proj, .mfst-note { background: var(--mfst-bg-card); border: 1px solid var(--mfst-border); border-radius: 10px; margin-bottom: 8px; min-width: 0; }
+		.mfst-note { padding: 10px 12px; }
+		.mfst-note-to { font-size: 12px; font-weight: 600; margin-top: 4px; }
+		.mfst-proj-row { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 10px 12px; text-align: left; }
+		.mfst-proj-count { font-size: 20px; font-weight: 800; min-width: 32px; }
+		.mfst-proj-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+		.mfst-proj-name small { display: block; font-weight: 400; opacity: 0.75; }
+		.mfst-proj-bar { width: 30%; height: 8px; border-radius: 4px; background: var(--mfst-border); overflow: hidden; }
+		.mfst-proj-bar i { display: block; height: 100%; background: #f97316; }
+		.mfst-proj-share { min-width: 52px; text-align: right; font-weight: 700; }
+		.mfst-day-scroll { overflow-x: auto; max-width: 100%; }
+		.mfst-day-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+		.mfst-day-table th, .mfst-day-table td { padding: 6px 10px; border-top: 1px solid var(--mfst-border); text-align: left; white-space: nowrap; }
+		.mfst-tab-camp { display: block; font-size: 11px; font-weight: 600; }
+		.mfst-tab-camp:empty { display: none; }
+		@media (max-width: 719px) { .mfst-proj-bar { display: none; } }
 
 		/* ── TRIP TIME VIEW ── */
 		.mfst-slot-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 14px 18px; margin-bottom: 14px; border-radius: 14px; background: var(--mfst-bg-card); border: 1px solid var(--mfst-border); }
@@ -3075,7 +3086,7 @@ function getManifestCSS() {
 
 		/* ── PRINT ── */
 		@media print {
-			.mfst-header, .mfst-tab-bar-wrapper, .mfst-help-panel { display: none; }
+			.mfst-header, .mfst-day, .mfst-tab-bar-wrapper, .mfst-help-panel { display: none; }
 			.mfst-main { padding: 20px; }
 			.mfst-wrapper { background: white; color: black; }
 			.mfst-stop-card, .mfst-vehicle-card, .mfst-trip-group { border-color: #ccc; background: white; box-shadow: none; }

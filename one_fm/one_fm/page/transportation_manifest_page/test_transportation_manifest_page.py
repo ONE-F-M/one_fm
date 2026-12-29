@@ -292,7 +292,7 @@ class TestChipShowsWhoARelieverCovers(FrappeTestCase):
 
 	def test_the_covering_line_sits_under_the_struck_name(self):
 		self.assertIn(
-			'<span class="mfst-chip-original">${safeName}</span>${coveringHtml}${replacementHtml}',
+			'<span class="mfst-chip-original">${safeName}</span>${lines}${coveringHtml}${replacementHtml}',
 			self.chip,
 		)
 
