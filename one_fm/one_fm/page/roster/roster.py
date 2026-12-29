@@ -214,6 +214,7 @@ def get_employees_for_roster_view(start_date, end_date, employee_search_id=None,
 @frappe.whitelist()
 def get_event_locations():
 	"""Fetch distinct event_location values from Client Event for the filter dropdown."""
+	frappe.has_permission("Employee Schedule", "read", throw=True)
 	return frappe.get_all(
 		"Client Event",
 		filters={"event_location": ["is", "set"]},
@@ -226,6 +227,7 @@ def get_event_locations():
 def get_roster_view(start_date, end_date, employee_search_id=None, employee_search_name=None,
 	project=None, site=None, shift=None, department=None, operations_role=None, designation=None,
 	reliever=False, event_location=None, limit_start=0, limit_page_length=9999):
+	frappe.has_permission("Employee Schedule", "read", throw=True)
 	try:
 		limit_start = cint(limit_start)
 		limit_page_length = cint(limit_page_length)
@@ -355,12 +357,13 @@ def get_post_view(start_date, end_date,  project=None, site=None, shift=None, op
 
 @frappe.whitelist()
 def get_filtered_operations_role(doctype, txt, searchfield, start, page_len, filters):
-	shift = filters.get("shift")
-	return frappe.db.sql("""
-		select distinct name
-		from `tabOperations Role`
-		where shift="{shift}" AND status = "Active"
-	""".format(shift=shift))
+	# Onboarding officers pick the role on Duty Commencement without access to Operations Role itself
+	if not frappe.has_permission("Duty Commencement", "read"):
+		frappe.has_permission("Operations Role", "read", throw=True)
+	shift = cstr(filters.get("shift"))
+	if not shift:
+		return []
+	return frappe.get_all("Operations Role", filters={"shift": shift, "status": "Active"}, fields=["name"], as_list=True)
 
 
 def get_current_user_details():
@@ -472,6 +475,7 @@ def is_roster_read_only(site: str = None) -> bool:
 
 @frappe.whitelist()
 def schedule_overtime(employees, shift, operations_role,start_date,end_date=None, selected_days_only=0,project_end_date=None):
+	check_roster_editor()
 	try:
 		check_site_roster_permission(frappe.db.get_value("Operations Shift", shift, "site"))
 		run_roster_action("Schedule Overtime", {
@@ -488,6 +492,7 @@ def schedule_overtime(employees, shift, operations_role,start_date,end_date=None
 
 @frappe.whitelist()
 def schedule_staff(employees, shift, operations_role, otRoster, start_date, project_end_date, keep_days_off=0, keep_days_off_ot=0, day_off_ot=None, end_date=None, selected_days_only=0):
+	check_roster_editor()
 	try:
 		check_site_roster_permission(frappe.db.get_value("Operations Shift", shift, "site"))
 		run_roster_action("Schedule Staff", {
@@ -630,6 +635,7 @@ def update_employee_shift(employees, shift, owner, creation):
 
 @frappe.whitelist()
 def unschedule_staff(employees, roster_type, start_date=None, end_date=None, never_end=0, selected_days_only=0):
+	check_roster_editor()
 	try:
 		check_employee_roster_permission(json.loads(employees))
 		run_roster_action("Unschedule", {
@@ -810,11 +816,10 @@ def client_post_off(posts, args):
                 delete_post_list.append(existing_schedules_set[(post_name_iter, date_str)])
             
             name = f"{post_name_iter}_{date_str}"
-            query_values.append(f"""
-                (
-                    "{name}", "{post_name_iter}", "{operations_role_val}", "{post_abbrv_val}", "{shift_val}", "{site_val}",
-                    "{project_detail_val}", "{date_str}", "Client Post Off", "{owner}", "{owner}", "{creation}", "{creation}"
-                )""")
+            query_values.append(get_escaped_row(
+                name, post_name_iter, operations_role_val, post_abbrv_val, shift_val, site_val,
+                project_detail_val, date_str, "Client Post Off", owner, owner, creation, creation
+            ))
             insert_post_flag = True
     
     if insert_post_flag and query_values:
@@ -934,11 +939,10 @@ def plan_post(posts, args):
 				delete_post_list.append(existing_schedules_set[(post_name_iter2, date_str)])
 
 			name = f"{post_name_iter2}_{date_str}"
-			query_values_plan.append(f"""
-				(
-					"{name}", "{post_name_iter2}", "{operations_role_val}", "{post_abbrv_val}", "{shift_val}", "{site_val}",
-					"{project_detail_val}", "{date_str}", "Planned", "{owner}", "{owner}", "{creation}", "{creation}"
-				)""")
+			query_values_plan.append(get_escaped_row(
+				name, post_name_iter2, operations_role_val, post_abbrv_val, shift_val, site_val,
+				project_detail_val, date_str, "Planned", owner, owner, creation, creation
+			))
 			insert_post_flag = True
 
 	if insert_post_flag and query_values_plan:
@@ -1270,11 +1274,15 @@ def get_insert_post_schedule_query(post_name_arg, date_str, post_details_arg, ar
 	s = post_details_arg.get("site", "") if post_details_arg else ""
 	p = post_details_arg.get("project", "") if post_details_arg else ""
 
-	return f"""(
-			"{name}", "{post_name_arg}", "{pt}", "{pa}",
-			"{ss}", "{s}", "{p}",
-			"{args.post_off_paid}", "{date_str}", "Post Off", "{owner}", "{owner}", "{creation}", "{creation}"
-		)"""
+	return get_escaped_row(
+		name, post_name_arg, pt, pa, ss, s, p,
+		cint(args.post_off_paid), date_str, "Post Off", owner, owner, creation, creation
+	)
+
+
+def get_escaped_row(*values):
+	"""Return the values as one escaped row of an Insert statement."""
+	return "({0})".format(", ".join(frappe.db.escape(cstr(value), percent=False) for value in values))
 
 
 def get_insert_post_schedule_query_tail_end(insert_query_arg, creation):
@@ -1294,13 +1302,14 @@ def get_insert_post_schedule_query_tail_end(insert_query_arg, creation):
 
 def delete_existing_post_schedules(date_str_arg,post_name_arg):
 	try:
-		frappe.db.sql(f"""DELETE from `tabPost Schedule` where date = "{date_str_arg}" and post = "{post_name_arg}" """)
+		frappe.db.delete("Post Schedule", {"date": date_str_arg, "post": post_name_arg})
 		frappe.db.commit()
 	except:
 		frappe.log_error(message=frappe.get_traceback(), title="Error Deleting Post Schedules")
 
 @frappe.whitelist()
 def dayoff(employees, client_day_off=0, selected_dates=0, selected_reliever=None, repeat=0, repeat_freq=None, week_days=[], repeat_till=None, project_end_date=None):
+	check_roster_editor()
 	try:
 		check_employee_roster_permission(json.loads(employees))
 		run_roster_action("Day Off", {
@@ -1524,6 +1533,7 @@ def assign_job(employee, shift, site, project, custom_operations_role_allocation
 
 @frappe.whitelist()
 def search_staff(key: str, search_term: str):
+	frappe.has_permission("Employee Schedule", "read", throw=True)
 	conds = ""
 	# Use query parameters to prevent SQL injection vulnerabilities
 	sql_params = {}
@@ -1562,6 +1572,7 @@ def search_staff(key: str, search_term: str):
 
 @frappe.whitelist()
 def get_employee_detail(employee_pk):
+	frappe.has_permission("Employee Schedule", "read", throw=True)
 	if employee_pk:
 		employee_data = frappe.db.get_value("Employee", employee_pk,
 											["name", "employee_id", "employee_name", "enrolled", "cell_number"],
@@ -1573,6 +1584,7 @@ def get_employee_detail(employee_pk):
 
 @frappe.whitelist()
 def get_employee_details(employee_id):
+	frappe.has_permission("Employee Schedule", "read", throw=True)
 	try:
 		employee = frappe.get_doc("Employee", employee_id)
 		return {
@@ -1651,6 +1663,7 @@ def get_all_projects():
 
 @frappe.whitelist()
 def suspend_employee_action(employees, selected_dates=0, repeat=0, repeat_freq=None, repeat_till=None, project_end_date=0, week_days=None):
+	check_roster_editor()
 	try:
 		check_employee_roster_permission(json.loads(employees))
 		run_roster_action("Suspend", {
@@ -1666,6 +1679,7 @@ def suspend_employee_action(employees, selected_dates=0, repeat=0, repeat_freq=N
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def get_relievers_query(doctype, txt, searchfield, start, page_len, filters):
+	frappe.has_permission("Employee Schedule", "read", throw=True)
 	import json
 	
 	Employee = frappe.qb.DocType("Employee")

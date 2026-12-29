@@ -115,9 +115,7 @@ def check_existing_schedules(operations_role: str):
     return response(message="Operation Successful", data=dict(is_exist=bool(is_exist)), status_code=200, success=True)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def delete_future_schedules(operations_role: str):
-    frappe.db.sql("""
-        DELETE FROM `tabEmployee Schedule`
-        WHERE operations_role = %s AND date > %s
-    """, (operations_role, nowdate()))
+    frappe.has_permission("Operations Role", "write", operations_role, throw=True)
+    frappe.db.delete("Employee Schedule", {"operations_role": operations_role, "date": [">", nowdate()]})

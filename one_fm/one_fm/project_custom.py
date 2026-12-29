@@ -53,9 +53,7 @@ def validate_project(doc, method):
 
 def set_operation_site_inactive(doc):
 	# check for active employees
-    active_emp_project = frappe.db.sql(f"""
-        SELECT name, employee_name FROM tabEmployee WHERE project="{doc.name}" AND status='Active'
-    """, as_dict=1)
+    active_emp_project = frappe.get_all("Employee", filters={"project": doc.name, "status": "Active"}, fields=["name", "employee_name"])
     if active_emp_project:
         msg = "The project `{0}` is linked with {1} employee(s):<br/>".format(doc.name, len(active_emp_project))
         for employee in active_emp_project:
@@ -87,9 +85,7 @@ def check_existing_schedules(project: str):
     return response(message="Operation Successful", data=dict(is_exist=bool(is_exist)), status_code=200, success=True)
 
 
-@frappe.whitelist()
-def delete_future_schedules(project):
-    frappe.db.sql("""
-        DELETE FROM `tabEmployee Schedule`
-        WHERE project = %s AND date > %s
-    """, (project, nowdate()))
+@frappe.whitelist(methods=["POST"])
+def delete_future_schedules(project: str):
+    frappe.has_permission("Project", "write", project, throw=True)
+    frappe.db.delete("Employee Schedule", {"project": project, "date": [">", nowdate()]})

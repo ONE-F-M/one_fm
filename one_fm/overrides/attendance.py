@@ -5,6 +5,7 @@ from frappe.utils import (
     nowtime, cstr, getdate, get_datetime, cint, add_to_date,
     datetime, today, add_days, now, get_fullname
 )
+from datetime import date as p_date
 from hrms.hr.doctype.attendance.attendance import *
 from hrms.hr.utils import  validate_active_employee, get_holidays_for_employee
 from one_fm.utils import get_holiday_today
@@ -213,7 +214,6 @@ class AttendanceOverride(Attendance):
 
 
 
-@frappe.whitelist()
 def mark_single_attendance(emp, att_date, roster_type="Basic"):
     # check if attendance exists
     #  get holiday, employee schedule, shift assignment, employee checkins
@@ -225,10 +225,9 @@ def mark_single_attendance(emp, att_date, roster_type="Basic"):
         'roster_type': roster_type,
         'docstatus': ['!=', 2]
         }):
-        open_leaves = frappe.db.sql(f"""
-            SELECT name, employee FROM `tabLeave Application`
-            WHERE employee='{emp}' AND status='Open' AND '{att_date}' BETWEEN from_date AND to_date
-        """, as_dict=1)
+        open_leaves = frappe.db.exists("Leave Application", {
+            "employee": emp, "status": "Open", "from_date": ["<=", att_date], "to_date": [">=", att_date]
+        })
         if not open_leaves: # continue if no open leaves
             employee = frappe.get_value("Employee", emp, {"name", "holiday_list", "employee_name"}, as_dict=1)
             status = "Absent"
@@ -414,11 +413,12 @@ def create_single_attendance_record(record):
     'docstatus': ['!=', 2]
         }):
         # clear absent
-        frappe.db.sql(f"""
-            DELETE FROM `tabAttendance` WHERE employee="{record.employee.name}" AND
-            attendance_date="{record.attendance_date}" AND roster_type="{record.roster_type}"
-            AND status="Absent"
-        """)
+        frappe.db.delete("Attendance", {
+            "employee": record.employee.name,
+            "attendance_date": record.attendance_date,
+            "roster_type": record.roster_type,
+            "status": "Absent",
+        })
         frappe.db.commit()
         doc = frappe._dict({})
         doc.doctype = "Attendance"
@@ -472,8 +472,9 @@ def create_single_attendance_record(record):
         frappe.db.commit()
 
 
-@frappe.whitelist()
-def mark_bulk_attendance(employee, from_date, to_date):
+@frappe.whitelist(methods=["POST"])
+def mark_bulk_attendance(employee: str, from_date: str | p_date, to_date: str | p_date):
+    frappe.has_permission("Attendance", "create", throw=True)
     date_range = pd.date_range(from_date, to_date)
     for date in date_range:
         mark_single_attendance(employee, date, roster_type="Basic")
