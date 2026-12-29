@@ -59,6 +59,7 @@ website_redirects = [
 
 # include js in page
 page_js = {
+	"transportation-manifest-page": "public/js/page/transportation_manifest_find.js",
 	"roster" : [
 		# "public/js/roster_js/jquery-ui.min.js",
 		# "public/js/roster_js/bootstrap-datepicker.min.js",

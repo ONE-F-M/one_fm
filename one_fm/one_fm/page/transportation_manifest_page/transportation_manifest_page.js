@@ -362,6 +362,7 @@ function renderManifest($container, data, partial) {
 			meta.active_stop_sequence = reply.active_stop_sequence;
 		}
 		rerender();
+		window.mfstFind.load();
 	}
 
 	// Redraws whichever view is open, and the counters, from checkerState.
@@ -530,7 +531,9 @@ function renderManifest($container, data, partial) {
 			? state.replacement.mobile.replace(/[^\d+\-() ]/g, "")
 			: safeMobile;
 
-		if (effectiveMobile || mobile) {
+		if (window.mfstFind.has(rowId)) {
+			phoneIcon = `<span class="mfst-emp-call-btn" role="button" tabindex="0" title="${__("Call")}" onclick="window.mfstFind.phone(event, '${esc(rowId)}')"><span class="material-symbols-outlined">call</span></span>`;
+		} else if (effectiveMobile || mobile) {
 			const mobToUse = effectiveMobile || safeMobile;
 			const isMobile = /Android|iPhone|iPad|iPod|webOS|BlackBerry/i.test(navigator.userAgent);
 			if (isMobile) {
@@ -548,14 +551,17 @@ function renderManifest($container, data, partial) {
 			replacementHtml = `<span class="mfst-chip-reliever"><span class="material-symbols-outlined" style="font-size:13px">person_add</span> ${safeRelieverName}</span>`;
 		}
 
+		if (state.attendance === "Absent" && !state.replacement && window.mfstFind.skipped(rowId)) {
+			statusIcon += `<span class="material-symbols-outlined mfst-chip-status-icon" title="${__("Needs a reliever")}">warning</span>`;
+		}
+
 		const onclickAttr = interactive ? ` onclick="window._mfst_openCheckInModal('${esc(rowId)}', '${safeName}')"` : "";
 
 		// Two-line chip layout for replacements: original name (struck) + reliever name below
+		const lines = window.mfstFind.lines(rowId);
 		const nameBlock = state.replacement
-			? `<span class="mfst-chip-names"><span class="mfst-chip-original">${safeName}</span>${coveringHtml}${replacementHtml}</span>`
-			: (coveringHtml
-				? `<span class="mfst-chip-names"><span class="mfst-chip-name">${safeName}</span>${coveringHtml}</span>`
-				: `<span class="mfst-chip-name">${safeName}</span>`);
+			? `<span class="mfst-chip-names"><span class="mfst-chip-original">${safeName}</span>${lines}${coveringHtml}${replacementHtml}</span>`
+			: `<span class="mfst-chip-names"><span class="mfst-chip-name">${safeName}</span>${lines}${coveringHtml}</span>`;
 
 		return `<span class="${classes}"${onclickAttr}>${nameBlock}${statusIcon}${phoneIcon}</span>`;
 	}
@@ -977,6 +983,7 @@ function renderManifest($container, data, partial) {
 		MFST_STATE.vehicle = null;
 		mfstWriteState();
 		applyView();
+		window.mfstFind.render();
 	});
 
 	$container.on("click", ".mfst-view-btn", function () {
@@ -1099,6 +1106,7 @@ function renderManifest($container, data, partial) {
 		`);
 	}
 
+	window.mfstFind.mount($container, { accommodation: () => MFST_STATE.accommodation, onData: rerender });
 	applyView();
 	// The whole day has loaded: trip_time is now synced, so read the slots again.
 	if (!partial && MFST_STATE.view === "time") refreshSlots();
@@ -2005,39 +2013,26 @@ function renderManifest($container, data, partial) {
 		$container.find("#mfst-checkinModal").removeClass("active");
 	}
 
-	// × close button: when QOA=Fail, route through the save path so state is
-	// persisted (if a reason is already selected) or validation fires (if not).
-	// For all other states, close immediately.
-	$container.on("click", "#mfst-btn-close-checkin", function() {
-		if (tempAttendance === "Present" && tempQoa === "Fail") {
-			autoSaveCheckIn(true);
-		} else {
-			closeCheckInModal();
-		}
-	});
+	$container.on("click", "#mfst-btn-close-checkin", closeCheckInModal);
 
 	$container.on("click", "#mfst-btn-present", function() {
 		tempAttendance = "Present";
 		updateCheckInUI();
-		autoSaveCheckIn();
 	});
 	$container.on("click", "#mfst-btn-absent", function() {
 		tempAttendance = "Absent";
 		tempQoa = null;
 		updateCheckInUI();
-		autoSaveCheckIn();
 	});
 	$container.on("click", "#mfst-btn-pass", function() {
 		if (tempAttendance === "Absent") return;
 		tempQoa = "Pass";
 		updateCheckInUI();
-		autoSaveCheckIn();
 	});
 	$container.on("click", "#mfst-btn-fail", function() {
 		if (tempAttendance === "Absent") return;
 		tempQoa = "Fail";
 		updateCheckInUI();
-		autoSaveCheckIn();
 	});
 
 	// Live update of QOA failure reason
@@ -2048,10 +2043,7 @@ function renderManifest($container, data, partial) {
 		}
 	});
 
-	// Save & Continue — explicit action, always show validation UI if guard fires
-	$container.on("click", "#mfst-btn-qoa-save", function() {
-		autoSaveCheckIn(true);
-	});
+	$container.on("click", "#mfst-btn-qoa-save", saveCheckIn);
 
 	function updateCheckInUI() {
 		$container.find("#mfst-btn-present").attr("class", "mfst-toggle-btn" + (tempAttendance === "Present" ? " active-present" : ""));
@@ -2063,6 +2055,8 @@ function renderManifest($container, data, partial) {
 		$container.find("#mfst-btn-fail").css("opacity", qoaDisabled ? "0.4" : "1");
 
 		// Show/hide the QOA Failure Reason section
+		const complete = tempAttendance === "Absent" || (tempAttendance === "Present" && !!tempQoa);
+		$container.find("#mfst-btn-qoa-save").prop("disabled", !complete);
 		const showReason = (tempAttendance === "Present" && tempQoa === "Fail");
 		if (showReason) {
 			$container.find("#mfst-qoaReasonSection").show();
@@ -2125,26 +2119,19 @@ function renderManifest($container, data, partial) {
 		}));
 	}
 
-	// showValidationUI — only show error banner + shake when called from an
-	// explicit user action (Save & Continue, × in Fail state). Toggle handlers
-	// pass false (default) so the guard silently blocks persistence without
-	// startling the dispatcher before they've had a chance to select a reason.
-	function autoSaveCheckIn(showValidationUI) {
+	function saveCheckIn() {
 		const rowId = currentCheckInEmpId;
 		const empName = currentCheckInEmpName;
 		const att = tempAttendance;
 		const qoa = tempQoa;
 
-		// Guard: QOA=Fail requires a reason before state can be persisted
 		if (att === "Present" && qoa === "Fail" && !tempQoaFailReason) {
-			if (showValidationUI) {
-				$container.find("#mfst-qoaReasonError").show();
-				$container.find("#mfst-qoaReasonSection").css("animation", "none");
-				requestAnimationFrame(() => {
-					$container.find("#mfst-qoaReasonSection").css("animation", "mfst-shake 0.35s ease");
-				});
-			}
-			return; // Always block persistence
+			$container.find("#mfst-qoaReasonError").show();
+			$container.find("#mfst-qoaReasonSection").css("animation", "none");
+			requestAnimationFrame(() => {
+				$container.find("#mfst-qoaReasonSection").css("animation", "mfst-shake 0.35s ease");
+			});
+			return;
 		}
 
 		queueCheckIn({
@@ -2232,6 +2219,7 @@ function renderManifest($container, data, partial) {
 		queueCheckIn({
 			method: "one_fm.one_fm.api.doc_methods.transportation_manifest.update_manifest_row_checkin",
 			args: { row_name: rowId, requires_reliever: 1 },
+			callback: () => window.mfstFind.load(),
 		});
 		rerender();
 	});
@@ -2609,11 +2597,11 @@ function getManifestHTML() {
 							<span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;margin-right:4px">error</span>
 							Please select a QOA Failure Reason before continuing.
 						</div>
-						<button class="mfst-qoa-save-btn" id="mfst-btn-qoa-save">
-							<span class="material-symbols-outlined" style="font-size:18px">check_circle</span>
-							Save &amp; Continue
-						</button>
 					</div>
+					<button class="mfst-qoa-save-btn" id="mfst-btn-qoa-save">
+						<span class="material-symbols-outlined" style="font-size:18px">check_circle</span>
+						Save &amp; Continue
+					</button>
 				</div>
 			</div>
 
