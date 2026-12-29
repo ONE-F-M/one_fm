@@ -32,8 +32,9 @@ def verify_pid(pid):
 
 
 
-@frappe.whitelist(allow_guest=True)
-def validate_gp_letter_request_status(pid, gp_status):
+@frappe.whitelist()
+def validate_gp_letter_request_status(pid: str, gp_status: str):
+    frappe.has_permission("GP Letter Request", "write", throw=True)
     gp_letter_request = frappe.get_list("GP Letter Request", filters = {"pid": pid}, fields = ["name", "gp_status", "accept_date"])
     if gp_letter_request:
         if gp_letter_request[0]['gp_status'] in ('Accept', 'Reject'):
@@ -44,8 +45,9 @@ def validate_gp_letter_request_status(pid, gp_status):
 
 
 
-@frappe.whitelist(allow_guest=True)
-def update_gp_letter_request_status(pid, gp_status):
+@frappe.whitelist(methods=["POST"])
+def update_gp_letter_request_status(pid: str, gp_status: str):
+    frappe.has_permission("GP Letter Request", "write", throw=True)
 
     if gp_status not in ('Accept', 'Reject'):
         frappe.throw("Please select an option from above selection")

@@ -53,6 +53,7 @@ website_redirects = [
 	# Host-based site
 	{"source": "/jobs", "target": "/careers"},
 	{"source": "/jobs/", "target": "/careers"},
+	{"source": "/homepage0?", "target": "/home"},
 	{"source": "/privacy_policy", "target": "https://app.one-fm.com/privacy_policy/"},
 ]
 
