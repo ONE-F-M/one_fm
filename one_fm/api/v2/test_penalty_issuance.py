@@ -174,6 +174,8 @@ class TestPenaltyIssuanceAPI(FrappeTestCase):
 		self.assertTrue(file_url.startswith("/private/files/"), file_url)
 		# The client file name cannot leave the private files folder.
 		self.assertEqual(file_url.count("/"), 3, file_url)
+		attached = {"attached_to_doctype": "Penalty Issuance", "attached_to_name": doc.name}
+		self.assertTrue(frappe.db.exists("File", {**attached, "file_url": file_url}))
 
 	def test_unknown_category_and_missing_values_are_rejected(self):
 		with self.set_user(ISSUER):

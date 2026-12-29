@@ -404,7 +404,7 @@ def resolve_active_user(user_id, max_depth=5):
 
 
 def handle_attachment_internal(doc, row, attachment_data, field_name):
-    """Saves a base64 attachment and links it to field_name on row."""
+    """Saves a base64 attachment on doc and, when a row is given, links it to field_name."""
     if isinstance(attachment_data, str):
         try:
             attachment_data = json.loads(attachment_data)
@@ -441,7 +441,8 @@ def handle_attachment_internal(doc, row, attachment_data, field_name):
                 "is_private": 1
             })
             file_doc.save()
-            frappe.db.set_value(row.doctype, row.name, field_name, file_doc.file_url)
+            if row:
+                frappe.db.set_value(row.doctype, row.name, field_name, file_doc.file_url)
         except Exception as e:
             frappe.log_error(f"Attachment failed for {file_name}", str(e))
             frappe.throw(_("Failed to process attachment."), frappe.ValidationError)
