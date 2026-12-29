@@ -35,23 +35,20 @@ def get_columns():
 
 	return columns
 
-def get_conditions(filters):
-	conditions = ""
-
-	if filters.get("erf"):
-		conditions += "and one_fm_erf = %(erf)s"
-	if filters.get("agency"):
-		conditions += "and one_fm_agency >= %(agency)s"
-
-	return conditions
 
 def get_data(filters):
-	conditions = get_conditions(filters)
-	query = """
-		select
-			name, applicant_name, applicant_rating, one_fm_applicant_status, one_fm_erf, one_fm_agency
-		from
-			`tabJob Applicant`
-		where
-			docstatus<2 %s order by applicant_name desc"""
-	return frappe.db.sql( query % conditions, filters, as_dict=1)
+	Applicant = frappe.qb.DocType("Job Applicant")
+	query = (
+		frappe.qb.from_(Applicant)
+		.select(
+			Applicant.name, Applicant.applicant_name, Applicant.applicant_rating,
+			Applicant.one_fm_applicant_status, Applicant.one_fm_erf, Applicant.one_fm_agency,
+		)
+		.where(Applicant.docstatus < 2)
+		.orderby(Applicant.applicant_name, order=frappe.qb.desc)
+	)
+	if filters.get("erf"):
+		query = query.where(Applicant.one_fm_erf == filters.get("erf"))
+	if filters.get("agency"):
+		query = query.where(Applicant.one_fm_agency >= filters.get("agency"))
+	return query.run(as_dict=True)

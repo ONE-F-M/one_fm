@@ -101,10 +101,10 @@
                         <nav class="navigation pagination">
                             <div class="nav-links">
                                   {% if search_data.prev  %}
-                                  <a class="btn btn-primary" href="/knowledge_base/search?q={{search_data.q}}&page={{search_data.prev}}"><i class="arrow_carrot-left"></i>Previous</a>
+                                  <a class="btn btn-primary" href="/knowledge_base/search?q={{search_data.q | urlencode}}&page={{search_data.prev}}"><i class="arrow_carrot-left"></i>Previous</a>
                                   {% endif %}
                                   {% if search_data.next %}
-                                  <a class="btn btn-primary" href="/knowledge_base/search?q={{search_data.q}}&page={{search_data.next}}">Next<i class="arrow_carrot-right"></i></a>
+                                  <a class="btn btn-primary" href="/knowledge_base/search?q={{search_data.q | urlencode}}&page={{search_data.next}}">Next<i class="arrow_carrot-right"></i></a>
                                   {% endif %}
                             </div>
                         </nav>

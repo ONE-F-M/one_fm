@@ -8,7 +8,7 @@ from frappe.model.document import Document
 from frappe.desk.form.assign_to import add as add_assignment
 from one_fm.api.notification import create_notification_log
 from frappe import _
-from one_fm.api.tasks import issue_penalty
+from one_fm.api.tasks import create_penalty
 from frappe.utils.data import nowdate
 from datetime import datetime
 from one_fm.overrides.workflow import apply_workflow_ignore_permissions
@@ -21,7 +21,7 @@ class MOMFollowup(Document):
 
 	def on_update_after_submit(self):
 		if self.penalty_type:
-				issue_penalty(self.site_supervisor, nowdate(),self.penalty_code,frappe.get_value('Shift Assignment',{'employee':self.site_supervisor,'start_date':nowdate()},'shift'), self.project_manager,"Head Office")
+				create_penalty(self.site_supervisor, nowdate(),self.penalty_code,frappe.get_value('Shift Assignment',{'employee':self.site_supervisor,'start_date':nowdate()},'shift'), self.project_manager,"Head Office")
 
 @frappe.whitelist()
 def mom_sites_followup():
@@ -103,7 +103,6 @@ def mom_followup_reminder():
 				f"Error auto-escalating MOM Followup {re.name}: {str(e)}"
 			)
 
-@frappe.whitelist()
 def mom_followup_penalty():
 	print(frappe.session.user)
 	mom_followup = frappe.db.sql("""
@@ -116,7 +115,7 @@ def mom_followup_penalty():
 		mom = frappe.get_doc('MOM Followup', each.name) 
 		mom.workflow_state = 'Issue Penalty'
 		mom.save(ignore_permissions=True)
-		issue_penalty(mom.site_supervisor, nowdate(),mom.penalty_code,frappe.get_value('Shift Assignment',{'employee':mom.site_supervisor,'start_date':nowdate()},'shift'), mom.project_manager,"Head Office")
+		create_penalty(mom.site_supervisor, nowdate(),mom.penalty_code,frappe.get_value('Shift Assignment',{'employee':mom.site_supervisor,'start_date':nowdate()},'shift'), mom.project_manager,"Head Office")
 
 
 

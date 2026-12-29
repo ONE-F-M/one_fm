@@ -10,10 +10,13 @@ def clear_reservations():
         clear complete reservations whose to_date
         greater than today.
     """
-    reservations = frappe.db.sql(f"""
-        UPDATE `tabItem Reservation` SET status='Completed'
-        WHERE status='Active' AND to_date < '{today()}'
-    ;""")
+    Reservation = frappe.qb.DocType('Item Reservation')
+    (
+        frappe.qb.update(Reservation)
+        .set(Reservation.status, 'Completed')
+        .where(Reservation.status == 'Active')
+        .where(Reservation.to_date < today())
+    ).run()
     frappe.reload_doctype('Item Reservation')
 
 def queue_reservation():

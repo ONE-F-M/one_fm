@@ -93,6 +93,16 @@ def authorize_magic_link(encrypted_magic_link, doctype, link_for):
 			frappe.log_error(message=str(decrypted_magic_link), title='Magic Link Not exist')
 			frappe.throw(_("Sorry, we could not find what you're looking for :/"), frappe.PermissionError)
 
+def get_linked_job_applicant(magic_link, link_for):
+	"""Return the Job Applicant that a live magic link for this form belongs to."""
+	magic_link_name = authorize_magic_link(magic_link, 'Job Applicant', link_for)
+	job_applicant = frappe.db.get_value('Magic Link', {
+		'name': magic_link_name, 'reference_doctype': 'Job Applicant', 'link_for': link_for
+	}, 'reference_docname')
+	if not job_applicant:
+		frappe.throw(_("This link does not belong to this form."), frappe.PermissionError)
+	return job_applicant
+
 def send_magic_link(doctype, name, link_for, recipients, url_prefix, msg, subject, notify=True):
 	'''
 	Method used to send the magic Link for link_for doctype to the doctype

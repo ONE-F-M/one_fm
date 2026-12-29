@@ -3,18 +3,15 @@ import frappe, json
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import get_url, getdate
-from one_fm.one_fm.doctype.magic_link.magic_link import authorize_magic_link, send_magic_link
+from one_fm.one_fm.doctype.magic_link.magic_link import get_linked_job_applicant, send_magic_link
 from one_fm.utils import set_expire_magic_link
 
 def get_context(context):
     context.no_cache = 1
     context.title = _("Career History")
 
-    # Authorize Magic Link
-    magic_link = authorize_magic_link(frappe.form_dict.magic_link, 'Job Applicant', 'Career History')
-    if magic_link:
-        # Find Job Applicant from the magic link
-        context.job_applicant = frappe.get_doc('Job Applicant', frappe.db.get_value('Magic Link', magic_link, 'reference_docname'))
+    job_applicant = get_linked_job_applicant(frappe.form_dict.magic_link, 'Career History')
+    context.job_applicant = frappe.get_doc('Job Applicant', job_applicant)
 
     # Get Country List to the context to show in the portal
     context.country_list = frappe.get_all('Country', fields=['name'])
@@ -28,17 +25,18 @@ def get_experience_types(name = None):
         return frappe.get_all('Assessment Questions', filters={'parent': name}, fields=['experience_type_question'])
 
 
-@frappe.whitelist(allow_guest=True)
-def create_recruitment_documents(job_applicant, career_history_details, best_references, interest_reason,rank_and_factors):
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_recruitment_documents(career_history_details: str, best_references: str, rank_and_factors: str, interest_reason: str | None = None, magic_link: str | None = None):
     '''
         Method to create Recruitment Documents
         Best References
         Career History
         args:
-            job_applicant: Job Applicant ID
             career_history_details: Career History details as json
             best_references: Best References details as json
+            magic_link: the applicant's Career History link
     '''
+    job_applicant = get_linked_job_applicant(magic_link, 'Career History')
     career_histories = json.loads(career_history_details)
     exp_type = None
     if career_histories and isinstance(career_histories, list):
@@ -104,7 +102,6 @@ def create_best_references_from_portal(job_applicant, best_references):
                     title=f"Error in creating {ref_type} Reference"
                 )
 
-@frappe.whitelist(allow_guest=True)
 def create_career_history_from_portal(job_applicant, career_history_details, interest_reason,rank_and_factors):
     '''
         Method to create Career History from Portal

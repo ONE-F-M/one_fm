@@ -10,18 +10,15 @@ def execute(filters=None):
 	columns, data = get_columns(), get_data(filters)
 	return columns, data
 
-def get_conditions(filters):
-	conditions = ""
-	fields = ['shift_classification', 'site', 'project', 'governorate_area']
-	for field in fields:
-		if filters.get(field):
-			conditions += " and {0}='{1}' ".format(field, filters.get(field))
-	return conditions
 
 def get_data(filters):
 	result = []
-	conditions = get_conditions(filters)
-	operations_shifts=frappe.db.sql("""select * from `tabOperations Shift` where docstatus < 2 {0}""".format(conditions), as_dict=1)
+	Shift = frappe.qb.DocType("Operations Shift")
+	query = frappe.qb.from_(Shift).select("*").where(Shift.docstatus < 2)
+	for field in ('shift_classification', 'site', 'project', 'governorate_area'):
+		if filters.get(field):
+			query = query.where(Shift[field] == filters.get(field))
+	operations_shifts = query.run(as_dict=True)
 	for operations_shift in operations_shifts:
 		no_of_posts = frappe.db.count("Operations Post", {'site_shift': operations_shift.name})
 		total_staffs = frappe.db.count("Employee Schedule",

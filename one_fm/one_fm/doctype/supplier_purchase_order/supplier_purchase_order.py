@@ -55,10 +55,13 @@ class SupplierPurchaseOrder(Document):
             doc.ordered_qty = cint(doc.ordered_qty)+cint(item.qty)
 
             if doc.selected==1:
-                old_purchase_order = frappe.db.sql("""select parent from `tabSupplier Purchase Order Item` where parenttype='Supplier Purchase Order'
-                                  and item_code='{0}' """.format(item.item_code))
+                old_purchase_order = frappe.db.get_value(
+                    "Supplier Purchase Order Item",
+                    {"parenttype": "Supplier Purchase Order", "item_code": item.item_code},
+                    "parent",
+                )
                 if old_purchase_order:
-                    frappe.throw("Item <b>{0}</b> is already purchased, please check purchase order <b>{1}</b>".format(item.item_code,old_purchase_order[0][0]))
+                    frappe.throw("Item <b>{0}</b> is already purchased, please check purchase order <b>{1}</b>".format(item.item_code,old_purchase_order))
                 else:
                     frappe.throw("Item <b>{0}</b> is already purchased !".format(item.item_code))
 
@@ -85,11 +88,5 @@ class SupplierPurchaseOrder(Document):
         frappe.db.commit()
 
 
-
-    def get_signatures(self,employee_name):
-        employee_signature = frappe.db.sql("select signature from `tabEmployee` where name='{0}'".format(employee_name))
-        
-        if(employee_signature):
-            return employee_signature[0][0]
 
 

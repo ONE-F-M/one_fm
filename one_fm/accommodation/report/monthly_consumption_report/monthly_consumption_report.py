@@ -20,34 +20,26 @@ def get_columns(reading_type):
 		columns.append(_(month) + ":Data:80")
 	return columns
 
-def get_conditions(filters):
-	conditions = ""
+def get_readings(filters):
+	Reading = frappe.qb.DocType("Accommodation Meter Reading Record")
+	query = frappe.qb.from_(Reading).select("*").where(Reading.docstatus == 1)
 	if filters.get('reading_type'):
-		conditions += " and reading_type='{0}' ".format(filters.get('reading_type'))
-	if filters.get('reading_type')=='Common' and filters.get('accommodation'):
-		conditions += " and accommodation={0} ".format(filters.get('accommodation'))
-	elif filters.get('reading_type')=='Unit' and filters.get('accommodation_unit'):
-		conditions += " and accommodation_unit={0} ".format(filters.get('accommodation_unit'))
+		query = query.where(Reading.reading_type == filters.get('reading_type'))
+	if filters.get('reading_type') == 'Common' and filters.get('accommodation'):
+		query = query.where(Reading.accommodation == filters.get('accommodation'))
+	elif filters.get('reading_type') == 'Unit' and filters.get('accommodation_unit'):
+		query = query.where(Reading.accommodation_unit == filters.get('accommodation_unit'))
 	if filters.get('meter_type'):
-		conditions += " and meter_type='{0}' ".format(filters.get('meter_type'))
+		query = query.where(Reading.meter_type == filters.get('meter_type'))
 	if filters.get('fiscal_year'):
 		start_date, end_date = frappe.db.get_value('Fiscal Year', filters.get('fiscal_year'), ['year_start_date', 'year_end_date'])
-		conditions += " and reading_date between '{0}' and '{1}'".format(start_date, end_date)
-	return conditions
+		query = query.where(Reading.reading_date.between(start_date, end_date))
+	return query.run(as_dict=True)
 
 def get_data(filters):
 	data=[]
-	query = """
-		select
-			*
-		from
-			`tabAccommodation Meter Reading Record`
-		where
-			docstatus = 1 {0}
-	"""
-	conditions = get_conditions(filters)
 	row_data_list = {}
-	reading_list=frappe.db.sql(query.format(conditions), as_dict=1)
+	reading_list = get_readings(filters)
 	for reading in reading_list:
 		if filters.get('reading_type')=='Common':
 			if reading.accommodation in row_data_list:

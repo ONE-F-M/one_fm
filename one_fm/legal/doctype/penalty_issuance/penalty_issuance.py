@@ -5,8 +5,10 @@
 from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
-from frappe.utils import cint, getdate, now_datetime
+from frappe.utils import cint, flt, getdate, now_datetime
 from frappe import _
+from pypika import CustomFunction, Interval
+from pypika.functions import Cast
 
 # The Initiate Penalty Issuance process owns the lifecycle: the checks before submit, the
 # manual-location notice to Legal and the routing to an HR Enquiry or a Legal Investigation.
@@ -14,10 +16,18 @@ class PenaltyIssuance(Document):
 	def before_insert(self):
 		self.set_issuer()
 
+	def before_validate(self):
+		if not self.is_new() and self.has_value_changed("issuing_employee"):
+			frappe.throw(_("The issuer of a Penalty Issuance cannot be changed."))
+
 	def set_issuer(self):
 		"""The issuer is the session user's employee, the issuing time the server's clock.
-		A caller without an employee (a scheduled job) keeps the issuer it set."""
-		issuer = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name") or self.issuing_employee
+		Only Administrator, as which scheduled jobs run, may pass an issuer."""
+		issuer = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
+		if not issuer:
+			if frappe.session.user != "Administrator":
+				frappe.throw(_("Your user is not linked to an Employee, so you cannot issue a penalty."))
+			issuer = self.issuing_employee
 		if issuer:
 			self.issuing_employee = issuer
 			self.employee_name, self.designation = frappe.db.get_value(
@@ -25,6 +35,37 @@ class PenaltyIssuance(Document):
 			) or (None, None)
 		self.issuing_time = now_datetime()
 		self.location = self.location or self.penalty_location
+
+
+def append_details(doc, details: list) -> list:
+	"""Append the client's penalty rows without its file URLs; return the (row, photo) pairs to save."""
+	photos = []
+	for detail in details:
+		row = doc.append(
+			"penalty_issuance_details",
+			{field: detail.get(field) for field in ("penalty_type", "penalty_type_arabic", "exact_notes")},
+		)
+		if detail.get("attachments") and detail.get("attachment_name"):
+			photos.append((row, {"attachment_name": detail["attachment_name"], "attachment": detail["attachments"]}))
+	return photos
+
+
+def insert_and_submit(doc, photos: list):
+	"""Insert, save each (row or None, photo) as a private File, then submit."""
+	from one_fm.api.v1.utils import handle_attachment_internal
+
+	frappe.db.savepoint("penalty_issuance")
+	try:
+		doc.insert()
+		for row, photo in photos:
+			handle_attachment_internal(doc, row, photo, "attachments")
+	except Exception:
+		frappe.db.rollback(save_point="penalty_issuance")
+		raise
+
+	# The URLs were written straight to the rows; submitting a stale copy would blank them.
+	doc.reload()
+	submit_through_process(doc)
 
 
 def submit_through_process(doc):
@@ -44,40 +85,16 @@ def submit_through_process(doc):
 
 
 @frappe.whitelist()
-def get_current_penalty_location(location, penalty_occurence_time):
+def get_current_penalty_location(location: str, penalty_occurence_time: str):
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
 	latitude, longitude = location.split(",")
-	site = frappe.db.sql("""
-		SELECT
-			(((acos(
-				sin(( {latitude} * pi() / 180))
-				*
-				sin(( loc.latitude * pi() / 180)) + cos(( {latitude} * pi() /180 ))
-				*
-				cos(( loc.latitude  * pi() / 180)) * cos((( {longitude} - loc.longitude) * pi()/180))
-			))
-			* 180/pi()) * 60 * 1.1515 * 1.609344 * 1000
-			)AS distance, os.name, os.site_location, os.project FROM `tabLocation` AS loc, `tabOperations Site` AS os
-	WHERE os.site_location = loc.name ORDER BY distance ASC """.format(latitude=latitude, longitude=longitude), as_dict=1)
+	site = get_closest_site(flt(latitude), flt(longitude))
 
-	site_name = site[0].name
-
-	if not site or (site and site[0].distance > 100):
+	if not site or site[0].distance > 100:
 		frappe.throw(_("No active shift and site found matching current time and location. Please enter manually."))
 
 	#Check for active shift at the closest site.
-	active_shift = frappe.db.sql("""
-		SELECT 
-			name 
-		FROM `tabOperations Shift`
-		WHERE 
-			site="{site_name}" AND
-			CAST("{current_time}" as datetime) 
-			BETWEEN
-				CAST(start_time as datetime) 
-			AND 
-				IF(end_time < start_time, DATE_ADD(CAST(end_time as datetime), INTERVAL 1 DAY), CAST(end_time as datetime)) 
-			
-	""".format(current_time=penalty_occurence_time, site_name=site_name), as_dict=1)
+	active_shift = get_shifts_running_at(site[0].name, penalty_occurence_time)
 
 	if len(active_shift) > 0:
 		return {
@@ -88,6 +105,43 @@ def get_current_penalty_location(location, penalty_occurence_time):
 		}
 	else:
 		return ''
+
+def get_closest_site(latitude: float, longitude: float):
+	"""The Operations Site nearest the point, with its distance in metres."""
+	acos, sin, cos = (CustomFunction(name, ["angle"]) for name in ("acos", "sin", "cos"))
+	pi = CustomFunction("pi", [])
+	Location = frappe.qb.DocType("Location")
+	Site = frappe.qb.DocType("Operations Site")
+	angle = acos(
+		sin(latitude * pi() / 180) * sin(Location.latitude * pi() / 180)
+		+ cos(latitude * pi() / 180) * cos(Location.latitude * pi() / 180)
+		* cos((longitude - Location.longitude) * pi() / 180)
+	)
+	distance = angle * 180 / pi() * 60 * 1.1515 * 1.609344 * 1000
+	return (
+		frappe.qb.from_(Location)
+		.inner_join(Site).on(Site.site_location == Location.name)
+		.select(distance.as_("distance"), Site.name, Site.site_location, Site.project)
+		.orderby(distance)
+		.limit(1)
+	).run(as_dict=True)
+
+
+def get_shifts_running_at(site: str, time: str):
+	"""Operations Shifts of the site whose hours cover the time, overnight ones included."""
+	add_interval = CustomFunction("DATE_ADD", ["date", "interval"])
+	when = CustomFunction("IF", ["condition", "then", "otherwise"])
+	Shift = frappe.qb.DocType("Operations Shift")
+	start = Cast(Shift.start_time, "datetime")
+	end = Cast(Shift.end_time, "datetime")
+	end = when(Shift.end_time < Shift.start_time, add_interval(end, Interval(days=1)), end)
+	return (
+		frappe.qb.from_(Shift)
+		.select(Shift.name)
+		.where(Shift.site == site)
+		.where(Cast(time, "datetime").between(start, end))
+	).run(as_dict=True)
+
 
 @frappe.whitelist()
 def get_permission_query_conditions(user):
@@ -134,3 +188,24 @@ def get_filtered_employees(shift, penalty_occurence_time, as_dict=None, txt=None
 	if cint(as_dict):
 		return [{**row, "designation": designations.get(row.employee)} for row in rows]
 	return [(row.employee, row.employee_name, designations.get(row.employee)) for row in rows]
+
+
+def list_penalty_types() -> list:
+	PenaltyType = frappe.qb.DocType("Penalty Type")
+	return (
+		frappe.qb.from_(PenaltyType).select(PenaltyType.name, PenaltyType.penalty_name_arabic)
+	).run(as_dict=True)
+
+
+def list_shifts_with_location(active_only: bool = False) -> list:
+	Shift = frappe.qb.DocType("Operations Shift")
+	Site = frappe.qb.DocType("Operations Site")
+	query = (
+		frappe.qb.from_(Shift)
+		.inner_join(Site).on(Shift.site == Site.name)
+		.select(Shift.name, Shift.site, Shift.project, Site.site_location)
+		.orderby(Shift.name)
+	)
+	if active_only:
+		query = query.where(Shift.status == "Active")
+	return query.run(as_dict=True)

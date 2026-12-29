@@ -1,6 +1,12 @@
-import frappe, base64
+import frappe
 from frappe.utils import cint
-from one_fm.legal.doctype.penalty_issuance.penalty_issuance import get_filtered_employees, submit_through_process
+from one_fm.legal.doctype.penalty_issuance.penalty_issuance import (
+	get_filtered_employees,
+	list_penalty_types,
+	list_shifts_with_location,
+	append_details,
+	insert_and_submit,
+)
 from frappe import _
 import json
 from one_fm.utils import response
@@ -17,8 +23,9 @@ def get_employee_list(shift, penalty_occurence_time):
 
 @frappe.whitelist()
 def get_penalty_types():
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
 	try:
-		return frappe.db.sql("""SELECT name, penalty_name_arabic FROM `tabPenalty Type` """, as_dict=1)
+		return list_penalty_types()
 	except Exception as exc:
 		print(frappe.get_traceback())
 		frappe.log_error(message=frappe.get_traceback(), title='Get Penalty Types Error')
@@ -27,11 +34,9 @@ def get_penalty_types():
 
 @frappe.whitelist()
 def get_all_shifts():
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
 	try:
-		return frappe.db.sql("""SELECT osh.name, osh.site, osh.project, ost.site_location 
-			FROM `tabOperations Shift` osh, `tabOperations Site` ost  
-			WHERE osh.site=ost.name
-			ORDER BY name ASC """, as_dict=1)
+		return list_shifts_with_location()
 	except Exception as exc:
 		print(frappe.get_traceback())
 		frappe.log_error(message=frappe.get_traceback(), title='Get All Shifts Error')
@@ -40,9 +45,8 @@ def get_all_shifts():
 
 @frappe.whitelist()
 def issue_penalty(penalty_category, issuing_time, issuing_location, penalty_location, penalty_occurence_time,company_damage, customer_property_damage, asset_damage, other_damages, shift=None, site=None, project=None, site_location=None, penalty_employees=[], penalty_details=[]):
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
 	try:
-		employee, employee_name, designation = frappe.get_value("Employee", {"user_id": frappe.session.user}, ["name","employee_name", "designation"])
-		
 		penalty_issuance = frappe.new_doc("Penalty Issuance")
 		penalty_issuance.penalty_category = penalty_category
 		
@@ -51,10 +55,6 @@ def issue_penalty(penalty_category, issuing_time, issuing_location, penalty_loca
 		penalty_issuance.penalty_location = penalty_location
 		penalty_issuance.penalty_occurence_time = penalty_occurence_time
 
-		penalty_issuance.issuing_employee = employee
-		penalty_issuance.employee_name = employee_name
-		penalty_issuance.designation = designation
-		
 		# The four legacy damage flags are one Third Party Damage check now.
 		penalty_issuance.third_party_damage = cint(
 			any(cint(flag) for flag in (company_damage, customer_property_damage, asset_damage, other_damages))
@@ -65,21 +65,7 @@ def issue_penalty(penalty_category, issuing_time, issuing_location, penalty_loca
 			penalty_issuance.append('employees', employee)
 
 		penalty_issuance_details = json.loads(penalty_details)
-		for detail in penalty_issuance_details:
-			if detail["attachments"] and detail["attachment_name"]:
-				filename = detail["attachment_name"]
-				attach = detail["attachments"]
-				content = base64.b64decode(attach)
-
-				OUTPUT_IMAGE_PATH = frappe.utils.cstr(frappe.local.site)+"/public/files/Legal/"+filename
-				fh = open(OUTPUT_IMAGE_PATH, "wb")
-				fh.write(content)
-				fh.close()
-				Attachment_file="/files/Legal/"+filename
-				detail.update({'attachments': Attachment_file})
-
-			detail.pop("attachment_name")
-			penalty_issuance.append('penalty_issuance_details', detail)
+		photos = append_details(penalty_issuance, penalty_issuance_details)
 
 		if penalty_category == "Performance":
 			penalty_issuance.shift = shift
@@ -88,8 +74,7 @@ def issue_penalty(penalty_category, issuing_time, issuing_location, penalty_loca
 			penalty_issuance.site_location = site_location
 
 
-		penalty_issuance.insert()
-		submit_through_process(penalty_issuance)
+		insert_and_submit(penalty_issuance, photos)
 		return penalty_issuance
 
 	except Exception as exc:

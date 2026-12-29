@@ -24,7 +24,6 @@ import time
 import math, random
 import hashlib
 from one_fm.api.notification import create_notification_log
-from one_fm.utils import fetch_employee_signature
 from one_fm.utils import (workflow_approve_reject, send_workflow_action_email)
 from one_fm.api.doc_events import get_employee_user_id
 
@@ -94,20 +93,23 @@ def make_material_delivery_note(source_name, target_doc=None):
     return doclist
 
 @frappe.whitelist()
-def get_payment_details_for_po(po):
+def get_payment_details_for_po(po: str):
+    frappe.has_permission('Purchase Order', 'read', po, throw=True)
     mode_of_payment = False
     payment_amount = False
     purchase_order = frappe.get_doc('Purchase Order', po)
     payment = 'In Advance'
-    query = """
-        select
-            pri.name
-        from
-            `tabPurchase Receipt Item` pri, `tabPurchase Receipt` pr
-        where
-            pr.name=pri.parent and pr.docstatus=1 and pri.purchase_order=%s
-    """
-    if frappe.db.sql(query, (po)):
+    Item = frappe.qb.DocType('Purchase Receipt Item')
+    Receipt = frappe.qb.DocType('Purchase Receipt')
+    received = (
+        frappe.qb.from_(Item)
+        .inner_join(Receipt).on(Receipt.name == Item.parent)
+        .select(Item.name)
+        .where(Receipt.docstatus == 1)
+        .where(Item.purchase_order == po)
+        .limit(1)
+    ).run()
+    if received:
         payment = 'On Delivery'
     if purchase_order.payment_schedule:
         for schedule in purchase_order.payment_schedule:
@@ -116,50 +118,22 @@ def get_payment_details_for_po(po):
                 payment_amount = schedule.payment_amount
     return {'mode_of_payment':mode_of_payment, 'payment_amount':payment_amount}
 
-def filter_description_specific_for_item_group(doctype, txt, searchfield, start, page_len, filters):
-    description_values = False
-    query = "select name from `tab{0}` where"
-    if filters.get("item_group") and filters.get("doctype") and frappe.db.has_column(filters.get("doctype"), 'item_group'):
-        query += " item_group = %(item_group)s and"
-    query += " name like %(txt)s limit %(start)s, %(page_len)s"
-    description_values = frappe.db.sql(query.format(filters.get("doctype")),
-        {'item_group': filters.get("item_group"), 'start': start, 'page_len': page_len, 'txt': "%%%s%%" % txt}
-    )
-    if description_values:
-        return description_values
-    else:
-        query = "select name from `tab{0}` where item_group IS NULL and name like %(txt)s limit %(start)s, %(page_len)s"
-        return frappe.db.sql(query.format(filters.get("doctype")),
-            {'start': start, 'page_len': page_len, 'txt': "%%%s%%" % txt}
-        )
-
 @frappe.whitelist()
-def get_supplier_list(doctype, txt, searchfield, start, page_len, filters):
+def get_supplier_list(doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict):
+    frappe.has_permission('Quotation From Supplier', 'read', throw=True)
+    pattern = f"%{txt}%"
     if filters.get('request_for_quotation'):
-        query = """
-            select
-                s.supplier
-            from
-                `tabRequest for Supplier Quotation` rfq, `tabRequest for Supplier Quotation Supplier` s
-            where
-                s.parent=rfq.name and rfq.name=%(request_for_quotation)s and s.supplier like %(txt)s
-        """
-        return frappe.db.sql(query,
-            {
-                'request_for_quotation': filters.get("request_for_quotation"),
-                'start': start,
-                'page_len': page_len,
-                'txt': "%%%s%%" % txt
-            }
-        )
-    else:
-        return frappe.db.sql("""select name from `tabSupplier` where name like %(txt)s""",
-            {
-                'start': start,
-                'page_len': page_len,
-                'txt': "%%%s%%" % txt
-            }
-        )
+        Quotation = frappe.qb.DocType('Request for Supplier Quotation')
+        Row = frappe.qb.DocType('Request for Supplier Quotation Supplier')
+        return (
+            frappe.qb.from_(Quotation)
+            .inner_join(Row).on(Row.parent == Quotation.name)
+            .select(Row.supplier)
+            .where(Quotation.name == filters.get('request_for_quotation'))
+            .where(Row.supplier.like(pattern))
+        ).run()
+    Supplier = frappe.qb.DocType('Supplier')
+    return frappe.qb.from_(Supplier).select(Supplier.name).where(Supplier.name.like(pattern)).run()
 
 
 def set_purchase_type_from_rfp(doc, method):

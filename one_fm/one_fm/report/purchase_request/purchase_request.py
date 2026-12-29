@@ -30,31 +30,26 @@ def get_columns(filters):
         ]
 
 
-def get_conditions(filters):
-    conditions = ""
-    doc_status = {"Pending": 0, "Submitted": 1, "Rejected": 2}
-
-    if filters.get("docstatus"):
-        conditions += " and docstatus = {0}".format(doc_status[filters.get("docstatus")])
-
-    if filters.get("requested_by"):
-        conditions += " and requested_by = '{0}' ".format(filters.get("requested_by"))
-
-    if filters.get("project"):
-        conditions += " and code = '{0}' ".format(filters.get("project"))
-
-    if filters.get("from_date"):
-        conditions += " and purchase_date>='{0}' ".format(filters.get("from_date"))
-    if filters.get("to_date"):
-        conditions += " and purchase_date<='{0}' ".format(filters.get("to_date"))
-
-    return conditions
 
 
 def get_data(filters):
-    conditions = get_conditions(filters)
     data=[]
-    li_list=frappe.db.sql("""select name, request_for_quotation, requested_by, requester_name, purchase_date, code, ordered, docstatus, workflow_state from `tabPurchase Request` where 1=1 {0} """.format(conditions),as_dict=1)
+    Record = frappe.qb.DocType("Purchase Request")
+    query = frappe.qb.from_(Record).select(
+        Record.name, Record.request_for_quotation, Record.requested_by, Record.requester_name, Record.purchase_date, Record.code, Record.ordered, Record.docstatus, Record.workflow_state
+    )
+    doc_status = {"Pending": 0, "Submitted": 1, "Rejected": 2}
+    if filters.get("docstatus"):
+        query = query.where(Record.docstatus == doc_status[filters.get("docstatus")])
+    if filters.get("requested_by"):
+        query = query.where(Record.requested_by == filters.get("requested_by"))
+    if filters.get("project"):
+        query = query.where(Record.code == filters.get("project"))
+    if filters.get("from_date"):
+        query = query.where(Record.purchase_date >= filters.get("from_date"))
+    if filters.get("to_date"):
+        query = query.where(Record.purchase_date <= filters.get("to_date"))
+    li_list = query.run(as_dict=True)
     pending_state = ''
 
     for purchase in li_list:

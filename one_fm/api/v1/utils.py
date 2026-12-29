@@ -84,6 +84,21 @@ def check_own_employee(employee_id=None):
 	return log_access_mismatch("employee_id is not the logged-in user's employee", employee_id)
 
 
+def has_employee_access(employee_id: str) -> bool:
+	"""True for the caller's own employee, or for HR."""
+	if not employee_id:
+		return False
+	return bool(get_own_employee(employee_id) or {"HR Manager", "HR User"} & set(frappe.get_roles()))
+
+
+def count_issued_penalties(employee: str, from_time, to_time) -> int:
+	return frappe.db.count("Penalty", {
+		"recipient_employee": employee,
+		"workflow_state": "Penalty Issued",
+		"penalty_issuance_time": ["between", [from_time, to_time]],
+	})
+
+
 def not_own_employee_response():
 	"""Answer 403 for a request about an employee who is not the logged-in user."""
 	return response(_("Forbidden"), 403, None,
@@ -389,7 +404,7 @@ def resolve_active_user(user_id, max_depth=5):
 
 
 def handle_attachment_internal(doc, row, attachment_data, field_name):
-    """Saves a base64 attachment and links it to field_name on row."""
+    """Saves a base64 attachment on doc and, when a row is given, links it to field_name."""
     if isinstance(attachment_data, str):
         try:
             attachment_data = json.loads(attachment_data)
@@ -426,7 +441,8 @@ def handle_attachment_internal(doc, row, attachment_data, field_name):
                 "is_private": 1
             })
             file_doc.save()
-            frappe.db.set_value(row.doctype, row.name, field_name, file_doc.file_url)
+            if row:
+                frappe.db.set_value(row.doctype, row.name, field_name, file_doc.file_url)
         except Exception as e:
             frappe.log_error(f"Attachment failed for {file_name}", str(e))
             frappe.throw(_("Failed to process attachment."), frappe.ValidationError)

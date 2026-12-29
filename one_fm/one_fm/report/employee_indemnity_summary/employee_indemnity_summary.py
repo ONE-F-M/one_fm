@@ -9,22 +9,22 @@ def execute(filters=None):
 	return columns, data
 
 def get_data(filters):
-	condition = "";
+	Indemnity = frappe.qb.DocType("Employee Indemnity")
+	query = (
+		frappe.qb.from_(Indemnity)
+		.select(
+			Indemnity.employee, Indemnity.employee_name, Indemnity.department, Indemnity.exit_status,
+			Indemnity.indemnity_amount, Indemnity.transaction_date, Indemnity.indemnity_allocation,
+			Indemnity.indemnity_policy,
+		)
+		.where(Indemnity.transaction_date[filters.from_date:filters.to_date])
+		.orderby(Indemnity.transaction_date)
+	)
 	if filters.department:
-		condition += f' AND department="{filters.department}"'
+		query = query.where(Indemnity.department == filters.department)
 	if filters.employee:
-		condition += f' AND employee="{filters.employee}"'
-
-	query = frappe.db.sql(f"""
-		SELECT employee, employee_name, department, exit_status,
-		indemnity_amount, transaction_date, indemnity_allocation, indemnity_policy
-		FROM `tabEmployee Indemnity`
-		WHERE transaction_date BETWEEN '{filters.from_date}' AND '{filters.to_date}'
-		{condition}
-		ORDER BY transaction_date ASC
-	;""", as_dict=1)
-
-	return query
+		query = query.where(Indemnity.employee == filters.employee)
+	return query.run(as_dict=True)
 
 def get_columns():
 	return [
