@@ -16,10 +16,18 @@ class PenaltyIssuance(Document):
 	def before_insert(self):
 		self.set_issuer()
 
+	def before_validate(self):
+		if not self.is_new() and self.has_value_changed("issuing_employee"):
+			frappe.throw(_("The issuer of a Penalty Issuance cannot be changed."))
+
 	def set_issuer(self):
 		"""The issuer is the session user's employee, the issuing time the server's clock.
-		A caller without an employee (a scheduled job) keeps the issuer it set."""
-		issuer = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name") or self.issuing_employee
+		Only Administrator, as which scheduled jobs run, may pass an issuer."""
+		issuer = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
+		if not issuer:
+			if frappe.session.user != "Administrator":
+				frappe.throw(_("Your user is not linked to an Employee, so you cannot issue a penalty."))
+			issuer = self.issuing_employee
 		if issuer:
 			self.issuing_employee = issuer
 			self.employee_name, self.designation = frappe.db.get_value(
@@ -27,6 +35,37 @@ class PenaltyIssuance(Document):
 			) or (None, None)
 		self.issuing_time = now_datetime()
 		self.location = self.location or self.penalty_location
+
+
+def append_details(doc, details: list) -> list:
+	"""Append the client's penalty rows without its file URLs; return the (row, photo) pairs to save."""
+	photos = []
+	for detail in details:
+		row = doc.append(
+			"penalty_issuance_details",
+			{field: detail.get(field) for field in ("penalty_type", "penalty_type_arabic", "exact_notes")},
+		)
+		if detail.get("attachments") and detail.get("attachment_name"):
+			photos.append((row, {"attachment_name": detail["attachment_name"], "attachment": detail["attachments"]}))
+	return photos
+
+
+def insert_and_submit(doc, photos: list):
+	"""Insert, save each (row or None, photo) as a private File, then submit."""
+	from one_fm.api.v1.utils import handle_attachment_internal
+
+	frappe.db.savepoint("penalty_issuance")
+	try:
+		doc.insert()
+		for row, photo in photos:
+			handle_attachment_internal(doc, row, photo, "attachments")
+	except Exception:
+		frappe.db.rollback(save_point="penalty_issuance")
+		raise
+
+	# The URLs were written straight to the rows; submitting a stale copy would blank them.
+	doc.reload()
+	submit_through_process(doc)
 
 
 def submit_through_process(doc):

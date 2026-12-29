@@ -1,15 +1,15 @@
-import frappe, base64, json, grpc
+import frappe, json, grpc
 from frappe.utils import cint
 from one_fm.legal.doctype.penalty_issuance.penalty_issuance import (
 	get_filtered_employees,
 	list_penalty_types,
 	list_shifts_with_location,
-	submit_through_process,
+	append_details,
+	insert_and_submit,
 )
 from frappe import _
 from one_fm.proto import facial_recognition_pb2_grpc, facial_recognition_pb2
 from one_fm.api.v1.utils import response
-from one_fm.utils import check_path, create_path
 
 @frappe.whitelist()
 def get_employee_list(shift: str = None, penalty_occurence_time: str = None) -> dict:
@@ -57,9 +57,8 @@ def get_all_shifts():
 
 @frappe.whitelist()
 def issue_penalty(penalty_category, issuing_time, issuing_location, penalty_location, penalty_occurence_time,company_damage, customer_property_damage, asset_damage, other_damages, shift=None, site=None, project=None, site_location=None, penalty_employees=[], penalty_details=[]):
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
 	try:
-		employee, employee_name, designation = frappe.get_value("Employee", {"user_id": frappe.session.user}, ["name","employee_name", "designation"])
-
 		penalty_issuance = frappe.new_doc("Penalty Issuance")
 		penalty_issuance.penalty_category = penalty_category
 		
@@ -68,10 +67,6 @@ def issue_penalty(penalty_category, issuing_time, issuing_location, penalty_loca
 		penalty_issuance.penalty_location = penalty_location
 		penalty_issuance.penalty_occurence_time = penalty_occurence_time
 
-		penalty_issuance.issuing_employee = employee
-		penalty_issuance.employee_name = employee_name
-		penalty_issuance.designation = designation
-		
 		# The four legacy damage flags are one Third Party Damage check now.
 		penalty_issuance.third_party_damage = cint(
 			any(cint(flag) for flag in (company_damage, customer_property_damage, asset_damage, other_damages))
@@ -81,26 +76,7 @@ def issue_penalty(penalty_category, issuing_time, issuing_location, penalty_loca
 			penalty_issuance.append('employees', {'employee_id':employee})
 
 		penalty_issuance_details = json.loads(penalty_details)
-		# check and make path for attachments
-		path_name = frappe.utils.cstr(frappe.local.site)+"/public/files/Legal"
-		if not check_path(path_name):
-			create_path(path_name)
-
-		for detail in penalty_issuance_details:
-			if detail.get("attachments") and detail.get("attachment_name"):
-				filename = detail["attachment_name"]
-				attach = detail["attachments"]
-				content = base64.b64decode(attach)
-
-				OUTPUT_IMAGE_PATH = path_name+"/"+filename
-				fh = open(OUTPUT_IMAGE_PATH, "wb")
-				fh.write(content)
-				fh.close()
-				Attachment_file="/files/Legal/"+filename
-				detail.update({'attachments': Attachment_file})
-
-			detail.pop("attachment_name")
-			penalty_issuance.append('penalty_issuance_details', detail)
+		photos = append_details(penalty_issuance, penalty_issuance_details)
 
 		if penalty_category == "Performance":
 			penalty_issuance.shift = shift
@@ -109,13 +85,12 @@ def issue_penalty(penalty_category, issuing_time, issuing_location, penalty_loca
 			penalty_issuance.site_location = site_location
 
 
-		penalty_issuance.insert()
-		submit_through_process(penalty_issuance)
+		insert_and_submit(penalty_issuance, photos)
 		return response("Success", 201, penalty_issuance)
 
 	except Exception as error:
 		frappe.log_error(message=str(error), title='Penalty Issuance Error')
-		return response("Internal Server Error", 500, None, error)@frappe.whitelist()
+		return response("Internal Server Error", 500, None, error)
 
 
 @frappe.whitelist()

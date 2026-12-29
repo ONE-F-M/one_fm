@@ -606,6 +606,11 @@ def automatic_checkout():
 
 @frappe.whitelist()
 def issue_penalty(employee, date, penalty_code, shift, issuing_user, penalty_location):
+	"""Check-in notification button: the issuer is the session user, whatever the request says."""
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
+	create_penalty(employee, date, penalty_code, shift, frappe.session.user, penalty_location, ignore_permissions=False)
+
+def create_penalty(employee, date, penalty_code, shift, issuing_user, penalty_location, ignore_permissions=True):
 	from one_fm.legal.doctype.penalty_issuance.penalty_issuance import submit_through_process
 
 	issuing_employee = frappe.get_value("Employee", {"user_id": issuing_user})
@@ -635,7 +640,7 @@ def issue_penalty(employee, date, penalty_code, shift, issuing_user, penalty_loc
 		"exact_notes": penalty
 	})
 	penalty_issuance.issuing_employee = issuing_employee
-	penalty_issuance.flags.ignore_permissions = True
+	penalty_issuance.flags.ignore_permissions = ignore_permissions
 	penalty_issuance.insert()
 	submit_through_process(penalty_issuance)
 	frappe.msgprint(_('A penalty has been issued against {0}'.format(employee_name)))
