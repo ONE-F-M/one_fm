@@ -381,6 +381,15 @@ HELPDESK_MANAGED_ROSTER_EDIT_ROLES = {
 }
 
 
+ROSTER_EMPLOYEE_FIELDS = ("shift", "site", "project", "custom_operations_role_allocation")
+
+
+def check_roster_editor():
+	"""Refuse users without a role that may edit the roster."""
+	if not {*ROSTER_EDIT_ROLES, *HELPDESK_MANAGED_ROSTER_EDIT_ROLES} & set(frappe.get_roles()):
+		frappe.throw(_("You are not permitted to edit the roster."), frappe.PermissionError)
+
+
 def is_site_roster_read_only(site):
 	"""Whether the current user may only read the roster of `site` (WI-001692)."""
 	if not site:
@@ -1441,7 +1450,8 @@ def assign_annual_leave_reliever(employee: str, leave_application: str, from_dat
 
 
 @frappe.whitelist()
-def assign_staff(employees, shift, custom_is_reliever, custom_is_weekend_reliever, custom_operations_role_allocation=None, request_employee_assignment=None):
+def assign_staff(employees: str, shift: str, custom_is_reliever: str | int | bool, custom_is_weekend_reliever: str | int | bool, custom_operations_role_allocation: str | None = None, request_employee_assignment: str | int | bool | None = None):
+	check_roster_editor()
 	if not employees:
 		frappe.throw("Please select employees first")
 
@@ -1580,19 +1590,10 @@ def get_employee_details(employee_id):
 		return {"error": str(e)}
 
 
-@frappe.whitelist()
-def bulk_employee_record_update(updates):
-	"""
-	Bulk update Employee records in Frappe.
-
-	Args:
-		updates (list | str): A list of dictionaries (or JSON string representation)
-							  containing employee update data. Each dictionary must
-							  include "name" (Employee ID/Name) and other fields to update.
-
-	Returns:
-		dict: Success message with number of records updated, and list of failures if any.
-	"""
+@frappe.whitelist(methods=["POST"])
+def bulk_employee_record_update(updates: str | list) -> dict:
+	"""Set the default shift, site, project and operations role of several employees, for roster editors."""
+	check_roster_editor()
 	if isinstance(updates, str): # Handle if updates is a JSON string
 		try:
 			updates = json.loads(updates)
@@ -1601,6 +1602,10 @@ def bulk_employee_record_update(updates):
 
 	if not isinstance(updates, list):
 		frappe.throw("Invalid data format. Expected a list of updates.")
+
+	refused_fields = {field for row in updates for field in row} - {"name", *ROSTER_EMPLOYEE_FIELDS}
+	if refused_fields:
+		frappe.throw(_("These fields cannot be changed here: {0}").format(", ".join(sorted(refused_fields))), frappe.PermissionError)
 
 	check_employee_roster_permission(updates, key="name")
 

@@ -986,6 +986,7 @@ def dayoff(employees, selected_dates=0, repeat=0, repeat_freq=None, week_days=[]
 
 @frappe.whitelist()
 def assign_staff(employees, shift, request_employee_assignment):
+    roster_page.check_roster_editor()
     validation_logs = []
     user, user_roles, user_employee = get_current_user_details()
     if not cint(request_employee_assignment):
