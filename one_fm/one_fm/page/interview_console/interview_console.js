@@ -71,7 +71,8 @@ function init_interview_console(wrapper, page) {
 		selected_applicant: null,
 		scores: [], // Dynamic: will be array of selected row (1-5) for each question
 		matrix: [],
-		applicants: []
+		applicants: [],
+		city: ""
 	};
 	const SAVE_DEBOUNCE_MS = 500;
 	let saveTimeoutId = null;
@@ -129,6 +130,7 @@ function init_interview_console(wrapper, page) {
 			wrapper._ic_handlers_bound = true;
 		}
 
+		load_cities();
 		fetch_applicants(auto_select_applicant);
 		setup_handlers();
 
@@ -236,11 +238,30 @@ function init_interview_console(wrapper, page) {
 		}
 	}
 
-	function fetch_applicants(auto_select_name) {
+	// Stays hidden until a Recruitment Plan has job openings with an interview city.
+	function load_cities() {
+		frappe.call({
+			method: "one_fm.one_fm.page.interview_console.interview_console.get_interview_cities",
+			callback: (r) => {
+				const cities = r.message || [];
+				const options = cities.map((row) => `<option value="${esc(row.city)}">${esc(row.label)}</option>`);
+				$w("#ic-city").html(`<option value="">${__("All cities")}</option>${options.join("")}`).val(state.city);
+				$w("#ic-city-wrap").toggleClass("has-cities", cities.length > 0);
+			}
+		});
+	}
+
+	function fetch_applicants(auto_select_name, keep_matrix) {
+		if (auto_select_name) {
+			state.city = "";
+			$w("#ic-city").val("");
+		}
+		const city = state.city;
 		frappe.call({
 			method: 'one_fm.one_fm.page.interview_console.interview_console.get_applicant_list',
-			args: { hiring_method: 'Bulk Recruitment' },
+			args: { hiring_method: 'Bulk Recruitment', city: city || null },
 			callback: function (r) {
+				if (city !== state.city) return;
 				if (r.message) {
 					state.applicants = r.message;
 					$w('#ic-candidate-count').text(state.applicants.length);
@@ -255,7 +276,7 @@ function init_interview_console(wrapper, page) {
 							frappe.show_alert({ message: __('Applicant {0} not found in list', [auto_select_name]), indicator: 'orange' });
 							if (state.applicants.length > 0) load_matrix_silent(state.applicants[0].name);
 						}
-					} else {
+					} else if (!keep_matrix) {
 						// Default: load first applicant's matrix silently to avoid "blank" look
 						if (state.applicants.length > 0) {
 							load_matrix_silent(state.applicants[0].name);
@@ -554,6 +575,12 @@ function init_interview_console(wrapper, page) {
 					fetch_applicants();
 				}
 			});
+		});
+
+		$w("#ic-city").on("change", () => {
+			state.city = $w("#ic-city").val() || "";
+			$w("#ic-search").val("");
+			fetch_applicants(null, Boolean(state.selected_applicant));
 		});
 
 		$w('#ic-search').on('input', function () {

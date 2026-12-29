@@ -387,8 +387,10 @@ def change_applicant_erf(job_applicant, old_erf, new_erf):
 	job_applicant_obj = frappe.get_doc("Job Applicant", job_applicant)
 	new_erf_obj = frappe.get_doc("ERF", new_erf)
 
-	job_title = frappe.db.get_value("Job Opening", {'one_fm_erf': new_erf})
-	designation = frappe.db.get_value("Job Opening", job_title, "designation")
+	job_title = _get_job_opening_for_erf(job_applicant_obj, new_erf)
+	designation = frappe.db.get_value("Job Opening", job_title, "designation") if job_title else new_erf_obj.designation
+	if not job_title and job_applicant_obj.get("interview_city"):
+		job_applicant_obj.update({"recruitment_plan": None, "interview_city": None, "interview_country": None})
 
 	job_applicant_obj.update({
 		"one_fm_erf": new_erf,
@@ -406,6 +408,35 @@ def change_applicant_erf(job_applicant, old_erf, new_erf):
 	job_offer = frappe.db.exists('Job Offer', {'job_applicant': job_applicant, 'docstatus': ['<', 2]})
 	if job_offer:
 		update_job_offer_with_erf_change(job_offer, job_applicant_obj, new_erf_obj, new_erf)
+
+@frappe.whitelist()
+def get_city_left_by_erf_change(job_applicant: str, new_erf: str) -> str | None:
+	"""Return the applicant's interview city if their Recruitment Plan does not have the new ERF there."""
+	applicant = frappe.get_doc("Job Applicant", job_applicant)
+	applicant.check_permission("write")
+	city = applicant.get("interview_city")
+	if not city:
+		return None
+	return None if _get_job_opening_in_same_city(applicant, new_erf) else city
+
+def _get_job_opening_for_erf(job_applicant, new_erf: str) -> str | None:
+	"""Return the new ERF's job opening, keeping the applicant in their interview city and never in another one."""
+	filters = {"one_fm_erf": new_erf}
+	if not frappe.get_meta("Job Opening").has_field("interview_city"):
+		return frappe.db.get_value("Job Opening", filters)
+
+	without_city = {**filters, "interview_city": ["is", "not set"]}
+	if not job_applicant.get("interview_city"):
+		return frappe.db.get_value("Job Opening", without_city) or frappe.db.get_value("Job Opening", filters)
+	return _get_job_opening_in_same_city(job_applicant, new_erf) or frappe.db.get_value("Job Opening", without_city)
+
+def _get_job_opening_in_same_city(job_applicant, new_erf: str) -> str | None:
+	return frappe.db.get_value("Job Opening", {
+		"one_fm_erf": new_erf,
+		"recruitment_plan": job_applicant.recruitment_plan,
+		"interview_city": job_applicant.interview_city,
+		"interview_country": job_applicant.interview_country,
+	})
 
 def update_job_offer_with_erf_change(job_offer, job_applicant_obj, new_erf_obj, new_erf):
 	operations_shift = {"project": "", "shift_type": "", "site": ""}

@@ -424,10 +424,37 @@ def clear_interview_data(applicant: str):
     return "Success"
 
 @frappe.whitelist()
-def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_length: int = 200):
+def get_interview_cities():
+    """Return the cities of the Recruitment Plans that are not completed or cancelled, newest first."""
+    _check_console_access()
+    if not frappe.get_meta("Job Opening").has_field("interview_city"):
+        return []
+    if not frappe.has_permission("Recruitment Plan"):
+        return []
+    plans = frappe.get_list(
+        "Recruitment Plan",
+        filters={"docstatus": ["<", 2], "workflow_state": ["not in", ["Completed", "Cancelled"]]},
+        pluck="name",
+    )
+    if not plans:
+        return []
+    openings = frappe.get_list(
+        "Job Opening",
+        filters={"recruitment_plan": ["in", plans], "interview_city": ["is", "set"]},
+        fields=["interview_city", "interview_country"],
+        order_by="creation desc",
+    )
+    cities = {}
+    for row in openings:
+        label = f"{row.interview_city}, {row.interview_country}" if row.interview_country else row.interview_city
+        cities.setdefault(row.interview_city, label)
+    return [{"city": city, "label": label} for city, label in cities.items()]
+
+@frappe.whitelist()
+def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_length: int = 200, city: str | None = None):
     """
     Returns the list of applicants with discovered score fields.
-    Optionally filtered by hiring method (e.g., 'Bulk Recruitment').
+    Optionally filtered by hiring method (e.g., 'Bulk Recruitment') and interview city.
     Supports pagination via start and page_length.
     """
     _check_console_access()
@@ -442,7 +469,11 @@ def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_le
     filters = {}
     if hiring_method and 'one_fm_hiring_method' in valid_fields:
         filters['one_fm_hiring_method'] = hiring_method
-            
+    if city:
+        if 'interview_city' not in valid_fields:
+            return []
+        filters['interview_city'] = city
+
     applicants = frappe.get_list('Job Applicant', fields=fields, filters=filters,
                                 limit_start=int(start), limit_page_length=int(page_length),
                                 order_by='creation desc')

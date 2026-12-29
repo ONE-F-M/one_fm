@@ -942,10 +942,20 @@ var change_applicant_erf = function(frm) {
 	dialog.show();
 };
 
-var confirm_erf_change = function(frm, dialog) {
+var confirm_erf_change = async function(frm, dialog) {
 	var msg = __('Are you sure to change ERF for the Job Applicant?');
 	if(frm.doc.one_fm_applicant_status == 'Selected'){
 		msg = __('Make sure that the Job Offer, Onboard Employee and Employee record are update to new ERF selelected. \nAre you sure to change ERF for the Job Applicant?');
+	}
+	if (frm.doc.interview_city) {
+		const city = await frappe.xcall("one_fm.overrides.job_applicant.get_city_left_by_erf_change", {
+			job_applicant: frm.doc.name,
+			new_erf: dialog.get_value("erf")
+		});
+		if (city) {
+			const warning = __("This ERF is not in the Recruitment Plan for {0}. The applicant will leave the {0} list.", [frappe.utils.escape_html(city)]);
+			msg = `${msg}<br><br>${warning}`;
+		}
 	}
 	frappe.confirm(
 		msg,
