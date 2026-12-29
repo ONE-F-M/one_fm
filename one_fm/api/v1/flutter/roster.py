@@ -60,23 +60,9 @@ def get_staff(assigned=1, employee_id=None, employee_name=None, company=None, pr
     """.format(date=date, conds=conds), as_dict=1)
     return data
 
-@frappe.whitelist(allow_guest=True)
-def get_staff_filters_data():
-    company = frappe.get_list("Company", limit_page_length=9999, order_by="name asc")
-    projects = frappe.get_list("Project", limit_page_length=9999, order_by="name asc")
-    sites = frappe.get_list("Operations Site", limit_page_length=9999, order_by="name asc")
-    shifts = frappe.get_list("Operations Shift", limit_page_length=9999, order_by="name asc")
-    departments = frappe.get_list("Department", limit_page_length=9999, order_by="name asc")
-    designations = frappe.get_list("Designation", limit_page_length=9999, order_by="name asc")
-
-    return {
-        "company": company,
-        "projects": projects,
-        "sites": sites,
-        "shifts": shifts,
-        "departments": departments,
-        "designations": designations
-    }
+@frappe.whitelist()
+def get_staff_filters_data() -> dict:
+    return roster_page.get_staff_filters_data()
 
 
 @frappe.whitelist()
@@ -206,7 +192,7 @@ def get_active_employees(start_date, end_date, master_data):
 def filter_redundant_employees(employees):
     return list({employee['employee']:employee for employee in employees}.values())
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def get_post_view(start_date, end_date,  project=None, site=None, shift=None, operations_role=None, active_posts=1, limit_start=0, limit_page_length=100):
     try:
         user, user_roles, user_employee = get_current_user_details()
