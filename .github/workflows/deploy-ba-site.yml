@@ -1,0 +1,45 @@
+name: Deploy CI/CD to BA site
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+concurrency:
+  group: deploy-ba
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      SERVER: ba-server
+      APP: one_fm
+
+    steps:
+      - name: Sign in to Google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/47999662225/locations/global/workloadIdentityPools/github/providers/one-fm
+          service_account: deploy-ba@inbound-theory-254808.iam.gserviceaccount.com
+
+      - name: Deploy
+        env:
+          DEPLOY_KEY: ${{ secrets.BA_DEPLOY_KEY }}
+        run: |
+          set -o pipefail
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy_key"
+          echo "$SERVER ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB7VYN/iRr2TQE0n6nV1PwMIqcpE2drHfa08oYGDElWn" > "$RUNNER_TEMP/known_hosts"
+          # The server accepts only the name of an app and starts its own deploy script.
+          ssh -i "$RUNNER_TEMP/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+            -o ProxyCommand="gcloud compute start-iap-tunnel $SERVER 22 --listen-on-stdin --project=inbound-theory-254808 --zone=europe-west2-c --verbosity=warning" \
+            "deploy@$SERVER" "$APP" | tee "$RUNNER_TEMP/deploy.log"
+
+      - name: Delete the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"
