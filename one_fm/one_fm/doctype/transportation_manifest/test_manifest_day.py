@@ -111,6 +111,12 @@ class TestBreakdown(FrappeTestCase):
 		total = compute_project_breakdown(mangaf, LABELS)["projects"][0]["staff"]
 		self.assertEqual(sum(r["staff"] for r in rows), total)
 
+	def test_return_legs_do_not_double_count_onboarding(self):
+		mangaf, _mahboula = _rows()
+		rows = mangaf + [_row(f"E{i}", trip_id="S-401-R", trip_time="17:00:00", employee_action="Dropping Off") for i in range(10)]
+		self.assertEqual(compute_project_breakdown(rows, LABELS)["projects"][0]["departures"], 2)
+		self.assertEqual(sum(r["staff"] for r in compute_trip_rows(rows, LABELS)), 10)
+
 	def test_rail_entries_name_their_camp(self):
 		mangaf, mahboula = _rows()
 		rail = compute_rail(mangaf + mahboula, LABELS)

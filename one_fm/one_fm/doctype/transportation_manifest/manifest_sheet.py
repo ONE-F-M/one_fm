@@ -287,12 +287,15 @@ def complete_stop(manifest: str, stop_sequence, trip_id=None, row_names: str | N
 	stop_rows = [
 		row
 		for row in doc.transportation_manifest_details
-		if row.employee_action == "Boarding"
-		and (not card_rows or row.name in card_rows)
+		if (not card_rows or row.name in card_rows)
 		and int(row.stop_sequence or 1) == stop_sequence
 		and (trip_id is None or str(row.trip_id or "") == str(trip_id or ""))
 	]
-	unchecked = [row.employee_name or row.employee for row in stop_rows if not row.attendance_status]
+	unchecked = [
+		row.employee_name or row.employee
+		for row in stop_rows
+		if row.employee_action == "Boarding" and not row.attendance_status
+	]
 	if unchecked:
 		frappe.throw(
 			_("Check in every boarding employee before locking Stop {0}. Still unchecked: {1}").format(

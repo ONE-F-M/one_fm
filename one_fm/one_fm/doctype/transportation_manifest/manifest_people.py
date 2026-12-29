@@ -14,8 +14,8 @@ from one_fm.one_fm.doctype.transportation_manifest.manifest_day import (
 	_is_locked,
 	_stop_key,
 )
+from one_fm.one_fm.doctype.transportation_manifest.manifest_lock_notice import shift_supervisor_ids
 from one_fm.one_fm.doctype.transportation_manifest.manifest_sheet import _accommodation_labels
-from one_fm.operations.doctype.operations_shift.operations_shift import get_shift_supervisor
 
 
 @frappe.whitelist()
@@ -106,11 +106,8 @@ def _employees(names) -> dict:
 
 
 def _supervisors(shifts, date) -> dict:
-	"""{shift: {name, role, mobile}} from the shift's supervisor table, else its supervisor field."""
-	by_shift = {
-		shift: get_shift_supervisor(shift, date) or frappe.db.get_value("Operations Shift", shift, "supervisor")
-		for shift in shifts
-	}
+	"""{shift: {name, role, mobile}} for shifts that have a supervisor."""
+	by_shift = shift_supervisor_ids(shifts, date)
 	employees = _employees(set(by_shift.values()))
 	return {
 		shift: {

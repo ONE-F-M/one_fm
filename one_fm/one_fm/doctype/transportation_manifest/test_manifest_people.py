@@ -35,15 +35,14 @@ class TestManifestPeople(FrappeTestCase):
 		leg = manifest_people.build_people([_row("r1")], {}, {}, {}, {})[0]["legs"][0]
 		self.assertIsNone(leg["supervisor"])
 
-	def test_supervisor_falls_back_to_the_shift_field(self):
+	def test_supervisor_carries_mobile_and_role(self):
 		boss = frappe._dict(name="EMP-S", employee_name="Ataur", cell_number="965", designation=None)
 		with (
-			patch.object(manifest_people, "get_shift_supervisor", return_value=None),
-			patch.object(manifest_people.frappe.db, "get_value", return_value="EMP-S"),
+			patch.object(manifest_people, "shift_supervisor_ids", return_value={"SHIFT-1": "EMP-S"}),
 			patch.object(manifest_people.frappe, "get_all", return_value=[boss]),
 		):
 			result = manifest_people._supervisors({"SHIFT-1"}, "2026-01-01")
-		self.assertEqual(result["SHIFT-1"]["mobile"], "965")
+		self.assertEqual(result["SHIFT-1"], {"name": "Ataur", "role": "Shift Supervisor", "mobile": "965"})
 
 	def test_reading_needs_manifest_permission(self):
 		self.addCleanup(frappe.set_user, "Administrator")

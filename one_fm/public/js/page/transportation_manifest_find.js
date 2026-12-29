@@ -16,7 +16,7 @@
 		.mfst-find-bar { padding: 12px 16px 0; }
 		.mfst-find-bar input { width: 100%; min-height: 44px; }
 		.mfst-find { padding: 12px 16px 80px; }
-		.mfst-finding .mfst-tab-bar-wrapper, .mfst-finding .mfst-main { display: none; }
+		.mfst-finding .mfst-day, .mfst-finding .mfst-tab-bar-wrapper, .mfst-finding .mfst-main { display: none; }
 		.mfst-find-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; margin-bottom: 8px; border: 1px solid var(--mfst-border); border-radius: 12px; background: var(--mfst-bg-card); color: var(--mfst-text); overflow-wrap: anywhere; }
 		.mfst-find-name { display: block; font-size: 15px; font-weight: 700; }
 		.mfst-find mark { padding: 0; background: #fde68a; color: inherit; }
@@ -31,7 +31,7 @@
 		state.page = page;
 		$container.find("#mfst-find-style, .mfst-find-bar, .mfst-find").remove();
 		$container.append(`<style id="mfst-find-style">${CSS}</style>`);
-		$container.find(".mfst-tab-bar-wrapper").before(`
+		$container.find("#mfst-day").before(`
 			<div class="mfst-find-bar">
 				<input type="search" class="form-control" autocomplete="off"
 					placeholder="${esc(__("Search staff, site or project"))}">

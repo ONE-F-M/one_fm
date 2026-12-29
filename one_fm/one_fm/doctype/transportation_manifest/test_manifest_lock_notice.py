@@ -6,6 +6,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from one_fm.one_fm.doctype.transportation_manifest import manifest_lock_notice as notice
+from one_fm.one_fm.doctype.transportation_manifest import manifest_sheet
 
 SUPERVISOR = {"employee": "EMP-S1", "employee_name": "Sam Supervisor", "user": "sam@example.com"}
 
@@ -91,14 +92,64 @@ class TestLockNotice(FrappeTestCase):
 		]
 		with (
 			patch.object(notice.frappe, "has_permission", return_value=True),
-			patch.object(notice.frappe, "get_list", side_effect=[["MAN-1", "MAN-2"], comments]),
+			patch.object(notice.frappe, "get_list", return_value=["MAN-1", "MAN-2"]),
+			patch.object(notice.frappe, "get_all", return_value=comments),
 		):
 			everything = notice.get_lock_notifications("2026-01-01")
 		with (
 			patch.object(notice.frappe, "has_permission", return_value=True),
-			patch.object(notice.frappe, "get_list", side_effect=[["MAN-1", "MAN-2"], comments]),
+			patch.object(notice.frappe, "get_list", return_value=["MAN-1", "MAN-2"]),
+			patch.object(notice.frappe, "get_all", return_value=comments),
 		):
 			one_camp = notice.get_lock_notifications("2026-01-01", "ACC-1")
 		self.assertEqual([n["manifest"] for n in everything], ["MAN-2", "MAN-1"])
 		self.assertEqual([n["manifest"] for n in one_camp], ["MAN-2"])
 		self.assertEqual(everything[0]["logged_at"], "2026-01-01 10:00:00")
+
+	def test_panel_does_not_need_comment_permission(self):
+		frappe.get_doc({
+			"doctype": "Comment",
+			"comment_type": "Info",
+			"reference_doctype": "Transportation Manifest",
+			"reference_name": "MAN-PANEL-TEST",
+			"content": notice.LOCK_NOTICE_MARKER + json.dumps({"manifest": "MAN-PANEL-TEST"}),
+		}).db_insert()
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user("Guest")
+		real_get_list = frappe.get_list
+
+		def get_list(doctype, *args, **kwargs):
+			if doctype == "Transportation Manifest":
+				return ["MAN-PANEL-TEST"]
+			return real_get_list(doctype, *args, **kwargs)
+
+		with (
+			patch.object(notice.frappe, "has_permission", return_value=True),
+			patch.object(notice.frappe, "get_list", side_effect=get_list),
+		):
+			panel = notice.get_lock_notifications()
+		self.assertEqual([n["manifest"] for n in panel], ["MAN-PANEL-TEST"])
+
+	def test_supervisor_table_is_read_before_the_single_field(self):
+		values = {"SHIFT-B": "EMP-FIELD"}
+		person = frappe._dict(employee_name="Sam", user_id="sam@example.com")
+		with (
+			patch.object(notice, "get_shift_supervisor", side_effect=lambda shift, date: "EMP-TABLE" if shift == "SHIFT-A" else None),
+			patch.object(notice.frappe.db, "get_value", side_effect=lambda dt, name, *a, **k: values.get(name) if dt == "Operations Shift" else person),
+		):
+			found = notice._shift_supervisors({"SHIFT-A", "SHIFT-B", "SHIFT-C"}, "2026-01-01")
+		self.assertEqual({k: v["employee"] for k, v in found.items()}, {"SHIFT-A": "EMP-TABLE", "SHIFT-B": "EMP-FIELD"})
+
+	def test_locking_a_drop_off_stop_still_reaches_its_riders(self):
+		doc = MagicMock()
+		doc.active_stop_for.return_value = 1
+		doc.transportation_manifest_details = [
+			frappe._dict(name="R1", employee_action="Dropping Off", stop_sequence=1, trip_id="T")
+		]
+		with (
+			patch.object(manifest_sheet.frappe, "get_doc", return_value=doc),
+			patch.object(manifest_sheet, "_set_active_stop", return_value={}),
+			patch.object(manifest_sheet, "send_lock_notification") as send,
+		):
+			manifest_sheet.complete_stop("MAN-1", 1, "T")
+		self.assertEqual([r.name for r in send.call_args.args[1]], ["R1"])
