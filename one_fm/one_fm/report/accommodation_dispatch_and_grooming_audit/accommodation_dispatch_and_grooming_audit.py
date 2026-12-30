@@ -107,6 +107,7 @@ def fetch_children(parent_names, camp=None):
 			"employee",
 			"employee_name",
 			"attendance_status",
+			"off_duty_status",
 			"boarding_time",
 			"qoa_status",
 			"qoa_reason",
@@ -200,9 +201,15 @@ def classify_passenger(child, reliever_name=None):
 		"passed": 0,
 		"absent": 0,
 		"failed": 0,
+		"off_duty": 0,
 	}
 
-	if status == "Absent":
+	if not status and child.get("off_duty_status"):
+		# On Day Off or leave for this ride (HD 1990277): nobody to check, so the row reads
+		# "Day Off" / "Leave" and is left out of the trip's headcount and compliance.
+		result["attendance"] = child.get("off_duty_status")
+		result["off_duty"] = 1
+	elif status == "Absent":
 		result["absent"] = 1
 		result["attendance"] = ABSENT if child.get("reliever_employee") else ABSENT_UNCOVERED
 	elif status == "Present":
@@ -277,7 +284,7 @@ def build_trips(parents, children, names, labels):
 				license_plate=parent.license_plate,
 				driver=_name(names, parent.driver_name),
 				camps=camp_labels,
-				headcount=len(passengers),
+				headcount=sum(1 for p in passengers if not p["off_duty"]),
 				present=sum(1 for p in passengers if p["attendance"] == PRESENT),
 				passed=sum(p["passed"] for p in passengers),
 				absent=sum(p["absent"] for p in passengers),

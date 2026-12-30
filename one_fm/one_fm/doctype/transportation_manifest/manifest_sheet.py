@@ -134,6 +134,8 @@ def _build_sheet(doc, trip_id=None) -> dict:
 			"reliever_employee": row.reliever_employee,
 			"reliever_employee_name": reliever_names.get(row.reliever_employee),
 			"attendance_status": row.attendance_status,
+			# "Day Off" or "Leave": shown as a label, never checked in.
+			"off_duty_status": row.off_duty_status or "",
 			"qoa_status": row.qoa_status,
 			"qoa_reason": row.qoa_reason,
 			"requires_reliever": bool(row.requires_reliever),
@@ -264,7 +266,9 @@ def trigger_attendance_check(manifest: str, stop_sequence, trip_id=None) -> dict
 
 
 @frappe.whitelist(methods=["POST"])
-def complete_stop(manifest: str, stop_sequence, trip_id=None, row_names: str | None = None) -> dict:
+def complete_stop(
+	manifest: str, stop_sequence: int | str, trip_id: str | int | None = None, row_names: str | None = None
+) -> dict:
 	"""Mark this run's active stop complete and lock it read-only.
 
 	Advances that run's pointer past its active stop. This is how the final stop gets
@@ -284,6 +288,9 @@ def complete_stop(manifest: str, stop_sequence, trip_id=None, row_names: str | N
 	# ``row_names`` (comma separated) are the rows the stop card shows. Another leg of a
 	# mixed run can share the stop number, and its riders are checked on their own card.
 	card_rows = {name for name in (row_names or "").split(",") if name}
+	# Today's roster, not the label stored at the last save: a rider who went on Day Off
+	# since then could neither be checked in nor let the stop close. Not saved here.
+	doc.stamp_off_duty_status()
 	stop_rows = [
 		row
 		for row in doc.transportation_manifest_details
@@ -294,7 +301,10 @@ def complete_stop(manifest: str, stop_sequence, trip_id=None, row_names: str | N
 	unchecked = [
 		row.employee_name or row.employee
 		for row in stop_rows
-		if row.employee_action == "Boarding" and not row.attendance_status
+		if row.employee_action == "Boarding"
+		and not row.attendance_status
+		# Day Off / Leave riders are not boarding, so they hold no stop open.
+		and not row.off_duty_status
 	]
 	if unchecked:
 		frappe.throw(

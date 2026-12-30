@@ -88,7 +88,7 @@
                 <div id="ic-score-pill" class="ic-score-pill">0/100</div>
             </div>
             
-            <div class="ic-dashboard-link" style="margin-left: 8px; padding-left: 14px; padding-right: 8px; gap: 10px; background: #f8fafc; border-color: #e2e8f0; cursor: default;">
+            <div class="ic-dashboard-link ic-photo-pill" style="margin-left: 8px; padding-left: 14px; padding-right: 8px; gap: 10px; background: #f8fafc; border-color: #e2e8f0; cursor: default;">
                 <div id="ic-camera-btn" style="cursor: pointer; display: flex; align-items: center; justify-content: center; height: 100%;" title="Take Candidate Photo">
                     <i class="fa fa-camera" style="font-size: 16px; color: #475569;"></i>
                 </div>
@@ -175,6 +175,7 @@
         <img id="ic-photo-preview-large" style="display:none; width:100%; border-radius:8px; height:300px; object-fit:cover; margin-bottom:15px; border:1px solid #e2e8f0;" />
         <div style="display:flex; justify-content:space-between; gap:12px;">
             <button id="ic-camera-close-btn" class="btn btn-default" style="flex:1; border-radius:8px; font-weight:600;">Cancel</button>
+            <button id="ic-camera-flip-btn" class="btn btn-default ic-camera-flip-btn" title="Switch Camera"><i class="fa fa-refresh"></i> Flip</button>
             <button id="ic-camera-capture-btn" class="btn btn-primary" style="flex:2; background:#0ea5e9; border-color:#0ea5e9; color:#fff; border-radius:8px; font-weight:600;"><i class="fa fa-camera" style="margin-right:6px;"></i>Capture</button>
             <button id="ic-camera-retake-btn" class="btn btn-default" style="display:none; flex:1; border-radius:8px; font-weight:600;">Retake</button>
             <button id="ic-camera-save-btn" class="btn btn-success" style="display:none; flex:2; border-radius:8px; font-weight:600;"><i class="fa fa-check" style="margin-right:6px;"></i>Use Photo</button>

@@ -11,7 +11,7 @@ from one_fm.api.tasks import send_notification
 from one_fm.api.v1.utils import response
 from hrms.overrides.employee_master import *
 from one_fm.hiring.utils import (
-    employee_after_insert, employee_before_insert, set_employee_name,
+    employee_after_insert, set_employee_name,
     employee_validate_attendance_by_timesheet, set_mandatory_feilds_in_employee_for_Kuwaiti,
     is_subcontract_employee
 )
@@ -164,9 +164,6 @@ class EmployeeOverride(EmployeeMaster):
     @frappe.whitelist()
     def run_employee_id_generation(self):
         employee_after_insert(self, method=None)
-
-    def before_insert(self):
-        employee_before_insert(self, method=None)
 
     def validate_onboarding_process(self):
         validate_onboarding_process(self)
@@ -420,21 +417,12 @@ class EmployeeOverride(EmployeeMaster):
         coming, and it removed days before the resumption date that they were legitimately on
         leave for and that no one has any reason to re-staff.
 
-        Without a resumption date there is no day to clear from, so nothing is queued and the
-        reason is recorded - silence here would look identical to a cleanup that ran.
+        WI-005236: the date is never earlier than today. Past records are not touched, and the
+        nightly job clears from today, so the form and the job give the same result. Without a
+        resumption date the clearing starts today.
         """
-        from_date = latest_resumption_date(self.name)
-
-        if not from_date:
-            frappe.log_error(
-                title=f"WI-002018: no Resumption Date for {self.name}",
-                message=(
-                    f"{self.employee_name} was set to {NOT_RETURNED_FROM_LEAVE} but has no "
-                    "approved Leave Application carrying a Resumption Date, so there is no "
-                    "date to clear their Employee Schedules from. Their roster is unchanged."
-                ),
-            )
-            return
+        resumption_date = latest_resumption_date(self.name)
+        from_date = max(getdate(resumption_date), getdate(today())) if resumption_date else getdate(today())
 
         frappe.enqueue(
             clear_schedules_for_non_return,
@@ -444,7 +432,7 @@ class EmployeeOverride(EmployeeMaster):
             from_date=from_date,
         )
         frappe.msgprint(
-            _("Schedule cleanup queued. Employee Schedules on or after {0} are being removed.").format(
+            _("Roster cleanup queued. Employee Schedules and Shift Assignments on or after {0} are being removed.").format(
                 frappe.utils.formatdate(from_date)
             ),
             alert=True,
@@ -1036,13 +1024,12 @@ def latest_resumption_date(employee):
 
 
 def clear_schedules_for_non_return(employee, from_date):
-    """Clear a non-returning employee's roster and re-check the gaps it opens (WI-002018).
+    """Queued from the Employee form (WI-002018). Delegates to the shared helper (WI-005236)."""
+    clear_roster_for_non_return(employee, from_date)
 
-    The two halves are one job because the second is meaningless without the first: the
-    checkers have to run against the roster as it is once the rows are gone, so they cannot
-    be enqueued alongside and race it.
-    """
-    projects = delete_employee_schedules_from(employee, from_date)
+
+def run_roster_checker(projects):
+    """Re-run the roster checkers over the projects whose roster just lost rows."""
     if not projects:
         return
 
@@ -1057,7 +1044,162 @@ def clear_schedules_for_non_return(employee, from_date):
 
     # Only System Manager may write a Post Scheduler Checker, and this job runs as whoever saved the employee.
     with as_user("Administrator"):
-        start_process(model, initial_data=frappe.as_json({"projects": projects}))
+        start_process(model, initial_data=frappe.as_json({"projects": sorted(projects)}))
+
+
+def clear_roster_for_non_return(employee, from_date, recheck=True):
+    """Clear the roster of an employee who did not return from leave (WI-005236).
+
+    - deletes Employee Schedules dated on or after `from_date`;
+    - cancels submitted Shift Assignments starting on or after `from_date`, except those that
+      have an Employee Checkin or a submitted Attendance (the work happened or was recorded);
+    - re-runs the roster checker for the affected projects (unless `recheck` is False, which
+      the nightly job uses so it can decide once, for all employees, whether a re-run is needed).
+
+    Shared by the Employee form path and the nightly job, so both give the same result.
+    Safe to repeat: with nothing left on or after `from_date` it changes nothing.
+
+    Returns the sorted list of affected projects. A Shift Assignment that cannot be cancelled
+    is logged on its own (see cancel_shift_assignments_from) and does not raise: raising would
+    make the caller roll back the cancels that did succeed for this employee, and lose the log
+    that says why the failing one was refused.
+    """
+    from_date = getdate(from_date)
+    projects = set(delete_employee_schedules_from(employee, from_date))
+
+    cancelled_projects, _failed = cancel_shift_assignments_from(employee, from_date)
+    projects |= set(cancelled_projects)
+
+    if recheck:
+        run_roster_checker(projects)
+
+    return sorted(projects)
+
+
+def shift_assignment_has_activity(shift_assignment):
+    """True when the Shift Assignment has an Employee Checkin or a submitted Attendance."""
+    return bool(
+        frappe.db.exists("Employee Checkin", {"shift_assignment": shift_assignment})
+        or frappe.db.exists(
+            "Attendance", {"shift_assignment": shift_assignment, "docstatus": 1}
+        )
+    )
+
+
+def cancel_shift_assignment(name):
+    """Cancel one submitted Shift Assignment."""
+    doc = frappe.get_doc("Shift Assignment", name)
+    doc.flags.ignore_permissions = True
+    doc.cancel()
+
+
+def cancel_shift_assignments_from(employee, from_date):
+    """Cancel the employee's submitted Shift Assignments starting on or after `from_date`.
+
+    Returns (projects of the cancelled rows, names that failed). One failing row does not stop
+    the others: each cancel runs under a savepoint that is rolled back on its own failure, and
+    the failure is written to the Error Log with the reason HRMS gave.
+
+    Only assignments starting on or after `from_date` are considered. Night shifts end the
+    morning after they start, so one that started yesterday is still running at 03:00 and
+    must not be cut short; every longer assignment on the site is a single day anyway.
+    """
+    fields = ["name"]
+    has_project = frappe.get_meta("Shift Assignment").has_field("project")
+    if has_project:
+        fields.append("project")
+
+    assignments = frappe.get_all(
+        "Shift Assignment",
+        filters={
+            "employee": employee,
+            "docstatus": 1,
+            "start_date": [">=", getdate(from_date)],
+        },
+        fields=fields,
+    )
+
+    projects, failed = set(), []
+    for row in assignments:
+        if shift_assignment_has_activity(row.name):
+            continue
+        savepoint = "clear_roster_cancel_sa"
+        frappe.db.savepoint(savepoint)
+        try:
+            cancel_shift_assignment(row.name)
+        except Exception:
+            frappe.db.rollback(save_point=savepoint)
+            failed.append(row.name)
+            frappe.log_error(
+                title=f"WI-005236: could not cancel Shift Assignment {row.name}",
+                message=frappe.get_traceback(),
+            )
+            continue
+        if has_project and row.get("project"):
+            projects.add(row.project)
+    return sorted(projects), failed
+
+
+def enqueue_clear_roster_for_non_returned_employees():
+    """Cron entry point (03:00, after the leave resumption job): queue the work on the long queue."""
+    frappe.enqueue(
+        "one_fm.overrides.employee.clear_roster_for_non_returned_employees",
+        queue="long",
+        timeout=3000,
+    )
+
+
+def projects_with_checker_for_today(projects):
+    """The projects that already have today's Post Scheduler Checker.
+
+    The checker is named "{project}-{date}", so its existence means today's scheduled run
+    has already built it, and only a re-run would show the cleared roster.
+    """
+    today_str = str(getdate(today()))
+    return {
+        project
+        for project in projects
+        if frappe.db.exists("Post Scheduler Checker", f"{project}-{today_str}")
+    }
+
+
+def clear_roster_for_non_returned_employees():
+    """Clear the roster, from today, of every employee in Not Returned from Leave (WI-005236).
+
+    The nightly Server Script sets this status with db.set_value, which skips the Employee
+    controller, so the form-path cleanup never runs for it. There is deliberately no
+    'changed since' filter: the first run after deployment clears everyone already in the
+    status, and a repeat run changes nothing. Commits per employee; a failure is logged for
+    that employee and does not stop the others.
+
+    The roster checker is re-run only for projects whose checker for today already exists,
+    i.e. when this job finished after today's scheduled run. Otherwise that run builds today's
+    checker over the cleared roster anyway, and running it here as well would delete and
+    rebuild the checker, which re-fires its assignment rules and notifies the project manager
+    and site supervisor twice.
+    """
+    employees = frappe.get_all("Employee", filters={"status": NOT_RETURNED_FROM_LEAVE}, pluck="name")
+    from_date = getdate(today())
+    projects = set()
+
+    for employee in employees:
+        try:
+            projects |= set(clear_roster_for_non_return(employee, from_date, recheck=False))
+            frappe.db.commit()
+        except Exception:
+            frappe.db.rollback()
+            frappe.log_error(
+                title=f"WI-005236: roster clearing failed for {employee}",
+                message=frappe.get_traceback(),
+            )
+
+    try:
+        run_roster_checker(projects_with_checker_for_today(projects))
+    except Exception:
+        frappe.log_error(
+            title="WI-005236: roster checker failed after clearing non-returned rosters",
+            message=frappe.get_traceback(),
+        )
 
 
 def delete_employee_schedules_from(employee, from_date):

@@ -89,7 +89,7 @@ class AttendanceOverride(Attendance):
             "start_date": self.attendance_date,
             "roster_type": self.roster_type or "Basic",
             "docstatus": 1
-        })
+        }, order_by=None)
         if not shift_assignment:
             return
         values = frappe.db.get_value("Shift Assignment", shift_assignment, list(RELIEF_FLAG_FIELDS), as_dict=True) or {}
@@ -115,7 +115,7 @@ class AttendanceOverride(Attendance):
                 'status':'Active',
                 'roster_type':'Basic',
                 'docstatus':1
-            }, ['*'], as_dict=1)
+            }, ['*'], as_dict=1, order_by=None)
             if shift_assignment:
                 self.shift_assignment = shift_assignment.name
                 self.shift = shift_assignment.shift_type
@@ -328,7 +328,9 @@ def mark_for_shift_assignment(employee, att_date, roster_type='Basic'):
     )
     if shift_assignment:
         # checkin if any open shift permission and approve
-        shift_permissions = frappe.db.get_list("Shift Permission", filters={
+        # get_all, not get_list: this is a system lookup and must find the employee's pending
+        # Shift Permission whoever triggers the marking (WI-005808 restricts get_list per user).
+        shift_permissions = frappe.get_all("Shift Permission", filters={
             'employee':employee,
             'date':att_date,
             'docstatus':0,

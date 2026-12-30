@@ -278,7 +278,8 @@ def send_token_via_email(user, token, otp_secret, otp_issuer, subject=None, mess
 		'subject': subject,
 		'message': message,
 		'header': [_('Verfication Code'), 'blue'],
-		'delayed': False,
+		# Lead the queue flush: a login code must not wait behind a notification burst.
+		'send_priority': 2,
 		'is_external_mail': True
 	}
 
@@ -452,25 +453,6 @@ def verify_otp(otp, temp_id):
 	if check_otp:
 		return("success", 200, "OTP verified Successfully !")
 	return("Error", 400, "invalid OTP")
-
-def set_password(employee_user_id, new_password):
-	"""
-	used to set the new password
-
-	params
-	new_password
-	employee_user_id
-
-	returns
-	success message
-	
-	"""
-	_update_password(employee_user_id, new_password)
-	message =  {
-			'message': _('Password Updated!')
-		}
-	return response("Success", 200, message)
-
 
 def user_login(employee_id, password):
 	try:		

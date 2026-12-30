@@ -267,10 +267,9 @@ class LeaveApplicationOverride(LeaveApplication):
         if self.status != "Approved" and not (self.status == "Open" and self.custom_leave_extension_request):
             return
 
-        if self.total_leave_days > 20:
-            frappe.enqueue(update_attendance_recods, self=self, is_async=True)
-        else:
-            update_attendance_recods(self)
+        # Always mark synchronously: a background job on the default queue was silently lost for
+        # long leaves. Errors are not caught here so the caller (Processa step, button) sees them.
+        update_attendance_recods(self)
 
     def create_or_update_attendance(self, attendance_name, date, status):
         if attendance_name:
@@ -293,7 +292,6 @@ class LeaveApplicationOverride(LeaveApplication):
             doc.status = status
             doc.flags.ignore_validate = True
             doc.insert(ignore_permissions=True)
-            doc.save()
             doc.submit()
 
 
@@ -433,14 +431,21 @@ class LeaveApplicationOverride(LeaveApplication):
         return leave_extension_request
 
 
+def get_leave_holiday_dates(leave):
+    """Non-weekly holidays inside an Annual Leave; they are marked Holiday instead of On Leave."""
+    if leave.leave_type != "Annual Leave":
+        return []
+    holidays = get_holidays_for_employee(
+        employee=leave.employee, start_date=leave.from_date, end_date=leave.to_date, only_non_weekly=True
+    )
+    return [cstr(h.holiday_date) for h in holidays]
+
+
 def update_attendance_recods(self):
     if self.status != "Approved" and not (self.status == "Open" and self.custom_leave_extension_request):
         return
 
-    holiday_dates = []
-    if self.leave_type == 'Annual Leave' :
-        holidays = get_holidays_for_employee(employee=self.employee, start_date=self.from_date, end_date=self.to_date, only_non_weekly=True)
-        holiday_dates = [cstr(h.holiday_date) for h in holidays]
+    holiday_dates = get_leave_holiday_dates(self)
 
     for dt in daterange(getdate(self.from_date), getdate(self.to_date)):
         date = dt.strftime("%Y-%m-%d")
@@ -464,6 +469,126 @@ def update_attendance_recods(self):
             self.create_or_update_attendance(attendance_name, date, 'On Leave')
 
     frappe.msgprint(_("Attendance are created for the leave Appication {0}!".format(self.name)), alert=True)
+
+def get_leaves_missing_attendance(to_date_from):
+    """Approved Leave Applications ending on/after `to_date_from`, with a Leave Ledger Entry, and with
+    at least one date in from_date..to_date that has no Attendance (docstatus != 2) for the employee.
+
+    One grouped query counts the distinct Attendance dates of every leave; the comparison with
+    the length of the leave period is done in Python.
+    """
+    from frappe.query_builder.functions import Count
+
+    leave = DocType("Leave Application")
+    attendance = DocType("Attendance")
+    ledger = DocType("Leave Ledger Entry")
+
+    # Only leaves whose approval really ran (it posts the Leave Ledger Entry). An Approved leave
+    # without one is in an inconsistent state that marking Attendance would hide.
+    approved_with_ledger = (
+        frappe.qb.from_(ledger)
+        .select(ledger.transaction_name)
+        .where(ledger.transaction_type == "Leave Application")
+        .where(ledger.docstatus == 1)
+    )
+
+    rows = (
+        frappe.qb.from_(leave)
+        .left_join(attendance)
+        .on(
+            (attendance.employee == leave.employee)
+            & (attendance.attendance_date >= leave.from_date)
+            & (attendance.attendance_date <= leave.to_date)
+            & (attendance.docstatus != 2)
+        )
+        .select(
+            leave.name,
+            leave.employee,
+            leave.from_date,
+            leave.to_date,
+            Count(attendance.attendance_date).distinct().as_("marked_days"),
+        )
+        .where(leave.docstatus == 1)
+        .where(leave.status == "Approved")
+        .where(leave.to_date >= getdate(to_date_from))
+        .where(leave.name.isin(approved_with_ledger))
+        .groupby(leave.name, leave.employee, leave.from_date, leave.to_date)
+        .orderby(leave.from_date)
+        .orderby(leave.name)
+    ).run(as_dict=True)
+
+    leaves = []
+    for row in rows:
+        period_days = date_diff(row.to_date, row.from_date) + 1
+        if cint(row.marked_days) < period_days:
+            row.missing_days = period_days - cint(row.marked_days)
+            leaves.append(row)
+    return leaves
+
+
+def repair_leave_attendance_records(leave):
+    """Fill the Attendance gaps of an approved leave without touching real attendance.
+
+    Unlike update_attendance_recods (run at approval, when the period is still empty), this runs
+    later, when days may already carry Present, Day Off and so on. It only creates rows for dates
+    with no Attendance and converts submitted Absent rows, which is what approval would have done.
+    Every other existing status is left as it is.
+    """
+    if leave.status != "Approved":
+        return
+
+    holiday_dates = get_leave_holiday_dates(leave)
+    for dt in daterange(getdate(leave.from_date), getdate(leave.to_date)):
+        date = dt.strftime("%Y-%m-%d")
+        status = "Holiday" if date in holiday_dates else "On Leave"
+        existing = frappe.db.get_value(
+            "Attendance",
+            {"employee": leave.employee, "attendance_date": date, "docstatus": ("!=", 2)},
+            ["name", "status", "docstatus"],
+            as_dict=True,
+        )
+        if not existing:
+            leave.create_or_update_attendance(None, date, status)
+        elif existing.status == "Absent" and existing.docstatus == 1:
+            if status == "On Leave":
+                leave.create_or_update_attendance(existing.name, date, status)
+            else:
+                frappe.db.set_value("Attendance", existing.name, "status", status)
+
+
+@frappe.whitelist(methods=["POST"])
+def repair_missing_leave_attendance(to_date_from: str | None = None) -> dict:
+    """Create the missing Attendance of approved leaves ending on/after `to_date_from`
+    (default: 30 days before today). Existing attendance other than Absent is never changed.
+    One failing leave is logged and does not stop the others.
+
+    Returns {"repaired": [leave names], "failed": [leave names]}.
+    """
+    frappe.only_for(["System Manager", "HR Manager"])
+
+    if not to_date_from:
+        to_date_from = add_days(today(), -30)
+
+    repaired = []
+    failed = []
+    for leave in get_leaves_missing_attendance(to_date_from):
+        save_point = "repair_leave_attendance"
+        frappe.db.savepoint(save_point)
+        try:
+            doc = frappe.get_doc("Leave Application", leave.name)
+            repair_leave_attendance_records(doc)
+            frappe.db.commit()
+            repaired.append(leave.name)
+        except Exception:
+            frappe.db.rollback(save_point=save_point)
+            frappe.log_error(
+                title="Error repairing attendance of {0}".format(leave.name),
+                message=frappe.get_traceback(),
+            )
+            failed.append(leave.name)
+
+    return {"repaired": repaired, "failed": failed}
+
 
 @frappe.whitelist()
 def get_leave_details(employee, date):

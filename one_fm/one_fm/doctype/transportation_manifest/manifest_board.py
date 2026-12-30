@@ -42,6 +42,7 @@ def get_trip_time_slots(accommodation: str | None = None, schedule_date: str | N
 		.join(Manifest).on(Detail.parent == Manifest.name)
 		.select(
 			Detail.trip_time, Detail.trip_id, Detail.trip_name, Detail.employee_action,
+			Detail.off_duty_status, Detail.attendance_status,
 			Manifest.vehicle_no, Manifest.name.as_("manifest"),
 		)
 		.where(Detail.parenttype == "Transportation Manifest")
@@ -68,7 +69,9 @@ def group_slots(rows) -> list:
 			"manifest": row.manifest,
 			"boarding": 0,
 		})
-		if row.employee_action == "Boarding":
+		# A Day Off / Leave rider keeps a row but is not boarding - unless they were checked in
+		# before the label appeared, which the driver's mark outranks.
+		if row.employee_action == "Boarding" and not (row.get("off_duty_status") and not row.get("attendance_status")):
 			trip["boarding"] += 1
 
 	result = []
@@ -133,7 +136,7 @@ def get_lobby_board(accommodation: str) -> dict:
 			Detail.trip_id, Detail.trip_name, Detail.trip_time, Detail.employee, Detail.employee_name,
 			Detail.employee_action, Detail.stop_name, Detail.scheduled_time, Detail.pickup_accommodation,
 			Detail.attendance_status, Detail.qoa_status, Detail.reliever_employee,
-			Detail.transportation_shipment,
+			Detail.transportation_shipment, Detail.off_duty_status,
 		)
 		.where(Detail.trip_id.isin(trip_ids))
 		.orderby(Detail.idx)
@@ -202,6 +205,9 @@ def _riding(rows) -> list:
 		if (r.employee, r.employee_action) in seen:
 			continue
 		seen.add((r.employee, r.employee_action))
+		if r.get("off_duty_status") and not r.attendance_status and not r.reliever_employee:
+			# On Day Off or leave: not travelling, so not on the lobby board.
+			continue
 		if r.reliever_employee:
 			riders.append({"row": r, "reliever": r.reliever_employee})
 		elif r.attendance_status != "Absent" and r.qoa_status != "Fail":

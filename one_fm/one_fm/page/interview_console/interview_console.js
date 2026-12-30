@@ -625,15 +625,95 @@ function init_interview_console(wrapper, page) {
 
 		// Camera Setup Helpers
 		let stream = null;
-		
-		function stopCamera() {
+		// Cameras the Flip button can move between. Desk View cameras are
+		// virtual crops that macOS adds, never a useful way to photograph a candidate.
+		let usable_cameras = [];
+		let current_camera = { device_id: null, facing_mode: null };
+		let camera_switching = false;
+
+		function stopStream() {
 			if (stream) {
 				stream.getTracks().forEach(track => track.stop());
 				stream = null;
 			}
+		}
+
+		function stopCamera() {
+			stopStream();
 			$w('#ic-camera-modal').hide();
 		}
-		
+
+		function updateFlipButton() {
+			var preview_shown = $w('#ic-photo-preview-large').is(":visible");
+			$w("#ic-camera-flip-btn").toggle(usable_cameras.length > 1 && !preview_shown);
+		}
+
+		// Opens a camera with the given video constraints. The previous stream is
+		// stopped first because iPad Safari cannot keep two cameras open at once.
+		function startCamera(video_constraints) {
+			stopStream();
+			// Browsers expose the camera API only on HTTPS (or localhost), e.g. not on http://<ip>:8000.
+			if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+				return Promise.reject(new Error(__("The camera needs a secure (HTTPS) connection.")));
+			}
+			return navigator.mediaDevices.getUserMedia({ video: video_constraints, audio: false })
+				.then(function(media_stream) {
+					stream = media_stream;
+					var video = document.getElementById('ic-video-stream');
+					video.srcObject = stream;
+					video.play();
+
+					var track = stream.getVideoTracks()[0];
+					var settings = (track && track.getSettings) ? track.getSettings() : {};
+					current_camera = {
+						device_id: settings.deviceId || null,
+						facing_mode: settings.facingMode || null
+					};
+					// Labels are only filled in once camera permission is granted,
+					// so the list is read after getUserMedia succeeds.
+					return navigator.mediaDevices.enumerateDevices();
+				})
+				.then(function(devices) {
+					usable_cameras = devices.filter(function(d) {
+						return d.kind === "videoinput" && !/desk view/i.test(d.label || "");
+					});
+					updateFlipButton();
+				});
+		}
+
+		// Moves to the next usable camera by device id (desktop browsers, where
+		// cameras do not report whether they face the user or the environment).
+		function startNextCamera() {
+			if (usable_cameras.length < 2) {
+				return Promise.reject(new Error(__("No other camera available")));
+			}
+			var index = usable_cameras.findIndex(function(d) {
+				return d.deviceId === current_camera.device_id;
+			});
+			var next_camera = usable_cameras[(index + 1) % usable_cameras.length];
+			return startCamera({ deviceId: { exact: next_camera.deviceId } });
+		}
+
+		function flipCamera() {
+			var facing = current_camera.facing_mode;
+			if (facing === "user" || facing === "environment") {
+				// Tablets and phones: switch between front and back, letting the
+				// browser pick its main lens instead of stepping through every lens.
+				var target = facing === "user" ? "environment" : "user";
+				return startCamera({ facingMode: { exact: target } })
+					.catch(function() { return startNextCamera(); });
+			}
+			return startNextCamera();
+		}
+
+		function showCameraError(err) {
+			frappe.show_alert({
+				message: __("Camera access denied or unavailable: {0}", [err && err.message ? err.message : err]),
+				indicator: "red"
+			});
+			stopCamera();
+		}
+
 		$w('#ic-camera-btn').off('click').on('click', function() {
 			if (!state.selected_applicant) {
 				frappe.show_alert({ message: __("Select a candidate first."), indicator: "orange" });
@@ -645,17 +725,22 @@ function init_interview_console(wrapper, page) {
 			$w('#ic-camera-capture-btn').show();
 			$w('#ic-camera-retake-btn').hide();
 			$w('#ic-camera-save-btn').hide();
-			
-			navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } })
-				.then(function(mediaStream) {
-					stream = mediaStream;
-					var video = document.getElementById('ic-video-stream');
-					video.srcObject = stream;
-					video.play();
-				})
-				.catch(function(err) {
-					frappe.show_alert({ message: "Camera access denied or unavailable: " + err, indicator: "red" });
-					stopCamera();
+			$w('#ic-camera-flip-btn').hide();
+
+			// Prefer the back camera so the interviewer can photograph the candidate
+			// facing them. "ideal" falls back to any camera on laptops with only a webcam.
+			startCamera({ facingMode: { ideal: "environment" } }).catch(showCameraError);
+		});
+
+		$w('#ic-camera-flip-btn').off('click').on('click', function() {
+			if (camera_switching) return;
+			camera_switching = true;
+			var $btn = $(this).prop("disabled", true);
+			flipCamera()
+				.catch(showCameraError)
+				.finally(function() {
+					camera_switching = false;
+					$btn.prop("disabled", false);
 				});
 		});
 		
@@ -671,6 +756,7 @@ function init_interview_console(wrapper, page) {
 			$w('#ic-video-stream').hide();
 			
 			$(this).hide();
+			$w('#ic-camera-flip-btn').hide();
 			$w('#ic-camera-retake-btn').show();
 			$w('#ic-camera-save-btn').show();
 		});
@@ -681,6 +767,7 @@ function init_interview_console(wrapper, page) {
 			$w('#ic-camera-capture-btn').show();
 			$w('#ic-camera-retake-btn').hide();
 			$w('#ic-camera-save-btn').hide();
+			updateFlipButton();
 		});
 		
 		$w('#ic-camera-close-btn').off('click').on('click', stopCamera);

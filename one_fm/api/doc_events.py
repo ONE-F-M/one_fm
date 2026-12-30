@@ -351,6 +351,13 @@ def update_project_manager_name(doc, method):
 	"""
 	if doc.has_value_changed('project_manager'):
 		frappe.db.set_value("Employee", {"project": doc.name}, "project_manager_name", doc.project_manager_name)
+		# Operations Site fetches the manager from its Project only when the site is saved,
+		# so push the change to every site of this project (WI-005674)
+		frappe.db.set_value("Operations Site", {"project": doc.name}, {
+			"project_manager": doc.project_manager or None,
+			# the Project keeps the old name when its manager is cleared
+			"project_manager_name": (doc.project_manager_name or None) if doc.project_manager else None,
+		})
 		
 
 def on_project_update_switch_shift_site_post_to_inactive(doc, method):

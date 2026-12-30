@@ -1,4 +1,5 @@
 import frappe
+from frappe.utils import flt
 
 from hrms.hr.doctype.leave_policy_assignment.leave_policy_assignment import (
     LeavePolicyAssignment
@@ -24,12 +25,21 @@ class LeavePolicyAssignmentOverride(LeavePolicyAssignment):
 
 					# Annual Leave allocated by scheduler, initially allocate 0
 					if leave_type_details.get(leave_policy_detail.leave_type).one_fm_is_paid_annual_leave == 1:
-						default_annual_leave_balance = frappe.db.get_value('Company', {"name": frappe.defaults.get_user_default("company")}, 'default_annual_leave_balance')
-						new_leaves_allocate = default_annual_leave_balance/365
+						# Company comes from the Employee, not from the session user's defaults
+						employee_company = frappe.db.get_value("Employee", self.employee, "company")
+						default_annual_leave_balance = frappe.db.get_value('Company', employee_company, 'default_annual_leave_balance')
+						new_leaves_allocate = flt(default_annual_leave_balance)/365
 
 					# Hajj Leave is allocated for employees who do not perform hajj before
 					if leave_type_details.get(leave_policy_detail.leave_type).one_fm_is_hajj_leave == 1 and \
 						frappe.db.get_value("Employee", self.employee, "went_to_hajj"):
+						allocate_leave = False
+
+					# Leave a type out when the employee already holds an allocation for it
+					# over this period, so the rest of the policy is still allocated. Set only
+					# by the scheduled renewal, a user submitting here still gets the overlap error
+					if allocate_leave and self.flags.get("skip_allocated_leave_types") and \
+						self.has_allocation_for_period(leave_details.name):
 						allocate_leave = False
 
 					if allocate_leave:
@@ -42,6 +52,16 @@ class LeavePolicyAssignmentOverride(LeavePolicyAssignment):
 
 			self.db_set("leaves_allocated", 1)
 		return leave_allocations
+
+	def has_allocation_for_period(self, leave_type):
+		# True when a submitted Leave Allocation of this leave type overlaps the period
+		return frappe.db.exists("Leave Allocation", {
+			"employee": self.employee,
+			"leave_type": leave_type,
+			"docstatus": 1,
+			"from_date": ("<=", self.effective_to),
+			"to_date": (">=", self.effective_from),
+		})
 
 	def create_leave_allocation(self, annual_allocation, leave_details, date_of_joining):
 		# Creates leave allocation for the given employee in the provided leave period

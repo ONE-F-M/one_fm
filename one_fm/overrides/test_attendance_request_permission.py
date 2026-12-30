@@ -121,4 +121,8 @@ class TestAttendanceRequestPermission(FrappeTestCase):
 				"send_welcome_email": 0,
 				"roles": [{"doctype": "Has Role", "role": "Employee"}],
 			}).insert(ignore_permissions=True)
-		self.assertEqual(get_permission_query_conditions(email), "1=0")
+		# WI-005808 keeps the named-approver and assignee rules for every user, so the
+		# condition is no longer a flat "1=0", but it must carry no employee clause.
+		condition = get_permission_query_conditions(email)
+		self.assertNotEqual(condition, "")
+		self.assertNotIn("`employee` in", condition)

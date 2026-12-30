@@ -74,6 +74,14 @@ class TestWhichChipsTheButtonPicksUp(FrappeTestCase):
 		self.assertIn("data-rows=", html)
 		self.assertIn("window._mfst_markAllPresent(this)", html)
 
+	def test_a_day_off_or_leave_rider_is_never_pending(self):
+		"""HD 1990277: a rider on Day Off or leave needs no pickup, so the bulk action and the
+		stop lock leave them out."""
+		stop = [dict(self.stop[0], off_duty_status="Day Off"), dict(self.stop[1], off_duty_status="Leave"), self.stop[2]]
+		result = _button(stop)
+		self.assertEqual(result["pending"], ["r3"])
+		self.assertIn("Mark All Present (1)", result["html"])
+
 	def test_a_plain_string_employee_is_handled(self):
 		"""Some stops carry names rather than row objects; those have no row to check in."""
 		self.assertEqual(_button(["Dilli"], {"Dilli": {"attendance": "Present"}})["pending"], [])

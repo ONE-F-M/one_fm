@@ -133,7 +133,11 @@ body[data-route="interview_console"] #ic-root.has-selection .ic-main {
 }
 
 /* ── Header Bar ──────────────────────────────────────────────────────── */
-body[data-route="interview_console"] .ic-header { display: flex; align-items: center; padding: 10px 20px; gap: 15px; border-bottom: 1px solid #f1f5f9; flex-shrink: 0; }
+body[data-route="interview_console"] .ic-header { display: flex; flex-wrap: wrap; align-items: center; padding: 10px 20px; gap: 15px; row-gap: 10px; border-bottom: 1px solid #f1f5f9; flex-shrink: 0; }
+/* Header items keep their size; on narrow screens (tablets) the row wraps instead of squeezing them. */
+body[data-route="interview_console"] .ic-header > * { flex-shrink: 0; }
+/* Camera button needs a finger-sized tap target, not just the 16px icon. */
+body[data-route="interview_console"] .ic-photo-pill #ic-camera-btn { min-width: 36px; }
 body[data-route="interview_console"] .ic-header-field { text-align: center; }
 body[data-route="interview_console"] .ic-header-label {
     font-size: 11px; font-weight: 500; color: #44474e;
@@ -464,3 +468,9 @@ body[data-route="interview_console"] .ic-camera-card {
     background: #fff; padding: 20px 24px; border-radius: 16px;
     box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); width: 450px; text-align: center;
 }
+
+/* Shown by JS only when more than one usable camera exists. */
+body[data-route="interview_console"] .ic-camera-flip-btn {
+    display: none; flex: 1; border-radius: 8px; font-weight: 600;
+}
+body[data-route="interview_console"] .ic-camera-flip-btn i { margin-right: 6px; }

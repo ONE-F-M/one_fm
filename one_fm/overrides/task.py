@@ -14,6 +14,7 @@ USER_ALLOWED_STATUSES = ["Open", "Working", "Pending Review"]
 class TaskOverride(Task):
     def validate(self):
         super(TaskOverride, self).validate()
+        set_default_task_type(self)
         validate_task(self)
 
     def after_insert(self):
@@ -63,6 +64,23 @@ def validate_task(doc):
         validate_updated_fields(doc)
 
     check_completed_by_and_completed_on(doc)
+
+def set_default_task_type(doc):
+    """A ToDo cannot be closed while its Task has no type (ToDo Lifecycle
+    Server Script), so never let a Task be saved without one. Auto Repeat
+    copies the template's blank type into every Task it creates, which is how
+    whole recurring series ended up untyped (HD Ticket 1967698)."""
+    if doc.type:
+        return
+    task_type = "Routine" if doc.get("auto_repeat") else "Action"
+    is_routine_task = frappe.db.get_value("Task Type", task_type, "is_routine_task")
+    if is_routine_task is None:
+        return
+    doc.type = task_type
+    # fetch_from (type.is_routine_task) has already run before validate, so
+    # keep the flag in step here instead of waiting for the next save.
+    doc.is_routine_task = is_routine_task
+
 
 def after_task_insert(doc):
     sync_assign_to_field(doc)
