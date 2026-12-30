@@ -5,7 +5,6 @@ from frappe import _
 from one_fm.api.notification import create_notification_log
 from one_fm.api.v1.utils import response, validate_date, validate_time
 from one_fm.operations.doctype.employee_checkin_issue.employee_checkin_issue import fetch_approver
-from frappe.model.workflow import apply_workflow
 from frappe.utils import getdate
 
 @frappe.whitelist()
@@ -116,7 +115,6 @@ def create_employee_checkin_issue(employee_id: str = None, log_type: str = None,
 			employee_checkin_issue_doc.shift_type = shift_type
 			employee_checkin_issue_doc.flags.ignore_permissions = 1
 			employee_checkin_issue_doc.save()
-			apply_workflow(employee_checkin_issue_doc, "Submit for Approval")
 
 			frappe.db.commit()
 			return response("Success", 201, employee_checkin_issue_doc.as_dict())
@@ -182,115 +180,6 @@ def employee_checkin_issue_details(employee_checkin_issue_id: str = None):
 	else:
 		return response("Resource Not Found", 404, None, "Employee Checkin Issue {employee_checkin_issue_id} not found"
 			.format(employee_checkin_issue_id=employee_checkin_issue_id))
-
-@frappe.whitelist()
-def approve_employee_checkin_issue(employee_id: str = None, employee_checkin_issue_id: str = None):
-	if not employee_id:
-		return response("Bad Request", 400, None, "employee_id required.")
-
-	if not isinstance(employee_id, str):
-		return response("Bad Request", 400, None, "employee_id must be of type str.")
-
-	if not employee_checkin_issue_id:
-		return response("Bad Request", 400, None, "employee_checkin_issue_id required.")
-
-	if not isinstance(employee_checkin_issue_id, str):
-		return response("Bad Request", 400, None, "employee_checkin_issue_id must be of type str.")
-
-	try:
-		employee = frappe.db.get_value("Employee", {"employee_id": employee_id})
-
-		if not employee:
-			return response("Resource Not Found", 404, None, "No employee found with {employee_id}"
-				.format(employee_id=employee_id))
-
-		if frappe.db.exists("Employee Checkin Issue", {'name': employee_checkin_issue_id}):
-			employee_checkin_issue_doc = frappe.get_doc('Employee Checkin Issue', employee_checkin_issue_id)
-
-			shift_supervisor = frappe.db.get_value('Employee Checkin Issue',
-				{'name': employee_checkin_issue_id},['shift_supervisor'])
-			if not shift_supervisor:
-				return response("Resource Not Found", 404, None, "No shift supervisor found for {employee_checkin_issue_id}"
-					.format(employee_checkin_issue_id=employee_checkin_issue_id))
-
-			if shift_supervisor != employee:
-				return response("Forbidden", 403, None, "{employee_id} cannot approve this employee checkin issue."
-					.format(employee_id=employee_id))
-
-			if employee_checkin_issue_doc.workflow_state == "Pending":
-				employee_checkin_issue_doc.workflow_state="Approved"
-				employee_checkin_issue_doc.save()
-				frappe.db.commit()
-
-				user_id, supervisor_name = frappe.db.get_value('Employee', {'name': shift_supervisor}, ['user_id', 'employee_name'])
-				message = _("{name} has approved the Employee Checkin Issue for {type} on {date}."
-					.format(name=supervisor_name, type=employee_checkin_issue_doc.log_type, date=employee_checkin_issue_doc.date))
-				notify_for_employee_checkin_issue_status(message, message, user_id, employee_checkin_issue_doc, 1)
-				return response("Success", 201, employee_checkin_issue_doc.as_dict())
-			else:
-				return response("Bad Request", 400, None, "Employee Checkin Issue is in {workflow_state} state."
-					.format(workflow_state=employee_checkin_issue_doc.workflow_state))
-		else:
-			return response("Resource Not Found", 404, None, "Employee checkin issue with {employee_checkin_issue_id} not found"
-				.format(employee_checkin_issue_id=employee_checkin_issue_id))
-
-	except Exception as error:
-		return response("Internal Server Error", 500, None, error)
-
-@frappe.whitelist()
-def reject_employee_checkin_issue(employee_id: str = None, employee_checkin_issue_id: str = None):
-	if not employee_id:
-		return response("Bad Request", 400, None, "employee_id required.")
-
-	if not isinstance(employee_id, str):
-		return response("Bad Request", 400, None, "employee_id must be of type str.")
-
-	if not employee_checkin_issue_id:
-		return response("Bad Request", 400, None, "employee_checkin_issue_id required.")
-
-	if not isinstance(employee_checkin_issue_id, str):
-		return response("Bad Request", 400, None, "employee_checkin_issue_id must be of type str.")
-
-	try:
-		employee = frappe.db.get_value("Employee", {"employee_id": employee_id})
-
-		if not employee:
-			return response("Resource Not Found", 404, None, "No employee found with {employee_id}"
-				.format(employee_id=employee_id))
-
-		if frappe.db.exists("Employee Checkin Issue", {'name': employee_checkin_issue_id}):
-			employee_checkin_issue_doc = frappe.get_doc('Employee Checkin Issue', employee_checkin_issue_id)
-			shift_supervisor = frappe.db.get_value('Employee Checkin Issue', {'name': employee_checkin_issue_id},['shift_supervisor'])
-			if not shift_supervisor:
-				return response("Resource Not Found", 404, None, "No shift supervisor found for {employee_checkin_issue_id}"
-					.format(employee_checkin_issue_id=employee_checkin_issue_id))
-
-			if shift_supervisor != employee:
-				return response("Forbidden", 403, None, "{employee_id} cannot approve this employee checkin issue."
-					.format(employee_id=employee_id))
-
-			if employee_checkin_issue_doc.workflow_state == "Pending":
-				employee_checkin_issue_doc.workflow_state="Rejected"
-				employee_checkin_issue_doc.save()
-				frappe.db.commit()
-
-				user_id, supervisor_name= frappe.db.get_value('Employee',{'name':shift_supervisor},['user_id','employee_name'])
-				message = _("{name} has rejected the employee checkin issue for {type} on {date}."
-					.format(name=supervisor_name, type=employee_checkin_issue_doc.log_type,
-						date=employee_checkin_issue_doc.date))
-				notify_for_employee_checkin_issue_status(message, message, user_id, employee_checkin_issue_doc, 1)
-
-				return response("Success", 201, employee_checkin_issue_doc.as_dict())
-
-			else:
-				return response("Bad Request", 400, None, "Employee Checkin Issue is in {workflow_state} state."
-					.format(workflow_state=employee_checkin_issue_doc.workflow_state))
-		else:
-			return response("Resource Not Found", 404, None, "Employee checkin issue with {employee_checkin_issue_id} not found"
-				.format(employee_checkin_issue_id=employee_checkin_issue_id))
-
-	except Exception as error:
-		return response("Internal Server Error", 500, None, error)
 
 def notify_for_employee_checkin_issue_status(subject, message, user, employee_checkin_issue_doc, mobile_notification):
 	create_notification_log(subject, message, [user], employee_checkin_issue_doc, mobile_notification)

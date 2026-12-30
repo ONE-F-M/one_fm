@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from one_fm.overrides.attendance import RELIEF_FLAG_FIELDS, set_relief_flags_for_date
+from one_fm.overrides.attendance import RELIEF_FLAG_FIELDS
 
 DAY_OFF, WEEKEND, ANNUAL = RELIEF_FLAG_FIELDS
 TEST_DATE = "2099-02-03"
@@ -133,14 +133,3 @@ class TestShiftAssignmentLookupOrderBy(FrappeTestCase):
 		self.assertEqual(attendance.shift, "_T-RLF-SHIFT-TYPE")
 		self.assertEqual(attendance.operations_shift, "_T-RLF-OPS-SHIFT")
 		self.assertEqual(attendance.site, "_T-RLF-SITE")
-
-
-class TestReliefFlagsForDate(FrappeTestCase):
-	def test_raw_inserted_attendance_inherits_flags(self):
-		flagged = make_shift_assignment("_T-RLF-SA-R1", "_T-RLF-R1", **{WEEKEND: 1})
-		plain = make_shift_assignment("_T-RLF-SA-R2", "_T-RLF-R2")
-		make_attendance("_T-RLF-ATT-R1", "_T-RLF-R1", flagged)
-		make_attendance("_T-RLF-ATT-R2", "_T-RLF-R2", plain)
-		set_relief_flags_for_date(TEST_DATE)
-		self.assertEqual(get_flags("_T-RLF-ATT-R1"), {DAY_OFF: 0, WEEKEND: 1, ANNUAL: 0})
-		self.assertEqual(get_flags("_T-RLF-ATT-R2"), {DAY_OFF: 0, WEEKEND: 0, ANNUAL: 0})

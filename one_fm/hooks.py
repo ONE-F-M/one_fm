@@ -53,11 +53,16 @@ website_redirects = [
 	# Host-based site
 	{"source": "/jobs", "target": "/careers"},
 	{"source": "/jobs/", "target": "/careers"},
+	{"source": "/homepage0?", "target": "/home"},
 	{"source": "/privacy_policy", "target": "https://app.one-fm.com/privacy_policy/"},
 ]
 
 # include js in page
 page_js = {
+	"transportation-manifest-page": [
+		"public/js/page/transportation_manifest_day.js",
+		"public/js/page/transportation_manifest_find.js",
+	],
 	"roster" : [
 		# "public/js/roster_js/jquery-ui.min.js",
 		# "public/js/roster_js/bootstrap-datepicker.min.js",
@@ -321,16 +326,6 @@ doc_events = {
 			"one_fm.grd.utils.validate_nationality_attestation_rules"
 		]
 	},
-	"Stock Entry": {
-		"validate": [
-			"one_fm.overrides.stock_entry.alert_item_multiple_entry",
-			"one_fm.api.doc_methods.stock_entry.validate_stock_entry_items"
-		],
-		"on_submit": [
-			"one_fm.api.doc_methods.stock_entry.validate_budget",
-			"one_fm.one_fm.doctype.transit_log.transit_log_utils.update_transit_log_from_stock_entry"
-		],
-	},
 	"Purchase Order": {
 		"before_insert": "one_fm.purchase.utils.set_purchase_type_from_rfp",
 		"validate":[
@@ -361,7 +356,6 @@ doc_events = {
 		"validate": "one_fm.utils.validate_job_applicant",
 		"onload": "one_fm.utils.validate_pam_file_number_and_pam_designation",
 		"on_update": [
-			"one_fm.one_fm.utils.send_notification_to_grd_or_recruiter",
 			"one_fm.utils.on_update_job_applicant",
 			# Stamp the rejection time when the application is rejected. The candidate is
 			# emailed 48 hours later by the hourly send_due_rejection_emails job. on_update
@@ -630,7 +624,6 @@ override_doctype_class = {
     "HD Ticket": "one_fm.overrides.hd_ticket.HDTicketOverride",
     "Task": "one_fm.overrides.task.TaskOverride",
     "Loan": "one_fm.overrides.loan.LoanOverride",
-    "Stock Entry": "one_fm.overrides.stock_entry.StockEntryOverride",
     "Sales Invoice": "one_fm.overrides.sales_invoice.SalesInvoiceOverride",
     "Purchase Invoice": "one_fm.overrides.purchase_invoice.PurchaseInvoiceOverride",
     "Asset": "one_fm.overrides.asset.AssetOverride",
@@ -686,7 +679,6 @@ scheduler_events = {
 		# "one_fm.api.tasks.send_checkin_hourly_reminder",
 		'one_fm.utils.send_gp_letter_attachment_reminder3',
 		'one_fm.utils.send_gp_letter_reminder',
-		"one_fm.api.tasks.validate_shift_assignment",
 		# Email rejected candidates once 48 hours have passed since their rejection.
 		"one_fm.hiring.rejection_notification.send_due_rejection_emails",
 		"one_fm.operations.store_reviewer.fill_store_reviewer_shifts",
@@ -747,9 +739,6 @@ scheduler_events = {
 			'one_fm.hiring.doctype.transfer_paper.transfer_paper.check_signed_workContract_employee_completed',
 		],
 		# "one_fm.one_fm.grd" doesnt find the module, only "one_fm.grd"
-		"30 12 * * *": [
-            "one_fm.overrides.job_applicant.notify_hr_manager_about_local_transfer"
-		],
 		"00 01 24 * *": [
 			'one_fm.api.tasks.generate_site_allowance',
 			'one_fm.api.tasks.generate_ot_additional_salary',
@@ -767,21 +756,13 @@ scheduler_events = {
         "0 6 * * *": [ # update currency exchange rates daily at 6 am
 			"one_fm.tasks.one_fm.currency_exchange.update_currency_exchange_rates"
 		],
-		"45 12 * * *": [ # mark all attendance for previous day at 12:45 pm today
-			'one_fm.overrides.attendance.mark_all_attendance'
-		],
-        "55 12 * * *": [ # mark attendance for previous day mark_for_active_employees at 12:45 pm today
-			'one_fm.overrides.attendance.schedule_mark_for_active_employees'
-		],
 		"*/15 * * * *": [ # Update Google Sheet. Runs every 15 mins.
 			'one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_daily'
 		],
 		"00 08 * * *": [ # runs at 8:00 am
 			'one_fm.tasks.one_fm.daily.notify_for_employee_docs_expiry'
 		],
-		"0 * * * *":[ # Creates the missing checkin record per shift, runs every hour
-			"one_fm.one_fm.doctype.missing_checkin.missing_checkin.create_missing_checkin_record",
-			"one_fm.api.tasks.notify_approver_about_pending_shift_request",
+		"0 * * * *":[
 			"one_fm.one_fm.doctype.google_sheet_data_export.exporter.update_google_sheet_hourly"
 		],
         "* * * * *": [ # Runs every minute

@@ -334,10 +334,8 @@ class EmployeeSchedule(Document):
 
 @frappe.whitelist()
 def get_operations_posts(doctype, txt, searchfield, start, page_len, filters):
-	shift = filters.get('shift')
-	operations_roles = frappe.db.sql("""
-		SELECT DISTINCT name
-		FROM `tabOperations Post`
-		WHERE site_shift="{shift}"
-	""".format(shift=shift))
-	return operations_roles
+	frappe.has_permission("Employee Schedule", "read", throw=True)
+	shift = cstr(filters.get("shift"))
+	if not shift:
+		return []
+	return frappe.get_all("Operations Post", filters={"site_shift": shift}, fields=["name"], as_list=True)

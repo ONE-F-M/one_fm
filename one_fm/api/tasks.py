@@ -7,7 +7,7 @@ import frappe, erpnext
 from frappe import _
 from frappe.model.workflow import apply_workflow
 from frappe.utils import (
-	now_datetime,nowtime, cstr, getdate, get_datetime, cint, add_to_date, today, add_days, now, get_url_to_form
+	now_datetime,nowtime, cstr, getdate, get_datetime, cint, add_to_date, today, add_days, now
 )
 from one_fm.api.doc_events import get_employee_user_id
 from hrms.payroll.doctype.payroll_entry.payroll_entry import get_end_date
@@ -17,7 +17,6 @@ from one_fm.utils import (
 )
 from one_fm.utils import get_current_shift, cancel_assignment
 from one_fm.processor import sendemail
-from one_fm.operations.doctype.employee_schedule.employee_schedule import worked_shift_sql
 from one_fm.api.api import push_notification_for_checkin, push_notification_rest_api_for_checkin
 from hrms.hr.utils import get_holidays_for_employee
 
@@ -610,6 +609,11 @@ def automatic_checkout():
 
 @frappe.whitelist()
 def issue_penalty(employee, date, penalty_code, shift, issuing_user, penalty_location):
+	"""Check-in notification button: the issuer is the session user, whatever the request says."""
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
+	create_penalty(employee, date, penalty_code, shift, frappe.session.user, penalty_location, ignore_permissions=False)
+
+def create_penalty(employee, date, penalty_code, shift, issuing_user, penalty_location, ignore_permissions=True):
 	from one_fm.legal.doctype.penalty_issuance.penalty_issuance import submit_through_process
 
 	issuing_employee = frappe.get_value("Employee", {"user_id": issuing_user})
@@ -639,7 +643,7 @@ def issue_penalty(employee, date, penalty_code, shift, issuing_user, penalty_loc
 		"exact_notes": penalty
 	})
 	penalty_issuance.issuing_employee = issuing_employee
-	penalty_issuance.flags.ignore_permissions = True
+	penalty_issuance.flags.ignore_permissions = ignore_permissions
 	penalty_issuance.insert()
 	submit_through_process(penalty_issuance)
 	frappe.msgprint(_('A penalty has been issued against {0}'.format(employee_name)))
@@ -929,85 +933,6 @@ def create_shift_assignment(roster, date, time):
 		recipient = frappe.get_value("Email Account", {"name":"Support"}, ["email_id"])
 		msg = frappe.render_template('one_fm/templates/emails/missing_shift_assignment.html', context={"rosters": roster})
 		sendemail(sender=sender, recipients= recipient, content=msg, subject="Shift Assignment Failed")
-
-def validate_shift_assignment(is_scheduled_event=True):
-	"""
-    Args:
-        is_scheduled_event -> Boolean (Default True) If method is triggered from anywhere else than the scheduled event, Pass "False" to avoid email trigger check from "ONEFM General Setting"
-    """
-	date = cstr(getdate())
-	now = datetime.strptime(format(datetime.now() + timedelta(hours=1), "%d-%m-%Y %H:00:00"), "%d-%m-%Y %H:00:00")
-	now_time = now.time()
-	shift_request = frappe.db.sql("""
-			SELECT * from `tabShift Request` SR
-				WHERE '{date}' BETWEEN SR.from_date AND SR.to_date
-				AND SR.workflow_state = 'Approved'
-				AND SR.employee
-					NOT IN (Select employee from `tabShift Assignment` tSA
-					WHERE tSA.employee = SR.employee
-					AND tSA.start_date='{date}')
-				AND SR.shift_type IN(
-					SELECT name from `tabShift Type` st
-					WHERE st.start_time = '{now_time}')
-				AND SR.employee
-					IN (Select employee from `tabEmployee` E
-					WHERE E.name = SR.employee
-					AND E.status = 'Active')""".format(now_time=now_time,date=cstr(date), now=now), as_dict=1)
-
-	# WI-002437: a double shift waiting on the DSOT Approver has no Shift Assignment on
-	# purpose, and a rejected one never will have. Reporting either as a missed assignment
-	# sends Support looking for a problem this system created deliberately.
-	roster = frappe.db.sql("""
-			SELECT * from `tabEmployee Schedule` ES
-				WHERE ES.start_datetime = '{now}'
-				AND ES.employee_availability = "Working"
-				AND {unworked}
-				AND ES.is_replaced = 0
-				AND ES.employee
-					NOT IN (Select employee from `tabShift Assignment` tSA
-					WHERE tSA.employee = ES.employee
-					AND tSA.start_date='{date}')
-				AND ES.employee
-					IN (Select employee from `tabEmployee` E
-					WHERE E.name = ES.employee
-					AND E.status = 'Active')""".format(date=cstr(date), now=now, unworked=worked_shift_sql("ES")), as_dict=1)
-
-	non_shift = frappe.db.sql("""SELECT @roster_type := 'Basic' as roster_type, name as employee, employee_name, department, holiday_list, default_shift as shift_type, checkin_location, shift, site from `tabEmployee` E
-				WHERE E.shift_working = 0
-				AND E.status='Active'
-				AND E.attendance_by_timesheet != 1
-				AND E.default_shift IN(
-					SELECT name from `tabShift Type` st
-					WHERE st.start_time = '{now_time}')
-				AND E.employee
-					NOT IN (Select employee from `tabShift Assignment` tSA
-					WHERE tSA.employee = E.employee
-					AND tSA.start_date='{date}')
-				AND NOT EXISTS(SELECT * from `tabHoliday` h
-					WHERE
-						h.parent = E.holiday_list
-					AND h.holiday_date = '{date}')""".format(now_time=now_time, date=cstr(date)), as_dict=1)
-
-	if non_shift:
-		roster.extend(non_shift)
-
-	if shift_request:
-		roster_emp = shift_request
-		employee_list = [i.employee for i in shift_request]
-		for r in roster:
-			if r.employee not in employee_list:
-				roster_emp.append(r)
-
-	if len(roster)>0:
-		missing_shift_assignment_support_email(roster, is_scheduled_event)
-
-def missing_shift_assignment_support_email(roster, is_scheduler_email=False):
-	sender = frappe.get_value("Email Account", filters = {"default_outgoing": 1}, fieldname = "email_id") or None
-	recipient = frappe.get_value("Email Account", {"name":"Support"}, ["email_id"])
-	if not recipient:
-		return
-	msg = frappe.render_template('one_fm/templates/emails/missing_shift_assignment.html', context={"rosters": roster})
-	sendemail(sender=sender, recipients= recipient, content=msg, subject="Missed Shift Assignments List", is_scheduler_email=is_scheduler_email)
 
 def create_overtime_shift_assignment(schedule, date):
 		try:
@@ -1740,34 +1665,3 @@ def get_current_schedules(employee, log_type=None):
 		return True
 	else:
 		return False
-
-
-def notify_approver_about_pending_shift_request(is_scheduled_event=True):
-	"""
-	Args:
-		is_scheduled_event -> Boolean (Default True) If method is triggered from anywhere else than the scheduled event, Pass "False" to avoid email trigger check from "ONEFM General Setting"
-	"""
-	date_time = datetime.strptime(now(), '%Y-%m-%d %H:%M:%S.%f')
-	one_hour = date_time + timedelta(minutes=60)
-
-	pending_shift_request = frappe.db.sql("""
-										SELECT sr.name, employee_name, sr.custom_reports_to_user, sr.custom_project_manager_user 
-										FROM `tabShift Request` sr 
-										LEFT JOIN `tabOperations Shift` os ON sr.operations_shift = os.name
-										WHERE sr.workflow_state = 'Pending Approval' 
-										AND sr.from_date = %s
-										AND os.start_time BETWEEN %s AND %s
-										""", (date_time.date(), date_time.time(), one_hour.time()), as_dict=1)
-	if pending_shift_request:
-		data_dict = dict()
-		for obj in pending_shift_request:
-			user_key = obj.get("custom_reports_to_user") or obj.get("custom_project_manager_user")
-			if user_key:
-				data_dict.setdefault(user_key, []).append({
-					obj.get("employee_name"): get_url_to_form("Shift Request", obj.get("name"))
-				})
-
-		for key, value in data_dict.items():
-			title = "Pending Shift Request for upcoming shift"
-			msg = frappe.render_template('one_fm/templates/emails/notify_shift_request_approver.html', context={"data": value})
-			sendemail(recipients=key, subject=title, content=msg, is_scheduler_email=is_scheduled_event)

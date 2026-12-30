@@ -124,26 +124,6 @@ def create_transit_log_from_rfm(rfm_name: str) -> str:
 # Backtracking Utilities (Story 3 & 4)
 # ---------------------------------------------------------------------------
 
-def update_transit_log_from_stock_entry(doc, method):
-	"""Hook: on_submit of Stock Entry.
-
-	For Stock Entries of type 'Sample Stock Receipt', finds Transit Logs
-	linked to the parent Request for Material and marks them as 'Completed'
-	when all items have been fully received.
-	"""
-	if doc.stock_entry_type != "Sample Stock Receipt":
-		return
-
-	rfm_name = doc.one_fm_request_for_material
-	if not rfm_name:
-		return
-
-	_check_and_complete_transit_log(
-		reference_doctype="Request for Material",
-		reference_name=rfm_name
-	)
-
-
 def _check_and_complete_transit_log(reference_doctype: str, reference_name: str):
 	"""Core backtracking logic: compare received quantities against Transit
 	Log item quantities and set status to 'Completed' if all items are

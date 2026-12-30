@@ -253,9 +253,7 @@ def process_shift_assignment(doc, event=None):
                 if shift_worker == 1:
                     # check for existing schedule
                     schedule_date_range = [str(i.date()) for i in pd.date_range(start=doc.from_date, end=doc.to_date)]
-                    existing_schedules = frappe.db.sql(f""" SELECT name, date FROM `tabEmployee Schedule`
-                        WHERE employee="{doc.employee}" AND roster_type="{doc.roster_type}"
-                        AND date BETWEEN '{doc.from_date}' AND '{doc.to_date}' """, as_dict=1)
+                    existing_schedules = get_schedules_in_request(doc, {"roster_type": doc.roster_type})
                     if existing_schedules:
                         replace_employee_schedule(doc, existing_schedules, schedule_date_range)
 
@@ -348,9 +346,7 @@ def process_shift_assignment(doc, event=None):
                     # check for existing schedule
                     schedule_date_range = [str(i.date()) for i in pd.date_range(start=doc.from_date, end=doc.to_date)]
                     found_schedules_date = []
-                    existing_schedules = frappe.db.sql(f""" SELECT name, date FROM `tabEmployee Schedule`
-                        WHERE employee="{doc.employee}" AND roster_type="{doc.roster_type}"
-                        AND date BETWEEN '{doc.from_date}' AND '{doc.to_date}' """, as_dict=1)
+                    existing_schedules = get_schedules_in_request(doc, {"roster_type": doc.roster_type})
                     if existing_schedules:
                         # update existing schedule
                         for es in existing_schedules:
@@ -413,7 +409,7 @@ def validate_day_of_ot(shift_request):
         approval of a shift request"""
     role_abbr = frappe.db.get_value("Operations Role",shift_request.operations_role,'post_abbrv')
     total_shift_request_duration = frappe.utils.date_diff(shift_request.to_date,shift_request.from_date)+1
-    existing_schedule = frappe.db.sql(f"""SELECT name,date from `tabEmployee Schedule` where employee = '{shift_request.employee}' and date between '{shift_request.from_date}' and '{shift_request.to_date}' and employee_availability = 'Day Off'  """,as_dict=1)
+    existing_schedule = get_schedules_in_request(shift_request, {"employee_availability": "Day Off"})
     if existing_schedule:
         if int(total_shift_request_duration)!=int(len(existing_schedule)):
             existing_dates = [frappe.utils.get_date_str(i.date)  for i in existing_schedule]
@@ -424,9 +420,7 @@ def validate_day_of_ot(shift_request):
         else:
             schedule_date_range = [str(i.date()) for i in pd.date_range(start=shift_request.from_date, end=shift_request.to_date)]
             found_schedules_date = []
-            existing_schedules = frappe.db.sql(f""" SELECT name, date FROM `tabEmployee Schedule`
-                WHERE employee="{shift_request.employee}" AND roster_type="{shift_request.roster_type}"
-                AND date BETWEEN '{shift_request.from_date}' AND '{shift_request.to_date}' """, as_dict=1)
+            existing_schedules = get_schedules_in_request(shift_request, {"roster_type": shift_request.roster_type})
             if existing_schedules:
                 # update existing schedule
                 for es in existing_schedules:
@@ -658,9 +652,9 @@ def assign_day_off(shift_request):
                                        ['name', "start_date"])
     if shift_assignment:
         for s in shift_assignment:
-            frappe.db.sql(f"""DELETE from `tabEmployee Checkin` WHERE employee='{shift_request.employee}' AND shift_assignment='{s.name}' AND roster_type='Basic'""")
+            frappe.db.delete("Employee Checkin", {"employee": shift_request.employee, "shift_assignment": s.name, "roster_type": "Basic"})
             if s.start_date >= getdate():
-                frappe.db.sql(f"""DELETE from `tabShift Assignment` WHERE name='{s.name}'""")
+                frappe.db.delete("Shift Assignment", {"name": s.name})
 
     # Fetch employee's project allocation
     employee_project = frappe.db.get_value("Employee", shift_request.employee, "project")
@@ -942,6 +936,7 @@ def update_request(shift_request, from_date, to_date):
     if from_date > to_date:
         frappe.throw('To Date cannot be before From Date.')
     shift_request_obj = frappe.get_doc('Shift Request', shift_request)
+    shift_request_obj.check_permission("write")
     shift_request_obj.db_set("from_date", from_date)
     shift_request_obj.db_set("to_date", to_date)
     shift_request_obj.db_set("update_request", True)
@@ -984,90 +979,51 @@ def fetch_employee_details(employee):
 
 @frappe.whitelist()
 def get_employees(doctype, txt, searchfield, start, page_len, filters):
-    """
-    Return the full list of employees if current user has a HR role or Included in the Employee Master Table.
-    else, it returns the full list of employees assigned to the Operations shifts,sites or projects where this user is set
+    """Return active employees for the Shift Request form: all of them for HR, otherwise the user and the staff they manage."""
+    frappe.has_permission("Shift Request", "create", throw=True)
+    Employee = frappe.qb.DocType("Employee")
+    query = (
+        frappe.qb.from_(Employee)
+        .select(Employee.name, Employee.employee_name, Employee.employee_id)
+        .where(Employee.status == "Active")
+    )
+    if txt:
+        query = query.where(
+            Employee.name.like(f"%{txt}%")
+            | Employee.employee_name.like(f"%{txt}%")
+            | Employee.employee_id.like(f"%{txt}%")
+        )
 
-    """
+    employee_master_roles = frappe.get_all(
+        "ONEFM Document Access Roles Detail",
+        {"parent": "ONEFM General Setting", "parentfield": "employee_master_role"},
+        pluck="role",
+    ) or ["HR Manager", "HR User"]
+    if set(employee_master_roles).isdisjoint(frappe.get_roles()):
+        employee = _get_employee_from_user(frappe.session.user)
+        if not employee:
+            return ()
+        managed = (Employee.name == employee) | (Employee.reports_to == employee)
+        for doctype_name, field in (("Operations Shift", Employee.shift), ("Operations Site", Employee.site), ("Project", Employee.project)):
+            names = get_manager(doctype_name, employee)
+            if names:
+                managed |= field.isin(names)
+        query = query.where(managed)
 
-    is_master = False
-    default_user_roles = None
-    employee_master_roles = frappe.get_all("ONEFM Document Access Roles Detail",
-                                           {'parent': "ONEFM General Setting", 'parentfield': "employee_master_role"},
-                                           ['role'])
-    user_roles = frappe.get_roles(frappe.session.user) or []
-    default_user_roles = [i.role for i in employee_master_roles] if employee_master_roles else ['HR Manager', "HR User"]
-    #if user has any default hr role
-    if [role for role in user_roles if role in default_user_roles]:
-        is_master = True
-    if is_master:
-        #If the user has not typed anything on the employee field
-        if not txt:
-            employees = frappe.db.sql(
-                "Select name,employee_name,employee_id from `tabEmployee` where status = 'Active' ")
-            return employees
-        else:
-            #If the user has  typed anything on the employee field
-            employees = frappe.db.sql(
-                f"Select name,employee_name,employee_id from `tabEmployee` where status = 'Active' and name like '%{txt}%' or employee_name like '%{txt}%' or employee_id like '%{txt}%'   ")
-            return employees
-
-    else:
-        allowed_employees = []
-        user = frappe.session.user
-        if user != "Administrator":
-            employee_id = _get_employee_from_user(user)
-            if employee_id:
-                employee_base_query = f"""
-                        SELECT name,employee_name,employee_id from `tabEmployee` where status = "Active"
-                """
-                cond_str = ""
-                query = None
-                allowed_employees.append(employee_id)
-                #get all reports to
-                reports_to = frappe.get_all("Employee", {'reports_to': employee_id, 'status': "Active"}, 'name')
-                if reports_to:
-                    allowed_employees += [i.name for i in reports_to]
-                #get all employees in  project,shift and site
-                if allowed_employees:
-                    cond_str = f" and name in  {tuple(allowed_employees)}" if len(
-                        allowed_employees) > 1 else f" and name = '{allowed_employees[0]}'"
-                    if txt:
-                        cond_str += f" and (name like '%{txt}%' or employee_name like '%{txt}%' or employee_id like '%{txt}%')  "
-                    query = employee_base_query + cond_str
-                shifts = get_manager('Operations Shift', employee_id)
-                if shifts:
-                    cond_str = f" and shift in {tuple(shifts)}" if len(shifts) > 1 else f" and shift = '{shifts[0]}'"
-                    if txt:
-                        cond_str += f" and (name like '%{txt}%' or employee_name like '%{txt}%' or employee_id like '%{txt}%')  "
-                    query += f""" UNION SELECT name,employee_name,employee_id from `tabEmployee` where status = "Active"  {cond_str} """
-                sites = get_manager('Operations Site', employee_id)
-                if sites:
-                    cond_str = f" and site in {tuple(sites)}" if len(sites) > 1 else f" and site = '{sites[0]}'"
-                    if txt:
-                        cond_str += f" and (name like '%{txt}%' or employee_name like '%{txt}%' or employee_id like '%{txt}%')  "
-                    query += f""" UNION SELECT name,employee_name,employee_id from `tabEmployee` where status = "Active"  {cond_str} """
-                project = get_manager('Project', employee_id)
-                if project:
-                    cond_str = f" and project in {tuple(project)}" if len(
-                        project) > 1 else f" and project = '{project[0]}'"
-                    if txt:
-                        cond_str += f" and (name like '%{txt}%' or employee_name like '%{txt}%' or employee_id like '%{txt}%')  "
-                    query += f""" UNION SELECT name,employee_name,employee_id from `tabEmployee` where status = "Active"  {cond_str} """
-                #Check if employee is set in operations shift, operations site or project
-
-                return frappe.db.sql(query)
+    return query.run()
 
 
-            else:
-                return ()
-        else:
-            if not txt:
-                return frappe.db.sql(
-                    "Select name,employee_name,employee_id from `tabEmployee` where status = 'Active' ")
-            else:
-                return frappe.db.sql("Select name,employee_name,employee_id from `tabEmployee` where status = 'Active' and name \
-                    like '%{txt}%' or employee_name like '%{txt}%' \or employee_id like '%{txt}%'  ")
+def get_schedules_in_request(shift_request, filters):
+    """Return the employee's schedules on the dates of a Shift Request."""
+    return frappe.get_all(
+        "Employee Schedule",
+        filters={
+            "employee": shift_request.employee,
+            "date": ["between", [shift_request.from_date, shift_request.to_date]],
+            **filters,
+        },
+        fields=["name", "date"],
+    )
 
 
 def check_for_roster(doc):
@@ -1122,13 +1078,11 @@ def check_for_roster(doc):
 
 @frappe.whitelist()
 def get_operations_role(doctype, txt, searchfield, start, page_len, filters):
-    shift = filters.get('operations_shift')
-    operations_roles = frappe.db.sql("""
-        SELECT DISTINCT name
-        FROM `tabOperations Role`
-        WHERE shift="{shift}"
-    """.format(shift=shift))
-    return operations_roles
+    frappe.has_permission("Shift Request", "create", throw=True)
+    shift = cstr(filters.get("operations_shift"))
+    if not shift:
+        return []
+    return frappe.get_all("Operations Role", filters={"shift": shift}, fields=["name"], as_list=True)
 
 
 def has_overlap(shift1, shift2):

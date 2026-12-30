@@ -37,9 +37,7 @@ class OperationsSite(Document):
 	def validate_project_status(self):
 		# validate active employees
 		if self.status=='Inactive':
-			active_emp_sites = frappe.db.sql(f"""
-				SELECT name, employee_name FROM tabEmployee WHERE site="{self.name}" AND status='Active'
-			""", as_dict=1)
+			active_emp_sites = frappe.get_all("Employee", filters={"site": self.name, "status": "Active"}, fields=["name", "employee_name"])
 			# confirm active employees for site and related shifts
 			if active_emp_sites:
 				msg = "The site `{0}` is linked with {1} employee(s):<br/>".format(self.name, len(active_emp_sites))
@@ -60,26 +58,14 @@ class OperationsSite(Document):
 	def update_shift_post_role_status(self):
 		# check if employee in any of the existing site, shift, role, post
 		if frappe.db.exists("Operations Shift", {'site':self.name}):
-			frappe.db.sql(f"""
-				UPDATE `tabOperations Shift` set status="{self.status}"
-				WHERE site="{self.name}";
-			""")
+			frappe.db.set_value("Operations Shift", {"site": self.name}, "status", self.status, update_modified=False)
 		if frappe.db.exists("Operations Post", {'site':self.name}):
-			frappe.db.sql(f"""
-				UPDATE `tabOperations Post` set status="{self.status}"
-				WHERE site="{self.name}";
-			""")
-			operations_post = frappe.db.sql(f"""
-				SELECT name, status FROM `tabOperations Post` 
-				WHERE site="{self.name}";
-			""", as_dict=1)
+			frappe.db.set_value("Operations Post", {"site": self.name}, "status", self.status, update_modified=False)
+			operations_post = frappe.get_all("Operations Post", filters={"site": self.name}, fields=["name", "status"])
 			frappe.enqueue(self.trigger_operations_post_update, queue="long", operations_post=operations_post)
 
 		if frappe.db.exists("Operations Role", {'site':self.name}):
-			frappe.db.sql(f"""
-				UPDATE `tabOperations Role` set status="{self.status}"
-				WHERE site="{self.name}";
-			""")
+			frappe.db.set_value("Operations Role", {"site": self.name}, "status", self.status, update_modified=False)
 
 	def trigger_operations_post_update(self, operations_post):
 		"""
@@ -236,24 +222,19 @@ class OperationsSite(Document):
 		create_notification_log(_(subject), _(message), recipients, self)
 
 	def update_log(self, diff, message, line_manager):
-		frappe.db.sql("""
-			INSERT INTO
-				`tabOperations Changes`
-			(idx, parent, parentfield, parenttype, name, diff, review_status, modified_by_user, modified_on, assigned_to, message)
-			VALUES ({idx}, "{parent}","{parentfield}","{parenttype}","{name}",'{diff}',"{status}","{modified_by}","{modified}","{assigned_to}","{message}")
-		""".format(
-			idx=(len(self.changes_log or [])+1),
-			parent=self.name,
-			parentfield="changes_log",
-			parenttype=self.doctype,
-			name=frappe.generate_hash(length=10),
-			diff=diff,
-			message=message,
-			status="Pending",
-			modified_by=self.modified_by,
-			modified=self.modified,
-			assigned_to=line_manager))
-
+		frappe.get_doc({
+			"doctype": "Operations Changes",
+			"idx": len(self.changes_log or []) + 1,
+			"parent": self.name,
+			"parentfield": "changes_log",
+			"parenttype": self.doctype,
+			"diff": diff,
+			"review_status": "Pending",
+			"modified_by_user": self.modified_by,
+			"modified_on": self.modified,
+			"assigned_to": line_manager,
+			"message": message,
+		}).db_insert()
 
 	def get_recipients(self):
 		"""
@@ -282,39 +263,24 @@ def create_notification_log(subject, message, for_users, reference_doc):
 		frappe.publish_realtime(event='eval_js', message="frappe.show_alert({message: '"+message+"', indicator: 'blue'})", user=user)
 
 
-@frappe.whitelist()
-def changes_action(action, parent, ids):
-	ids = [id for id in ids.rstrip(",").split(",")]
-	ids = ', '.join(['"{}"'.format(value) for value in ids])
-	if action == "Approved":
-		cleanup_logs(parent, ids)
-	elif action == "Rejected":
-		log = frappe.db.sql("""
-			select diff from `tabOperations Changes` where name in ({ids})
-		""".format(ids=ids), as_dict=1)
-		for change in log:
-			change = json.loads(frappe._dict(change).diff)
-			revert_changes(change, "Operations Site", parent)
-		cleanup_logs(parent, ids)
+@frappe.whitelist(methods=["POST"])
+def changes_action(action: str, parent: str, ids: str):
+	"""Approve the listed site changes, or put the old values back and drop them."""
+	site = frappe.get_doc("Operations Site", parent)
+	site.check_permission("write")
+	filters = {"parenttype": "Operations Site", "parent": parent, "name": ["in", ids.rstrip(",").split(",")]}
+	if action == "Rejected":
+		for diff in frappe.get_all("Operations Changes", filters=filters, pluck="diff"):
+			revert_changes(site, json.loads(diff))
+	if action in ("Approved", "Rejected"):
+		frappe.db.delete("Operations Changes", filters)
 	return True
 
-def revert_changes(change, doctype, docname):
-	cond = ', '.join(['{fieldname}="{old_value}"'.format(fieldname=field[0], old_value=field[1]) for field in change])
-	
 
-	if cond:
-		frappe.db.sql("""
-			UPDATE `tab{doctype}` SET {cond} WHERE name="{docname}"
-		""".format(doctype=doctype, cond=cond, docname=docname))
-		frappe.db.commit()
-	return True
-
-def cleanup_logs(parent, ids):
-	if parent and ids:
-		frappe.db.sql("""
-			delete from `tabOperations Changes` where parenttype="Operations Site" and parent="{parent}" and name in ({ids})
-		""".format(parent=parent,ids=ids))
-		frappe.db.commit()
+def revert_changes(site, change):
+	old_values = {field[0]: field[1] for field in change if field[0] in site.meta.get_valid_columns()}
+	if old_values:
+		frappe.db.set_value("Operations Site", site.name, old_values)
 
 
 @frappe.whitelist()
