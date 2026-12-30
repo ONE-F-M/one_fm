@@ -50,14 +50,14 @@ def get_own_employee(employee_id=None):
 
 
 def own_employee_api_enforced():
-	"""True when site config enforce_own_employee_api is set; until then mismatches are only logged."""
-	return bool(cint(frappe.conf.get("enforce_own_employee_api")))
+	"""True unless site config enforce_own_employee_api is 0, which only logs mismatches."""
+	return bool(cint(frappe.conf.get("enforce_own_employee_api", 1)))
 
 
 def log_access_mismatch(reason, target=None):
 	"""Log a request the own-employee rules would refuse, once a day per endpoint, caller and target.
 
-	Returns True when the request may go ahead, which is always while enforce_own_employee_api is off.
+	Returns True when the request may go ahead, which is only while enforce_own_employee_api is 0.
 	"""
 	endpoint = frappe.form_dict.get("cmd") or (frappe.request.path if getattr(frappe.local, "request", None) else "")
 	key = f"own_employee_check:{endpoint}:{frappe.session.user}:{target}"
@@ -78,8 +78,11 @@ def log_access_mismatch(reason, target=None):
 
 
 def check_own_employee(employee_id=None):
-	"""True when employee_id is the caller's, or when it is not and enforcement is off (the mismatch is logged)."""
+	"""True unless employee_id belongs to another employee; with enforcement off the mismatch is only logged."""
 	if get_own_employee(employee_id):
+		return True
+	# The app can still send the ID an employee had before a residency change, which then belongs to nobody
+	if employee_id and not frappe.db.exists("Employee", {"employee_id": employee_id}) and not frappe.db.exists("Employee", employee_id):
 		return True
 	return log_access_mismatch("employee_id is not the logged-in user's employee", employee_id)
 
@@ -250,15 +253,18 @@ def enrollment_status(employee_id: str = None) -> dict:
 
 UPDATE_EMPLOYEE_ROLES = ("Operations Manager", "Projects Manager", "Site Supervisor", "Shift Manager",
 	"Shift Supervisor", "HR User", "HR Manager", "System Manager")
-UPDATE_EMPLOYEE_FIELDS = ("cell_number", "enrolled")
+# cell_number also becomes the number that receives the login code
+UPDATE_EMPLOYEE_FIELD_ROLES = {
+	"cell_number": ("HR User", "HR Manager", "System Manager"),
+	"enrolled": UPDATE_EMPLOYEE_ROLES,
+}
 
 
-@frappe.whitelist()
-def update_employee(employee_id, field, value):
-    """Change another employee's cell_number or reset enrolled, for supervisors and HR (roster and Employee Management pages)."""
-    if set(UPDATE_EMPLOYEE_ROLES).isdisjoint(frappe.get_roles()) or field not in UPDATE_EMPLOYEE_FIELDS:
-        if not log_access_mismatch(f"update_employee of {field} without a supervisor role or outside {UPDATE_EMPLOYEE_FIELDS}", employee_id):
-            frappe.throw(_("You are not allowed to change {0} here.").format(field), frappe.PermissionError)
+@frappe.whitelist(methods=["POST"])
+def update_employee(employee_id: str, field: str, value: str | int):
+    """Change an employee's cell_number (HR only) or reset enrolled (supervisors and HR)."""
+    if set(UPDATE_EMPLOYEE_FIELD_ROLES.get(field, ())).isdisjoint(frappe.get_roles()):
+        frappe.throw(_("You are not allowed to change {0} here.").format(field), frappe.PermissionError)
     try:
         get_employee = get_employee_by_id(employee_id)
         if get_employee.status:

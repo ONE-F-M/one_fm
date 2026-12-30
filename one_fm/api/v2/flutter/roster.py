@@ -19,6 +19,7 @@ from calendar import day_name
 
 @frappe.whitelist()
 def assign_staff(employees, shift, request_employee_assignment=None):
+    roster_page.check_roster_editor()
     if not employees:
         response("Bad Request", 400, None, 'Please select employees first')
 
@@ -56,50 +57,6 @@ def assign_staff(employees, shift, request_employee_assignment=None):
             frappe.log_error(message=str(e), title='Error while assigning staff')
             response("Internal Server Error", 500, None,str(e))
 
-
-def update_employee_record(employee:dict):
-    """summary
-     Update the cell number and enrolled details for employee
-    Args:
-        employee (_type_): dict
-    """
-    if frappe.db.exists("Employee",employee.get('employee')):
-        if employee.get('enrolled') in [0,1]:
-            frappe.db.set_value("Employee",employee.get('employee'),'enrolled',employee.get('enrolled') or 0)
-        if employee.get('cell_number'):
-            frappe.db.set_value("Employee",employee.get('employee'),'cell_number',employee.get('cell_number'))
-            if frappe.db.get_value("Employee",employee.get('employee'),'user_id'):
-                user_id = frappe.db.get_value("Employee",employee.get('employee'),'user_id')
-                frappe.db.set_value("User",user_id,'mobile_no',employee.get('cell_number'))
-                frappe.db.set_value("User",user_id,'phone',employee.get('cell_number'))
-        frappe.db.commit()
-    else:
-        response("Resource not found",'404',None,"Employee {}  not found".format(employee.get('employee')))
-
-@frappe.whitelist()
-def change_employee_detail(employees:str,field:str=None,value=None)-> bool:
-    """ summary
-        Update the Employee and User record of a employee
-    Args:
-        employee (str): Employee ID or Name
-        field (str): Field to be changed
-        value (str): new value of field
-    Returns:
-        bool: Returns true if the data was changed successfully.
-    """
-    
-    accepted_fields = ['enrolled','cell_number']
-    if not isinstance(employees, str):
-        response("Bad Request", 400, None, "Employee value must of type str.")
-    
-    try:
-        employee_json = json.loads(employees)
-        if employee_json:
-            list(map(update_employee_record,employee_json.get('employees')))
-            response('Success',200,{'Data Updated Successfully'})
-            
-    except Exception as e:
-        response("error", 500, False, str(e))
 
 def get_staff(assigned=1, employee_id=None, employee_name=None, company=None, project=None, site=None, shift=None, department=None, designation=None):
     date = cstr(add_to_date(nowdate(), days=1))
