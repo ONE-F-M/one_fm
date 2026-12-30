@@ -10,7 +10,7 @@
  "idx": 0,
  "is_standard": "Yes",
  "letter_head": "ONEFM",
- "modified": "2023-06-04 00:32:23.619310",
+ "modified": "2026-12-27 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "One Fm",
  "name": "Attendance Status per Supervisor",
@@ -28,9 +28,6 @@
   },
   {
    "role": "HR Manager"
-  },
-  {
-   "role": "Employee"
   },
   {
    "role": "Payroll Operator"

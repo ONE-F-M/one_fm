@@ -90,20 +90,6 @@ def get_employee_custom_fields():
 				"insert_after": "bank_name",
 			},
 			{
-				"fieldname": "custom_employee_image",
-				"fieldtype": "Image",
-				# was pam_type, which this story removes
-				"insert_after": "work_permit",
-				"label": "Employee Image",
-				"options": "custom_employee_photo",
-			},
-			{
-				"fieldname": "custom_employee_photo",
-				"fieldtype": "Attach Image",
-				"insert_after": "under_company_residency",
-				"label": "Employee Photo",
-			},
-			{
 				"fieldname": "auto_attendance",
 				"fieldtype": "Check",
 				"insert_after": "attendance_by_timesheet",
@@ -302,7 +288,8 @@ def get_employee_custom_fields():
 			{
 				"fieldname": "column_break_120",
 				"fieldtype": "Column Break",
-				"insert_after": "bank_account",
+				# was bank_account, which WI-006051 removes
+				"insert_after": "job_offer_salary_structure",
 			},
 			{
 				"depends_on": "eval:doc.shift_working==0 && doc.employment_type!=\"Contract\"",
@@ -424,26 +411,10 @@ def get_employee_custom_fields():
 				"is_system_generated": 1,
 			},
 			{
-				"fieldname": "bank_account",
-				"fieldtype": "Link",
-				"insert_after": "job_offer_salary_structure",
-				"is_system_generated": 1,
-				"label": "Bank Account",
-				"options": "Bank Account",
-			},
-			{
 				"fieldname": "column_break_77",
 				"fieldtype": "Column Break",
 				"insert_after": "subscription_end_date",
 				"is_system_generated": 1,
-			},
-			{
-				"fieldname": "employee_signature",
-				"fieldtype": "Signature",
-				"insert_after": "health_details",
-				"is_system_generated": 1,
-				"label": "Employee Signature",
-				"read_only": 1,
 			},
 			{
 				"fieldname": "leave_policy",
@@ -466,7 +437,8 @@ def get_employee_custom_fields():
 				"collapsible": 1,
 				"fieldname": "children_details_section",
 				"fieldtype": "Section Break",
-				"insert_after": "employee_signature",
+				# was employee_signature, which WI-006051 removes
+				"insert_after": "health_details",
 				"is_system_generated": 1,
 				"label": "Children Details Section",
 			},
@@ -573,7 +545,8 @@ def get_employee_custom_fields():
 				"depends_on": "",
 				"fieldname": "work_permit_salary",
 				"fieldtype": "Currency",
-				"insert_after": "custom_employee_image",
+				# was custom_employee_image, which WI-006051 removes
+				"insert_after": "work_permit",
 				"is_system_generated": 1,
 				"label": "Work Permit Salary",
 			},
@@ -729,15 +702,6 @@ def get_employee_custom_fields():
 				"read_only": 1,
 			},
 			{
-				"default": "0.0",
-				"fieldname": "annual_leave_balance",
-				"fieldtype": "Float",
-				"insert_after": "attendance_device_id",
-				"is_system_generated": 1,
-				"label": "Annual Leave Balance",
-				"reqd": 1,
-			},
-			{
 				"depends_on": "",
 				"fieldname": "one_fm_last_name_in_arabic",
 				"fieldtype": "Data",
@@ -790,13 +754,6 @@ def get_employee_custom_fields():
 				"is_system_generated": 1,
 				"label": "",
 				"options": "Employee Document",
-			},
-			{
-				"fieldname": "one_fm_duration_of_work_permit",
-				"fieldtype": "Float",
-				"insert_after": "one_fm_date_of_entry_in_kuwait",
-				"is_system_generated": 1,
-				"label": "Duration of Work Permit (in Years)",
 			},
 			{
 				"fieldname": "one_fm_date_of_entry_in_kuwait",
@@ -953,24 +910,6 @@ def get_employee_custom_fields():
 				"read_only": 1,
 			},
 			{
-				"fieldname": "signature",
-				"fieldtype": "Attach Image",
-				"hidden": 1,
-				"insert_after": "image",
-				"is_system_generated": 1,
-				"label": "Signature",
-			},
-			{
-				"allow_on_submit": 1,
-				"fieldname": "workflow_state",
-				"fieldtype": "Link",
-				"hidden": 1,
-				"is_system_generated": 1,
-				"label": "Workflow State",
-				"no_copy": 1,
-				"options": "Workflow State",
-			},
-			{
 				"fetch_from": "department.department_code",
 				"fieldname": "department_code",
 				"fieldtype": "Read Only",
@@ -982,7 +921,8 @@ def get_employee_custom_fields():
 				"default": "",
 				"fieldname": "went_to_hajj",
 				"fieldtype": "Check",
-				"insert_after": "annual_leave_balance",
+				# was annual_leave_balance, which WI-006051 removes
+				"insert_after": "attendance_device_id",
 				"is_system_generated": 1,
 				"label": "Went to Hajj",
 			},

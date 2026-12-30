@@ -1,0 +1,89 @@
+{
+ "actions": [],
+ "autoname": "format:DSOT-UTIL-{YYYY}-{MM}-{#####}",
+ "creation": "2026-12-23 17:08:12.970165",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "date",
+  "generated_at",
+  "dsot_approved",
+  "dsot_active_posts",
+  "dsot_utilization"
+ ],
+ "fields": [
+  {
+   "fieldname": "date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "generated_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Generated At",
+   "reqd": 1
+  },
+  {
+   "fieldname": "dsot_approved",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Approved DSOT Count",
+   "reqd": 1
+  },
+  {
+   "fieldname": "dsot_active_posts",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Active DSOT Posts",
+   "reqd": 1
+  },
+  {
+   "description": "Unsimplified fraction, e.g. 12/40",
+   "fieldname": "dsot_utilization",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "DSOT Utilization",
+   "reqd": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-23 22:18:07.895851",
+ "modified_by": "h.imran@one-fm.com",
+ "module": "Operations",
+ "name": "DSOT Utilization Log",
+ "naming_rule": "Expression (old style)",
+ "owner": "docu_agent@agents.processa",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Operations Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Operations Supervisor",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_order": "DESC",
+ "states": []
+}

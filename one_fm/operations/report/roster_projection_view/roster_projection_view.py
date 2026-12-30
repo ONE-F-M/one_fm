@@ -23,30 +23,7 @@ def get_data(filters):
 	for i in shift_types_list:
 		shift_types_dict[i.name] = i.duration
 	# Get active contracts in the given month of the given year
-	contracts_detail = frappe.db.sql(
-		"""
-			SELECT
-				con.client, con.project, con_item.item_code, con_item.count, con_item.rate, con_item.rate_type, con_item.off_type,
-				con_item.days_off_category, con_item.no_of_days_off, con_item.count*con_item.rate as total_rate
-			FROM
-				`tabContracts` con
-			LEFT JOIN
-				`tabContract Item` con_item
-				ON
-					con_item.parent = con.name
-			WHERE
-				con.workflow_state = 'Active' and (
-					(%(start_date)s between con.start_date and con.end_date)
-					or (%(end_date)s between con.start_date and con.end_date)
-					or (con.start_date between %(start_date)s and %(end_date)s)
-					or (con.end_date between %(start_date)s and %(end_date)s)
-				)
-		""",{
-			"start_date": month_start,
-			"end_date": month_end
-		},
-		as_dict=True,
-	)
+	contracts_detail = get_active_contracts(month_start, month_end)
 	for row in contracts_detail:
 		if row.rate_type=='Monthly':
 			row.days_off_cat = row.days_off_category
@@ -75,10 +52,7 @@ def get_data(filters):
 					# month_end = add_days(month_start, 27)# for weekly rate, start day to 28th day from start date
 
 
-			roles = [i.name for i in frappe.db.sql(f"""
-				SELECT name FROM `tabOperations Role`
-				WHERE sale_item="{row.item_code}" AND project="{row.project}"
-			""", as_dict=1)]
+			roles = get_sale_item_roles(row.item_code, row.project)
 			if roles:
 				# Find post schedule from month/week start to month/week end
 				post_schedule = frappe.db.count("Post Schedule", filters={
@@ -162,39 +136,36 @@ def get_data(filters):
 	results = contracts_detail
 	return results
 
-def get_live_schedule_query(contracts, filters, start_date):
-	schedule_query = f"""
-		SELECT con.client, con.project, con_item.item_code, con_item.count, con_item.rate,
-		con_item.count*con_item.rate as total_rate, COUNT(es.name) as projection
-		FROM `tabContracts` con
-		LEFT JOIN `tabContract Item` con_item ON con_item.parent=con.name
-		LEFT JOIN `tabEmployee Schedule` es ON es.project=con.project
-		LEFT JOIN `tabOperations Role` pt ON pt.name=es.operations_role
-		WHERE con.name = \"{contracts.name}\"
-		AND es.employee_availability='Working'
-		AND con_item.item_code=pt.sale_item
-		AND es.date BETWEEN "{start_date}" AND "{filters.year}-{filters.month}-31"
-		GROUP BY con.project
-	"""
-	data = frappe.db.sql(schedule_query, as_dict=1)
-	return data
 
-def get_live_attendance_query(contracts, filters, to_date):
-	attendance_query = f"""
-		SELECT con.client, con.project, con_item.item_code, con_item.count, con_item.rate,
-		con_item.count*con_item.rate as total_rate, COUNT(at.name) as attendance
-		FROM `tabContracts` con
-		LEFT JOIN `tabContract Item` con_item ON con_item.parent=con.name
-		LEFT JOIN `tabAttendance` at ON at.project=con.project
-		LEFT JOIN `tabOperations Role` pt ON pt.name=at.operations_role
-		WHERE con.name = \"{contracts.name}\"
-		AND at.status !='Absent'
-		AND con_item.item_code=pt.sale_item
-		AND at.attendance_date BETWEEN "{filters.year}-{filters.month}-01" AND "{to_date}"
-		GROUP BY con.project
-	"""
-	data = frappe.db.sql(attendance_query, as_dict=1)
-	return data
+
+def get_active_contracts(month_start, month_end):
+	con = frappe.qb.DocType("Contracts")
+	con_item = frappe.qb.DocType("Contract Item")
+	overlaps = (
+		((con.start_date <= month_start) & (con.end_date >= month_start))
+		| ((con.start_date <= month_end) & (con.end_date >= month_end))
+		| con.start_date[month_start:month_end]
+		| con.end_date[month_start:month_end]
+	)
+	return (
+		frappe.qb.from_(con)
+		.left_join(con_item).on(con_item.parent == con.name)
+		.select(
+			con.client, con.project, con_item.item_code, con_item.count, con_item.rate, con_item.rate_type,
+			con_item.off_type, con_item.days_off_category, con_item.no_of_days_off,
+			(con_item.count * con_item.rate).as_("total_rate"),
+		)
+		.where(con.workflow_state == "Active")
+		.where(overlaps)
+	).run(as_dict=True)
+
+
+def get_sale_item_roles(item_code, project):
+	Role = frappe.qb.DocType("Operations Role")
+	return (
+		frappe.qb.from_(Role).select(Role.name).where(Role.sale_item == item_code).where(Role.project == project)
+	).run(pluck=True)
+
 
 def get_columns():
 	return [

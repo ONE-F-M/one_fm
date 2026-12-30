@@ -34,11 +34,12 @@ if errors:
 		indicator="red",
 	)
 """,
-	"Create Preparation Documents": """# Runs once the Preparation is Submitted. Opens the legal documents each row's Action calls
-# for, then tells the GRD Operator and sends the costing to HR.
+	"Create Preparation Documents": """# Runs once the Preparation is Submitted. Queues the opening of the legal documents each
+# row's Action calls for, then tells the GRD Operator and sends the costing to HR.
+# The rows are opened in a background job, which runs this script again for one row at a
+# time, passing its name in task_data["row_names"]; only that row is opened, with no
+# notification or costing. Rows added or re-actioned after submit are opened the same way.
 # One row's failure does not stop the rest: the rows that failed are listed to the submitter.
-# The Preparation also runs it for rows added or re-actioned after submit, passing their
-# names in task_data["row_names"]; only those rows are opened, with no notification or costing.
 from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
 add_days = frappe.utils.add_days
@@ -154,10 +155,14 @@ def open_documents(row, employee):
 row_names = task_data.get("row_names")
 if not row_names:
 	frappe.db.set_value("Preparation", doc.name, {"submitted_by": doc.modified_by, "submitted_on": frappe.utils.now_datetime()})
+	# Each row takes seconds, so a large batch cannot be opened inside the submit request.
+	frappe.enqueue("one_fm.grd.doctype.preparation.preparation.open_batch_documents", queue="long", timeout=3600,
+		enqueue_after_commit=True, job_id="open_batch_documents:" + doc.name, deduplicate=True,
+		preparation=doc.name)
 
 CURRENT_ROW = {}
 for row in doc.preparation_record:
-	if row_names and row.name not in row_names:
+	if not row_names or row.name not in row_names:
 		continue
 	CURRENT_ROW["name"] = row.full_name
 	try:
@@ -257,17 +262,34 @@ class TestCreatePreparationDocuments(FrappeTestCase):
 		return {dt: frappe.db.count(dt, {"preparation": self.batch_name, "employee": employee.name})
 			for dt in ("Work Permit", "Medical Insurance", "Residency", "PACI")}
 
+	def open_row(self, doc):
+		"""Run the script for the batch's first row, the way the background job runs it."""
+		return run("Create Preparation Documents", doc, row_names=[doc.preparation_record[0].name])
+
+	def test_submit_queues_the_rows_instead_of_opening_them(self):
+		employee = self.employee()
+		doc = self.batch("Renewal Expat", employee)
+		with patch("frappe.enqueue") as enqueue, \
+				patch("frappe.desk.doctype.notification_log.notification_log.enqueue_create_notification"):
+			run("Create Preparation Documents", doc)
+		self.assertEqual(self.opened(employee), {"Work Permit": 0, "Medical Insurance": 0, "Residency": 0, "PACI": 0})
+		queued = [c for c in enqueue.call_args_list
+			if c.args and c.args[0] == "one_fm.grd.doctype.preparation.preparation.open_batch_documents"]
+		self.assertEqual(len(queued), 1)
+		self.assertEqual(queued[0].kwargs["preparation"], doc.name)
+		self.assertNotIn("user", queued[0].kwargs)
+		self.assertEqual(queued[0].kwargs["queue"], "long")
+		self.assertTrue(queued[0].kwargs["deduplicate"])
+
 	def test_an_expat_renewal_opens_all_four(self):
 		employee = self.employee()
-		with patch("frappe.enqueue"), patch("frappe.desk.doctype.notification_log.notification_log.enqueue_create_notification"):
-			result = run("Create Preparation Documents", self.batch("Renewal Expat", employee))
+		result = self.open_row(self.batch("Renewal Expat", employee))
 		self.assertEqual(result["documents_not_created"], 0)
 		self.assertEqual(self.opened(employee), {"Work Permit": 1, "Medical Insurance": 1, "Residency": 1, "PACI": 1})
 
 	def test_an_extension_opens_only_a_residency(self):
 		employee = self.employee()
-		with patch("frappe.enqueue"), patch("frappe.desk.doctype.notification_log.notification_log.enqueue_create_notification"):
-			run("Create Preparation Documents", self.batch("Extension", employee))
+		self.open_row(self.batch("Extension", employee))
 		self.assertEqual(self.opened(employee), {"Work Permit": 0, "Medical Insurance": 0, "Residency": 1, "PACI": 0})
 
 	def test_a_document_that_cannot_open_is_listed_and_the_rest_still_open(self):
@@ -279,9 +301,8 @@ class TestCreatePreparationDocuments(FrappeTestCase):
 				raise frappe.ValidationError("no permit")
 			return real_insert(self, *args, **kwargs)
 
-		with patch("frappe.enqueue"), patch("frappe.desk.doctype.notification_log.notification_log.enqueue_create_notification"), \
-				patch.object(frappe.model.document.Document, "insert", refuse_work_permits), patch("frappe.log_error"):
-			result = run("Create Preparation Documents", self.batch("Renewal Expat", employee))
+		with patch.object(frappe.model.document.Document, "insert", refuse_work_permits), patch("frappe.log_error"):
+			result = self.open_row(self.batch("Renewal Expat", employee))
 		self.assertEqual(result["documents_not_created"], 1)
 		self.assertEqual(self.opened(employee)["Residency"], 1)
 
@@ -321,6 +342,112 @@ class TestRowsEditedAfterSubmit(FrappeTestCase):
 		with patch("frappe.msgprint"):
 			handle_creation_of_grd_docs(doc.preparation_record[0], doc.name)
 		self.assertEqual(self.opened(employee), {"Work Permit": 1, "Medical Insurance": 1, "Residency": 1, "PACI": 1})
+
+
+class TestOpenBatchDocuments(FrappeTestCase):
+	"""The background job the submit queues opens every row, one at a time."""
+
+	JOB = "one_fm.grd.doctype.preparation.preparation"
+
+	setUp = TestRowsEditedAfterSubmit.setUp
+
+	def employees(self, count):
+		return frappe.get_all(
+			"Employee",
+			filters={"status": "Active", "relieving_date": ["is", "not set"], "one_fm_nationality": ["!=", "Kuwaiti"],
+				"residency_expiry_date": ["is", "set"], "work_permit": ["is", "not set"]},
+			fields=["name", "one_fm_nationality"], limit=count, order_by="creation desc",
+		)
+
+	def submitted_batch(self, employees, action="Extension"):
+		doc = frappe.new_doc("Preparation")
+		self.batch_name = "PRE-PROCESSA-TEST-" + frappe.generate_hash(length=6)
+		doc.update({"category": "Renewal", "name": self.batch_name, "modified_by": "Administrator", "docstatus": 1})
+		for employee in employees:
+			doc.append("preparation_record", {"employee": employee.name, "renewal_or_extend": action,
+				"nationality": employee.one_fm_nationality, "full_name": "X", "docstatus": 1})
+		doc.db_insert()
+		for row in doc.preparation_record:
+			row.db_insert()
+		return doc
+
+	def residencies(self, employee):
+		return frappe.db.count("Residency", {"preparation": self.batch_name, "employee": employee.name})
+
+	def run_job(self, doc, **extra):
+		from one_fm.grd.doctype.preparation.preparation import open_batch_documents
+
+		with patch.object(frappe.db, "commit"), patch("frappe.msgprint"), \
+				patch(self.JOB + ".notify_rows_not_opened") as notify:
+			for target, value in extra.items():
+				patch(target, value).start()
+			try:
+				open_batch_documents(doc.name)
+			finally:
+				patch.stopall()
+		return notify
+
+	def test_every_row_is_opened(self):
+		employees = self.employees(3)
+		doc = self.submitted_batch(employees)
+		notify = self.run_job(doc)
+		self.assertEqual([self.residencies(e) for e in employees], [1, 1, 1])
+		notify.assert_not_called()
+
+	def test_a_row_that_already_has_documents_is_not_opened_again(self):
+		from one_fm.grd.doctype.preparation.preparation import handle_creation_of_grd_docs
+
+		employees = self.employees(2)
+		doc = self.submitted_batch(employees)
+		with patch("frappe.msgprint"):
+			handle_creation_of_grd_docs(doc.preparation_record[0], doc.name)
+		self.run_job(doc)
+		self.run_job(doc)
+		self.assertEqual([self.residencies(e) for e in employees], [1, 1])
+
+	def test_a_row_that_fails_is_reported_and_the_rest_still_open(self):
+		from one_fm.grd.doctype.preparation import preparation
+
+		employees = self.employees(2)
+		doc = self.submitted_batch(employees)
+		real = preparation.handle_creation_of_grd_docs
+
+		def fail_first_row(row, source):
+			if row.employee == employees[0].name:
+				raise frappe.ValidationError("cannot open")
+			return real(row, source)
+
+		with patch.object(frappe.db, "rollback"):
+			notify = self.run_job(doc, **{
+				self.JOB + ".handle_creation_of_grd_docs": fail_first_row,
+				"frappe.log_error": lambda *a, **k: None,
+			})
+		self.assertEqual([self.residencies(e) for e in employees], [0, 1])
+		notify.assert_called_once()
+		self.assertEqual([r.employee for r in notify.call_args.args[1]], [employees[0].name])
+
+	def test_a_document_the_script_could_not_open_is_reported(self):
+		employees = self.employees(1)
+		doc = self.submitted_batch(employees)
+		notify = self.run_job(doc, **{
+			self.JOB + ".handle_creation_of_grd_docs": lambda row, source: {"documents_not_created": 1},
+		})
+		notify.assert_called_once()
+		self.assertEqual([r.employee for r in notify.call_args.args[1]], [employees[0].name])
+
+	def test_the_documents_belong_to_the_user_who_queued_the_job(self):
+		employees = self.employees(1)
+		doc = self.submitted_batch(employees)
+		self.run_job(doc)
+		owner = frappe.db.get_value("Residency", {"preparation": doc.name, "employee": employees[0].name}, "owner")
+		self.assertEqual(owner, frappe.session.user)
+
+	def test_a_draft_batch_is_left_alone(self):
+		employees = self.employees(1)
+		doc = self.submitted_batch(employees)
+		frappe.db.set_value("Preparation", doc.name, "docstatus", 0)
+		self.run_job(doc)
+		self.assertEqual(self.residencies(employees[0]), 0)
 
 
 def open_row_documents(preparation, row=None):

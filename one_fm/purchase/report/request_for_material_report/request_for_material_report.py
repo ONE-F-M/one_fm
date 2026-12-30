@@ -4,6 +4,7 @@
 from __future__ import unicode_literals
 import frappe
 from frappe import _
+from pypika import Field
 
 def execute(filters=None):
 	columns, data = get_columns(), get_data()
@@ -22,7 +23,7 @@ def get_columns():
 
 def get_data():
 	data=[]
-	rfm_list=frappe.db.sql("""select * from `tabRequest for Material` where docstatus=1""",as_dict=1)
+	rfm_list=frappe.qb.from_("Request for Material").select("*").where(Field("docstatus") == 1).run(as_dict=True)
 
 	for rfm in rfm_list:
 		accepted = rfm.request_for_material_accepter if rfm.status == 'Accepted' else ''

@@ -27,7 +27,7 @@ def get_columns():
 
 def get_data():
 	data=[]
-	lead_list = frappe.db.sql("""select * from `tabApplicant Lead`""",as_dict=1)
+	lead_list = frappe.qb.from_("Applicant Lead").select("*").run(as_dict=True)
 	for lead in lead_list:
 		applicant = frappe.db.exists('Job Applicant', {'applicant_lead': lead.name})
 		if applicant:

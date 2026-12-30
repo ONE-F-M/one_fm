@@ -1,4 +1,6 @@
 import frappe
+from frappe.query_builder import DocType
+from frappe.query_builder.functions import Count
 from ..api import get_categories, remove_html_tags
 def get_context(context):
     context.categories = get_categories()
@@ -12,50 +14,39 @@ def search_article(text=None, page=None):
     # check if search request
     pagination = paginate(text, page) #pass to pagination
 
-    # query = frappe.db.sql(f"""
-    #     SELECT name, title, content, creation FROM `tabHelp Article`
-    #     WHERE title LIKE "%{text}%" OR content LIKE "{text}"
-    # """, as_dict=1)
-    # query = frappe.db.get_list('Help Article',
-    #     filters=[
-    #         ['title', 'LIKE', f"%{text}%"],
-    #         ['content', 'LIKE', f"%tes%"]
-    #     ],
-    #     fields=['name', 'title', 'content'],
-    #     # start=10,
-    #     # page_length=20,
-    #     as_list=False
-    # )
     return pagination
 
 
 
 def paginate(text, page=0, paginate_by=5):
     prev, next, search = 0, 0, False
-    query = f"""
-        SELECT name, title, content, creation, category, subcategory, route
-        FROM `tabHelp Article`
-        WHERE published=1 AND title LIKE "%{text}%" OR content LIKE "%{text}%"
-        GROUP BY title
-    """
+    Article = DocType("Help Article")
+    pattern = f"%{text}%"
+    matches = (Article.published == 1) & (Article.title.like(pattern) | Article.content.like(pattern))
+    query = (
+        frappe.qb.from_(Article)
+        .select(
+            Article.name, Article.title, Article.content, Article.creation,
+            Article.category, Article.subcategory, Article.route,
+        )
+        .where(matches)
+        .groupby(Article.title)
+        .limit(paginate_by)
+    )
 
     if(page):
         page = int(page)
-        results = frappe.db.sql(query+f"""LIMIT {(page*paginate_by)-paginate_by}, {paginate_by};""", as_dict=True)
-        next_set = frappe.db.sql(query+f"""LIMIT {page*paginate_by}, {paginate_by};""", as_dict=True)
+        results = query.offset((page*paginate_by)-paginate_by).run(as_dict=True)
+        next_set = query.offset(page*paginate_by).run(as_dict=True)
         if(next_set):
             prev, next = page-1, page+1
         else:
             prev, next = page-1, 0
     else:
-        count = frappe.db.sql(f"""
-            SELECT COUNT(name) as count, title, content, creation FROM `tabHelp Article`
-            WHERE published=1 AND title LIKE "%{text}%" OR content LIKE "%{text}%"
-            """,
-            as_dict=True)[0].count
+        count = frappe.qb.from_(Article).select(Count(Article.name)).where(matches).run()[0][0]
         if(count>paginate_by):
             prev, next = 0, 2
-        results = frappe.db.sql(f"""{query} LIMIT {paginate_by};""", as_dict=True)
+        results = query.run(as_dict=True)
 
 
     if(text):

@@ -20,8 +20,9 @@ from one_fm.api.v1.utils import response
 
 
 
-@frappe.whitelist(allow_guest=True)
-def get_staff(assigned=1, employee_id=None, employee_name=None, company=None, project=None, site=None, shift=None, department=None, designation=None):
+@frappe.whitelist()
+def get_staff(assigned: str | int | bool = 1, employee_id: str | None = None, employee_name: str | None = None, company: str | None = None, project: str | None = None, site: str | None = None, shift: str | None = None, department: str | None = None, designation: str | None = None) -> list:
+	frappe.has_permission("Employee Schedule", "read", throw=True)
 	date = cstr(add_to_date(nowdate(), days=1))
 	conds = "and shift_working = 1 "
 	cond_values = []
@@ -72,8 +73,9 @@ def get_staff(assigned=1, employee_id=None, employee_name=None, company=None, pr
 	""".format(date=date, conds=conds), values=cond_values, as_dict=1)
 	return data
 
-@frappe.whitelist(allow_guest=True)
-def get_staff_filters_data():
+@frappe.whitelist()
+def get_staff_filters_data() -> dict:
+	frappe.has_permission("Employee Schedule", "read", throw=True)
 	company = frappe.get_list("Company", limit_page_length=9999, order_by="name asc")
 	projects = frappe.get_list("Project", limit_page_length=9999, order_by="name asc")
 	sites = frappe.get_list("Operations Site", limit_page_length=9999, order_by="name asc")
@@ -274,7 +276,7 @@ def get_roster_view(start_date, end_date, employee_search_id=None, employee_sear
 		return response("Server Error", 500, None, str(frappe.get_traceback()))
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def get_post_view(start_date, end_date,  project=None, site=None, shift=None, operations_role=None, active_posts=1, limit_start=0, limit_page_length=100):
 
 	user, user_roles, user_employee = get_current_user_details()

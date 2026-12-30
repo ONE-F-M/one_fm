@@ -483,8 +483,9 @@ def create_interview(doc,interview_round):
 		interview.to_time = None
 	return interview
 
-@frappe.whitelist()
-def change_applicant_erf(job_applicant, old_erf, new_erf):
+@frappe.whitelist(methods=["POST"])
+def change_applicant_erf(job_applicant: str, old_erf: str | None, new_erf: str):
+	frappe.only_for("Job Applicant ERF Changer")
 	if not frappe.db.exists("Job Applicant", job_applicant):
 		return
 	if not frappe.db.exists("ERF", new_erf):

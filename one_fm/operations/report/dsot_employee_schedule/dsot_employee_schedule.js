@@ -8,14 +8,14 @@ frappe.query_reports["DSOT Employee Schedule"] = {
 			label: __("From Date"),
 			fieldtype: "Date",
 			reqd: 1,
-			default: frappe.datetime.month_start(),
+			default: frappe.datetime.get_today(),
 		},
 		{
 			fieldname: "to_date",
 			label: __("To Date"),
 			fieldtype: "Date",
 			reqd: 1,
-			default: frappe.datetime.month_end(),
+			default: frappe.datetime.get_today(),
 		},
 		{
 			fieldname: "project",

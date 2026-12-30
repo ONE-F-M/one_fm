@@ -152,11 +152,11 @@ class TestPortal(FrappeTestCase):
 			patch("processa.api.instances.complete_task") as complete_task:
 			submit_for_review("Supplier A", "2026-01-01", "2026-01-31")
 		add_docshare.assert_called_once_with(
-			"BPMN Process Instance", "INST-1", frappe.session.user, read=1, write=1, flags={"ignore_share_permission": True}
+			"BPMN Process Instance", "INST-1", frappe.session.user, read=1, flags={"ignore_share_permission": True}
 		)
 		complete_task.assert_called_once()
 
-	def test_submit_does_not_share_when_the_user_can_write(self):
+	def test_submit_does_not_share_when_the_user_can_read(self):
 		from one_fm.one_fm.doctype.subcontract_staff_attendance.subcontract_staff_attendance import submit_for_review
 
 		task = {"instance_name": "INST-1", "task_id": "T-1", "can_action": True, "task_actions_detail": [{"action": "Submit for Review"}]}

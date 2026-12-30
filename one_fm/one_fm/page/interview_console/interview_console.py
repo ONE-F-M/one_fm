@@ -1,14 +1,56 @@
+import json
+
 import frappe
 from frappe import _
-from frappe.utils import getdate, nowdate
+from frappe.utils import cint, flt, get_fullname, getdate, nowdate
 from one_fm.templates.pages.applicant_docs import send_applicant_doc_magic_link
 
 ALLOWED_ROLES = {"System Manager", "HR Manager", "Interviewer", "HR User", "Recruiter", "Senior Recruiter"}
+RESET_ROLES = ALLOWED_ROLES - {"Interviewer"}
+CONSOLE_HIRING_METHOD = "Bulk Recruitment"
+LOCKED_STATUSES = {"Accepted", "Job Offer Issued", "Hired"}
+CUSTOM_STATUSES = {"Accepted", "Job Offer Issued", "Shortlisted", "Hired", "Hold", "Rejected"}
+SAVE_STATUSES = {"Open", "Replied", "Rejected", "Hold", "Accepted", "Shortlisted"}
+RATED_DECISIONS = {"Accepted", "Shortlisted"}
+DECISION_INTERVIEW_STATUS = {
+    "Accepted": "Cleared",
+    "Shortlisted": "Cleared",
+    "Rejected": "Rejected",
+    "Hold": "Under Review",
+}
+DECIDED_STATUSES = {"Accepted", "Rejected", "Hold", "Job Offer Issued", "Hired"}
+MIN_HEIGHT_CM = 100
+MAX_HEIGHT_CM = 250
 
 def _check_console_access():
     """Check if the current user has at least one allowed role."""
     if not ALLOWED_ROLES.intersection(set(frappe.get_roles())):
         frappe.throw(_("You are not permitted to access this console."), frappe.PermissionError)
+
+def _get_console_applicant(applicant: str, permission_type: str = "read"):
+    """Return the Job Applicant, refusing applicants this console does not handle."""
+    applicant_doc = frappe.get_doc("Job Applicant", applicant)
+    applicant_doc.check_permission(permission_type)
+    if applicant_doc.meta.has_field("one_fm_hiring_method") and applicant_doc.one_fm_hiring_method != CONSOLE_HIRING_METHOD:
+        frappe.throw(_("Applicant {0} is not a Bulk Recruitment applicant.").format(applicant), frappe.PermissionError)
+    return applicant_doc
+
+def _get_effective_status(applicant_doc) -> str:
+    """Return the applicant status the console shows, preferring the custom status field."""
+    return _pick_status(applicant_doc.status, applicant_doc.get("one_fm_applicant_status"))
+
+def _pick_status(status: str | None, custom_status: str | None) -> str:
+    """Let the custom status override the standard one, except Shortlisted once a decision was made."""
+    status = status or "Open"
+    if custom_status == "Shortlisted" and status in DECIDED_STATUSES:
+        return status
+    return custom_status if custom_status in CUSTOM_STATUSES else status
+
+def _is_locked(applicant_doc) -> bool:
+    """Accepted, hired or issued a job offer. The draft offer that shortlisting creates does not lock."""
+    if _get_effective_status(applicant_doc) in LOCKED_STATUSES:
+        return True
+    return bool(frappe.db.exists("Job Offer", {"job_applicant": applicant_doc.name, "docstatus": 1}))
 
 def get_valid_fields():
     meta = frappe.get_meta('Job Applicant')
@@ -37,12 +79,9 @@ def get_applicant_data(applicant: str, interview_round_name: str | None = None):
     """
     _check_console_access()
     valid_fields = get_valid_fields()
-    res = {"age": "--", "height": "", "remarks": "", "score": 0, "status": "Open", "matrix": [], "feedbacks": [], "feedback_count": 0, "available_rounds": []}
+    res = {"age": "--", "height": "", "remarks": "", "score": 0, "status": "Open", "matrix": [], "available_rounds": []}
     
-    # Fetch Applicant details
-    applicant_doc = frappe.get_doc('Job Applicant', applicant)
-    designation = applicant_doc.designation
-    nationality = applicant_doc.get('one_fm_nationality')
+    applicant_doc = _get_console_applicant(applicant)
 
     # Height
     res["height"] = applicant_doc.get('one_fm_height') or ""
@@ -61,39 +100,15 @@ def get_applicant_data(applicant: str, interview_round_name: str | None = None):
     if found_remarks:
         res["remarks"] = applicant_doc.get(found_remarks) or ""
         
-    # Fetch latest Interview to restrict score aggregation
-    latest_iv = frappe.get_list("Interview", filters={"job_applicant": applicant, "docstatus": ["<", 2]}, order_by="creation desc", limit=1)
-    
-    if latest_iv:
-        all_feedbacks = frappe.get_list("Interview Feedback",
-            filters={"job_applicant": applicant, "docstatus": 1, "interview": latest_iv[0].name},
-            fields=["name", "interviewer", "average_rating", "result", "custom_remarks", "creation"],
-            order_by="creation desc"
-        )
-    else:
-        all_feedbacks = []
-        
+    interview_round = interview_round_name or _get_default_round(applicant_doc)
+    interview = _get_round_interview(applicant, interview_round) if interview_round else None
+
     all_interviews = frappe.db.count("Interview", {"job_applicant": applicant, "docstatus": ["<", 2]})
     res["interview_count"] = all_interviews
     
-    res["feedback_count"] = len(all_feedbacks)
-    res["feedbacks"] = all_feedbacks
-
-    if all_feedbacks:
-        ratings = [fb.get("average_rating") for fb in all_feedbacks if fb.get("average_rating") is not None]
-        res["score"] = round((sum(ratings) / len(ratings)) * 100) if ratings else 0
-    else:
-        res["score"] = 0
-        
-    # Standard Status
-    res["status"] = applicant_doc.status or "Open"
-    
-    # Custom Status Override
-    for custom_field in ['workflow_state', 'one_fm_applicant_status']:
-        if custom_field in valid_fields:
-            custom_status = applicant_doc.get(custom_field)
-            if custom_status in ["Accepted", "Job Offer Issued", "Shortlisted", "Hired", "Hold", "Rejected"]:
-                res["status"] = custom_status
+    res["status"] = _get_effective_status(applicant_doc)
+    res["locked"] = _is_locked(applicant_doc)
+    res["erf"] = applicant_doc.get("one_fm_erf")
             
     # Fetch Dynamic Matrix from Interview Round
     applicant_designation = applicant_doc.get('designation') or applicant_doc.get('one_fm_designation')
@@ -103,49 +118,19 @@ def get_applicant_data(applicant: str, interview_round_name: str | None = None):
         available_rounds = frappe.get_list("Interview Round", filters={"designation": applicant_designation}, pluck="name")
         res["available_rounds"] = available_rounds
 
-    matrix_data = []
-    interview_round = None
-    
-    if interview_round_name:
-        interview_round = interview_round_name
-        round_doc = frappe.get_doc("Interview Round", interview_round)
-        
-        matrix_map = {}
-        if round_doc.get("interview_matrix"):
-            for m in round_doc.interview_matrix:
-                if m.question:
-                    matrix_map[m.question] = {
-                        "score_5": m.score_5 or "",
-                        "score_4": m.score_4 or "",
-                        "score_3": m.score_3 or "",
-                        "score_2": m.score_2 or "",
-                        "score_1": m.score_1 or ""
-                    }
+    res["matrix"] = _get_round_matrix(interview_round) if interview_round else []
+    res["interview_round"] = interview_round or None
+    questions = [q["question"] for q in res["matrix"]]
+    feedbacks = _get_interview_feedback(interview.name, questions) if interview else []
+    own_feedback = next((fb for fb in feedbacks if fb["interviewer"] == frappe.session.user), None)
 
-        if round_doc.get("interview_question"):
-            for q in round_doc.interview_question:
-                ans = matrix_map.get(q.questions, {})
-                matrix_data.append({
-                    "category": q.get("category") or "General",
-                    "category_weight": q.get("category_weight") or "",
-                    "question": q.questions,
-                    "weight": q.weight or 0,
-                    "ratings": [
-                        ans.get("score_5", q.answer_5 or "Excellent"),
-                        ans.get("score_4", q.answer_4 or "Good"),
-                        ans.get("score_3", q.answer_3 or "Average"),
-                        ans.get("score_2", q.answer_2 or "Poor"),
-                        ans.get("score_1", q.answer_1 or "Very Poor")
-                    ]
-                })
-        
-        res["matrix"] = matrix_data
-        res["interview_round"] = interview_round
-    else:
-        # If no round explicitly requested, leave matrix empty so UI shows the empty state graphic
-        res["matrix"] = []
-        res["interview_round"] = None
-    
+    res["score"] = _average_score(feedbacks)
+    res["saved_scores"] = own_feedback["scores"] if own_feedback else []
+    res["other_feedback"] = [fb for fb in feedbacks if fb["interviewer"] != frappe.session.user]
+    res["rated_by_others"] = _is_rated_by_others(feedbacks)
+    if own_feedback and own_feedback["remarks"]:
+        res["remarks"] = own_feedback["remarks"]
+
     # Check for Job Offers
     offers = frappe.get_list('Job Offer', filters={'job_applicant': applicant, 'docstatus': ['<', 2]}, fields=['name'])
     res["job_offers"] = len(offers)
@@ -156,6 +141,102 @@ def get_applicant_data(applicant: str, interview_round_name: str | None = None):
     res["photo_count"] = frappe.db.count("File", {"attached_to_doctype": "Job Applicant", "attached_to_name": applicant, "file_name": ["like", f"{applicant}_photo_%"]})
         
     return res
+
+def _get_round_matrix(interview_round: str) -> list:
+    """Return the questions of an Interview Round with their five rating texts, best first."""
+    round_doc = frappe.get_doc("Interview Round", interview_round)
+    round_doc.check_permission("read")
+    matrix_map = {}
+    for m in round_doc.get("interview_matrix") or []:
+        if m.question:
+            matrix_map[m.question] = {
+                "score_5": m.score_5 or "",
+                "score_4": m.score_4 or "",
+                "score_3": m.score_3 or "",
+                "score_2": m.score_2 or "",
+                "score_1": m.score_1 or ""
+            }
+
+    matrix_data = []
+    for q in round_doc.get("interview_question") or []:
+        ans = matrix_map.get(q.questions, {})
+        matrix_data.append({
+            "category": q.get("category") or "General",
+            "category_weight": q.get("category_weight") or "",
+            "question": q.questions,
+            "weight": q.weight or 0,
+            "ratings": [
+                ans.get("score_5", q.answer_5 or "Excellent"),
+                ans.get("score_4", q.answer_4 or "Good"),
+                ans.get("score_3", q.answer_3 or "Average"),
+                ans.get("score_2", q.answer_2 or "Poor"),
+                ans.get("score_1", q.answer_1 or "Very Poor")
+            ]
+        })
+    return matrix_data
+
+def _get_round_interview(applicant: str, interview_round: str):
+    """Return the applicant's interview for one round, the submitted one first."""
+    interviews = frappe.get_list(
+        "Interview",
+        filters={"job_applicant": applicant, "interview_round": interview_round, "docstatus": ["<", 2]},
+        fields=["name", "status", "docstatus"],
+        order_by="docstatus desc, creation desc",
+        limit=1,
+    )
+    return interviews[0] if interviews else None
+
+def _get_default_round(applicant_doc) -> str | None:
+    """Return the round of the latest interview that can still be saved for the applicant's designation."""
+    interviews = frappe.get_list(
+        "Interview",
+        filters={"job_applicant": applicant_doc.name, "docstatus": ["<", 2]},
+        fields=["interview_round", "docstatus"],
+        order_by="creation desc",
+    )
+    for interview in interviews:
+        # HRMS refuses to save a draft interview whose round is for another designation
+        round_designation = frappe.db.get_value("Interview Round", interview.interview_round, "designation")
+        if interview.docstatus == 1 or not round_designation or round_designation == applicant_doc.designation:
+            return interview.interview_round
+    return None
+
+def _get_interview_feedback(interview_name: str, questions: list) -> list:
+    """Return every interviewer's scores, in question order, and remarks for an interview, newest first."""
+    names = frappe.get_list(
+        "Interview Feedback",
+        filters={"interview": interview_name, "docstatus": ["<", 2]},
+        order_by="creation desc",
+        pluck="name",
+    )
+    feedbacks = []
+    for name in names:
+        feedback_doc = frappe.get_doc("Interview Feedback", name)
+        feedback_doc.check_permission("read")
+        ratings = [{"question": row.questions, "score": cint(row.score)} for row in feedback_doc.get("interview_question_assessment") or []]
+        scores = {rating["question"]: rating["score"] for rating in ratings}
+        feedbacks.append({
+            "interviewer": feedback_doc.interviewer,
+            "interviewer_name": get_fullname(feedback_doc.interviewer),
+            "score": round(flt(feedback_doc.average_rating) * 100),
+            "scores": [scores.get(question, 0) for question in questions],
+            "ratings": ratings,
+            "remarks": feedback_doc.get("custom_remarks") or "",
+        })
+    return feedbacks
+
+def _average_score(feedbacks: list) -> int:
+    """Average the interviewers who rated; remarks without ratings do not count as zero."""
+    scores = [fb["score"] for fb in feedbacks if fb["score"] > 0]
+    return round(sum(scores) / len(scores)) if scores else 0
+
+def _is_rated_by_others(feedbacks: list) -> bool:
+    """Tell whether another interviewer rated every question."""
+    return any(
+        fb["scores"] and all(fb["scores"])
+        for fb in feedbacks
+        if fb["interviewer"] != frappe.session.user
+    )
 
 def _save_applicant_photo(applicant: str, photo_data: str):
     import base64
@@ -197,65 +278,104 @@ def _save_applicant_photo(applicant: str, photo_data: str):
         is_private=1,
     )
 
-def _update_applicant_status(applicant: str, status: str, height: str | None):
-    doc = frappe.get_doc("Job Applicant", applicant)
-    has_workflow = frappe.db.get_value("Workflow", {"document_type": "Job Applicant", "is_active": 1})
-
+def _update_applicant_status(doc, status: str, height: float | None):
     if status == "Shortlisted":
         doc.one_fm_applicant_status = "Shortlisted"
-    elif has_workflow:
-        doc.workflow_state = status
+        if doc.status in {"Hold", "Rejected"}:
+            doc.status = "Open"
     else:
         doc.status = status
 
     if height:
-        doc.one_fm_height = float(height)
+        doc.one_fm_height = height
     doc.save(ignore_permissions=True)
 
     if status == "Accepted":
         send_applicant_doc_magic_link(doc.name, doc.applicant_name, doc.one_fm_designation)
 
+def _validate_height(height: str | None) -> float | None:
+    """Return the height in cm, or None when it was left empty."""
+    if not height:
+        return None
+    value = flt(height)
+    if not MIN_HEIGHT_CM <= value <= MAX_HEIGHT_CM:
+        frappe.throw(_("Height must be between {0} and {1} cm.").format(MIN_HEIGHT_CM, MAX_HEIGHT_CM))
+    return value
+
 def _parse_scores_detail(scores_detail: str | None) -> list:
-    import json
-    parsed_details = []
-    if scores_detail:
-        try:
-            parsed_details = json.loads(scores_detail) if isinstance(scores_detail, str) else scores_detail
-        except Exception:
-            pass
+    """Read the per-question scores sent by the console and refuse anything malformed."""
+    if not scores_detail:
+        return []
+    try:
+        parsed_details = json.loads(scores_detail)
+    except ValueError:
+        frappe.throw(_("The interview scores could not be read."))
+    if not isinstance(parsed_details, list):
+        frappe.throw(_("The interview scores could not be read."))
+    for d in parsed_details:
+        if not isinstance(d, dict) or not d.get("question") or cint(d.get("score")) not in range(0, 6):
+            frappe.throw(_("Each interview score must be a question rated from 0 to 5."))
     return parsed_details
 
-def _find_or_create_interview(applicant: str, interview_round: str | None, interview_status: str, designation: str) -> str:
+def _rate_round_questions(interview_round: str | None, parsed_details: list) -> list:
+    """Put the sent scores on the round's own questions, categories and weights."""
+    if not interview_round:
+        return []
+    sent_scores = {d["question"]: cint(d.get("score")) for d in parsed_details}
+    details = [
+        {"question": q["question"], "category": q["category"], "weight": flt(q["weight"]), "score": sent_scores.pop(q["question"], 0)}
+        for q in _get_round_matrix(interview_round)
+    ]
+    if sent_scores:
+        frappe.throw(_("The questions of this interview round have changed. Open the candidate again before you rate."))
+    return details
+
+def _weighted_score(details: list) -> int:
+    """Score out of 100 as the console shows it: each rating counts by its question weight."""
+    total_weight = sum(d["weight"] for d in details)
+    if total_weight > 0:
+        fraction = sum(d["score"] / 5 * d["weight"] for d in details) / total_weight
+    else:
+        answered = [d["score"] for d in details if d["score"] > 0]
+        fraction = sum(answered) / (len(answered) * 5) if answered else 0
+    return int(fraction * 100 + 0.5)
+
+def _validate_decision(status: str, details: list, rated_by_others: bool):
+    """Accept and Shortlist need a round fully rated by the current user, or by another interviewer."""
+    if status not in RATED_DECISIONS:
+        return
+    if not details:
+        frappe.throw(_("Choose an interview round and rate the candidate before you accept or shortlist."))
+    rated = [d for d in details if d["score"] > 0]
+    if not rated and rated_by_others:
+        return
+    if len(rated) < len(details):
+        frappe.throw(_("Rate every question before you accept or shortlist this candidate."))
+
+def _find_or_create_interview(applicant: str, interview_round: str, interview_status: str, designation: str) -> str:
     from frappe.utils import nowdate, nowtime
-    latest_interviews = frappe.get_list("Interview", filters={"job_applicant": applicant, "interview_round": interview_round or ""}, fields=["name", "status", "docstatus"], order_by="creation desc", limit=1)
-    existing_interview = None
-    if latest_interviews:
-        latest = latest_interviews[0]
-        if latest.docstatus == 0 or latest.status == interview_status:
-            existing_interview = latest.name
-    
+    # HRMS allows one submitted interview per round, so a changed decision updates that interview
+    existing_interview = _get_round_interview(applicant, interview_round)
+
     if existing_interview:
-        interview_doc = frappe.get_doc("Interview", existing_interview)
+        interview_doc = frappe.get_doc("Interview", existing_interview.name)
         if interview_doc.docstatus == 1:
-            frappe.db.set_value("Interview", existing_interview, {
+            frappe.db.set_value("Interview", interview_doc.name, {
                 "status": interview_status,
                 "interview_summary": "",
-                "interview_round": interview_round or interview_doc.interview_round
             }, update_modified=True)
         else:
             interview_doc.status = interview_status
             interview_doc.interview_summary = ""
-            if interview_round:
-                interview_doc.interview_round = interview_round
             interview_doc.save(ignore_permissions=True)
             if interview_doc.status in ["Cleared", "Rejected"]:
                 # The console already set the applicant status, so skip the "Update Job Applicant" prompt
                 interview_doc.flags.skip_job_applicant_update = True
                 interview_doc.submit()
-        return existing_interview
+        return interview_doc.name
     else:
         interview_doc = frappe.new_doc("Interview")
-        interview_doc.interview_round = interview_round or ""
+        interview_doc.interview_round = interview_round
         interview_doc.job_applicant = applicant
         interview_doc.designation = designation
         interview_doc.status = interview_status
@@ -263,12 +383,11 @@ def _find_or_create_interview(applicant: str, interview_round: str | None, inter
         interview_doc.from_time = nowtime()
         interview_doc.to_time = nowtime()
         
-        if interview_round:
-            round_doc = frappe.get_doc("Interview Round", interview_round)
-            for interviewer in round_doc.interviewers:
-                interview_doc.append("interview_details", {
-                    "interviewer": interviewer.user
-                })
+        round_doc = frappe.get_doc("Interview Round", interview_round)
+        for interviewer in round_doc.interviewers:
+            interview_doc.append("interview_details", {
+                "interviewer": interviewer.user
+            })
         
         interview_doc.insert(ignore_permissions=True)
         if interview_doc.status in ["Cleared", "Rejected"]:
@@ -276,7 +395,7 @@ def _find_or_create_interview(applicant: str, interview_round: str | None, inter
             interview_doc.submit()
         return interview_doc.name
 
-def _create_feedback(interview_name: str, applicant: str, interview_round: str | None, status: str, remarks: str, parsed_details: list, score: str) -> float:
+def _create_feedback(interview_name: str, applicant: str, interview_round: str, status: str, remarks: str, parsed_details: list, score: int):
     feedback_result = "Rejected" if status == "Rejected" else "Cleared"
     
     category_scores = {}
@@ -295,11 +414,7 @@ def _create_feedback(interview_name: str, applicant: str, interview_round: str |
         skill_name = _ensure_skill_exists(cat)
         skill_rows.append({"skill": skill_name, "rating": min(max(cat_rating, 0), 1)})
     
-    if skill_rows:
-        avg_rating = sum(r["rating"] for r in skill_rows) / len(skill_rows)
-    else:
-        avg_rating = float(score or 0) / 100.0
-    avg_rating = min(max(avg_rating, 0), 1)
+    avg_rating = min(max(score / 100.0, 0), 1)
     
     existing_feedbacks = frappe.get_list("Interview Feedback", filters={
         "interview": interview_name,
@@ -312,9 +427,12 @@ def _create_feedback(interview_name: str, applicant: str, interview_round: str |
             fb_doc.cancel()
         frappe.delete_doc("Interview Feedback", dfb, force=True, ignore_permissions=True)
 
+    if not score and not remarks:
+        return
+
     fb = frappe.new_doc("Interview Feedback")
     fb.interview = interview_name
-    fb.interview_round = interview_round or ""
+    fb.interview_round = interview_round
     fb.job_applicant = applicant
     fb.interviewer = frappe.session.user
     fb.result = feedback_result
@@ -332,67 +450,70 @@ def _create_feedback(interview_name: str, applicant: str, interview_round: str |
     if status != "Pending":
         fb.submit()
     fb.db_set("average_rating", avg_rating)
-    return avg_rating
 
-def _aggregate_interview_score(applicant: str, interview_name: str, avg_rating: float):
-    latest_iv = frappe.get_list("Interview", filters={"job_applicant": applicant}, order_by="creation desc", limit=1)
-    if latest_iv:
-        all_fb_scores = frappe.get_list("Interview Feedback",
-            filters={"interview": latest_iv[0].name, "docstatus": 1},
-            fields=["average_rating"]
-        )
-        if all_fb_scores:
-            avg_all = sum(f.average_rating or 0 for f in all_fb_scores) / len(all_fb_scores)
-            total_score = round(avg_all * 100, 0)
-        else:
-            total_score = round(avg_rating * 100, 0)
-    else:
-        total_score = round(avg_rating * 100, 0)
-
+def _aggregate_interview_score(interview_name: str, questions: list) -> int:
+    """Store the average of the interviewers' scores on the interview and return it."""
+    total_score = _average_score(_get_interview_feedback(interview_name, questions))
     frappe.db.set_value("Interview", interview_name, {
-        "average_rating": avg_rating,
+        "average_rating": total_score / 100,
         "total_interview_score": total_score,
     }, update_modified=False)
+    return total_score
 
-@frappe.whitelist()
-def save_interview_data(applicant: str, score: str, remarks: str, status: str, scores_detail: str | None = None, interview_round: str | None = None, height: str | None = None, photo_data: str | None = None):
-    """
-    Saves interview results by creating/updating an Interview document.
-    Also updates Job Applicant status.
-    """
+@frappe.whitelist(methods=["POST"])
+def save_interview_data(applicant: str, remarks: str, status: str, scores_detail: str | None = None, interview_round: str | None = None, height: str | None = None, photo_data: str | None = None, is_decision: int = 0):
+    """Save the interview, the user's feedback and the Job Applicant status."""
     _check_console_access()
-    
+    doc = _get_console_applicant(applicant, "write")
+    if _is_locked(doc):
+        frappe.throw(_("{0} is already accepted or has an issued job offer, so the interview can no longer be changed.").format(doc.applicant_name))
+    if status not in SAVE_STATUSES:
+        frappe.throw(_("Unknown status {0}.").format(status))
+
+    is_new_decision = status in DECISION_INTERVIEW_STATUS and (cint(is_decision) or status != _get_effective_status(doc))
+    details = _rate_round_questions(interview_round, _parse_scores_detail(scores_detail))
+    questions = [d["question"] for d in details]
+    interview = _get_round_interview(applicant, interview_round) if interview_round else None
+    feedbacks = _get_interview_feedback(interview.name, questions) if interview else []
+    if is_new_decision:
+        _validate_decision(status, details, _is_rated_by_others(feedbacks))
+    height_cm = _validate_height(height)
+    score = _weighted_score(details)
+
     if photo_data:
         _save_applicant_photo(applicant, photo_data)
-        
-    _update_applicant_status(applicant, status, height)
-    
-    interview_status_map = {
-        "Accepted": "Cleared",
-        "Shortlisted": "Cleared",
-        "Rejected": "Rejected",
-        "Hold": "Under Review",
-    }
-    interview_status = interview_status_map.get(status, "Under Review" if int(score or 0) > 0 else "Pending")
-    
-    parsed_details = _parse_scores_detail(scores_detail)
-    
-    doc = frappe.get_doc("Job Applicant", applicant)
-    interview_name = _find_or_create_interview(applicant, interview_round, interview_status, doc.designation)
-    
-    avg_rating = _create_feedback(interview_name, applicant, interview_round, status, remarks, parsed_details, score)
-    
-    _aggregate_interview_score(applicant, interview_name, avg_rating)
-    
-    return "Success"
 
-@frappe.whitelist()
+    _update_applicant_status(doc, status, height_cm)
+
+    # An Interview needs a round, so without one only the applicant is updated
+    if not interview_round:
+        return {}
+
+    if is_new_decision:
+        interview_status = DECISION_INTERVIEW_STATUS[status]
+    elif interview and interview.docstatus == 1:
+        interview_status = interview.status
+    else:
+        others_rated = any(fb["score"] > 0 for fb in feedbacks if fb["interviewer"] != frappe.session.user)
+        interview_status = "Under Review" if score > 0 or others_rated else "Pending"
+
+    interview_name = _find_or_create_interview(applicant, interview_round, interview_status, doc.designation)
+    _create_feedback(interview_name, applicant, interview_round, status, remarks, details, score)
+    return {"score": _aggregate_interview_score(interview_name, questions)}
+
+@frappe.whitelist(methods=["POST"])
 def clear_interview_data(applicant: str):
     """
     Cancels and deletes Interview Feedback and Interview documents for the applicant.
     Called when the Reset button is clicked in the Interview Console.
     """
     _check_console_access()
+    if not RESET_ROLES.intersection(frappe.get_roles()):
+        frappe.throw(_("Only recruiters and HR managers can reset an interview."), frappe.PermissionError)
+    applicant_doc = _get_console_applicant(applicant, "write")
+    if _is_locked(applicant_doc) or frappe.db.exists("Job Offer", {"job_applicant": applicant, "docstatus": 0}):
+        frappe.throw(_("{0} is already accepted or has a job offer, so the interview cannot be reset.").format(applicant_doc.applicant_name))
+
     # Delete feedbacks first (child reference)
     feedbacks = frappe.get_list("Interview Feedback", filters={
         "job_applicant": applicant, "docstatus": ["<", 2]
@@ -412,19 +533,16 @@ def clear_interview_data(applicant: str):
         frappe.delete_doc("Interview", iv.name, force=True, ignore_permissions=True)
     
     # Reset Job Applicant status to Open
-    doc = frappe.get_doc("Job Applicant", applicant)
+    doc = applicant_doc
     doc.status = "Open"
     if doc.meta.has_field("one_fm_applicant_status"):
         doc.one_fm_applicant_status = ""
-    if doc.meta.has_field("workflow_state"):
-        if doc.workflow_state in ["Accepted", "Job Offer Issued", "Shortlisted", "Hired", "Hold", "Rejected", "Cleared"]:
-            doc.workflow_state = ""
     doc.save(ignore_permissions=True)
 
     return "Success"
 
 @frappe.whitelist()
-def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_length: int = 200):
+def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_length: int = 200, search: str | None = None):
     """
     Returns the list of applicants with discovered score fields.
     Optionally filtered by hiring method (e.g., 'Bulk Recruitment').
@@ -435,7 +553,7 @@ def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_le
     # Fields that are guaranteed to exist
     fields = ['name', 'applicant_name', 'status', 'job_title', 'designation']
     
-    for custom_field in ['workflow_state', 'one_fm_applicant_status', 'one_fm_passport_number']:
+    for custom_field in ['one_fm_applicant_status', 'one_fm_passport_number', 'one_fm_erf']:
         if custom_field in valid_fields:
             fields.append(custom_field)
 
@@ -443,8 +561,15 @@ def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_le
     if hiring_method and 'one_fm_hiring_method' in valid_fields:
         filters['one_fm_hiring_method'] = hiring_method
             
-    applicants = frappe.get_list('Job Applicant', fields=fields, filters=filters,
-                                limit_start=int(start), limit_page_length=int(page_length),
+    or_filters = None
+    if search:
+        like = f"%{search.strip()}%"
+        or_filters = {key: ["like", like] for key in ["name", "applicant_name", "job_title", "designation"]}
+        if 'one_fm_passport_number' in valid_fields:
+            or_filters['one_fm_passport_number'] = ["like", like]
+
+    applicants = frappe.get_list('Job Applicant', fields=fields, filters=filters, or_filters=or_filters,
+                                limit_start=cint(start), limit_page_length=min(cint(page_length) or 200, 500),
                                 order_by='creation desc')
     
     # Batch-fetch interview scores to avoid N+1 queries
@@ -455,6 +580,7 @@ def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_le
             "Interview",
             filters={"job_applicant": ["in", applicant_names], "docstatus": ["<", 2]},
             fields=["job_applicant", "total_interview_score"],
+            order_by="creation desc",
         )
         for row in interview_rows:
             key = row.get("job_applicant")
@@ -478,8 +604,6 @@ def get_applicant_list(hiring_method: str | None = None, start: int = 0, page_le
 
         app['interview_score'] = interview_scores_map.get(app.name, 0)
 
-        for custom_field in ['workflow_state', 'one_fm_applicant_status']:
-            if app.get(custom_field) in ["Accepted", "Job Offer Issued", "Shortlisted", "Hired", "Hold", "Rejected"]:
-                app['status'] = app[custom_field]
+        app['status'] = _pick_status(app.status, app.get('one_fm_applicant_status'))
                 
     return applicants
