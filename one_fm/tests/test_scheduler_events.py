@@ -13,6 +13,11 @@ HOURLY_ATTENDANCE_MARKING_JOB = "one_fm.overrides.attendance.run_attendance_mark
 AUTO_GENERATE_CHECKIN_JOB = "one_fm.overrides.employee_checkin.auto_generate_checkin"
 DAY_OFF_MARKING_JOB = "one_fm.overrides.attendance.mark_day_off_for_yesterday"
 CHECKIN_REMINDER_JOB = "one_fm.api.tasks.run_checkin_reminder"
+SHIFT_REQUEST_REMINDER_JOB = "one_fm.api.tasks.notify_approver_about_pending_shift_request"
+MISSING_CHECKIN_JOB = "one_fm.one_fm.doctype.missing_checkin.missing_checkin.create_missing_checkin_record"
+MISSING_SHIFT_ASSIGNMENT_JOB = "one_fm.api.tasks.validate_shift_assignment"
+ACTIVE_EMPLOYEE_ATTENDANCE_JOB = "one_fm.overrides.attendance.schedule_mark_for_active_employees"
+DAILY_ATTENDANCE_MARKING_JOB = "one_fm.overrides.attendance.mark_all_attendance"
 
 
 def _methods(node):
@@ -60,6 +65,21 @@ class TestSchedulerEvents(FrappeTestCase):
 
 	def test_checkin_reminder_job_is_not_scheduled(self):
 		self.assertNotIn(CHECKIN_REMINDER_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_shift_request_reminder_job_is_not_scheduled(self):
+		self.assertNotIn(SHIFT_REQUEST_REMINDER_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_missing_checkin_job_is_not_scheduled(self):
+		self.assertNotIn(MISSING_CHECKIN_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_missing_shift_assignment_job_is_not_scheduled(self):
+		self.assertNotIn(MISSING_SHIFT_ASSIGNMENT_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_active_employee_attendance_job_is_not_scheduled(self):
+		self.assertNotIn(ACTIVE_EMPLOYEE_ATTENDANCE_JOB, list(_methods(hooks.scheduler_events)))
+
+	def test_daily_attendance_marking_job_is_not_scheduled(self):
+		self.assertNotIn(DAILY_ATTENDANCE_MARKING_JOB, list(_methods(hooks.scheduler_events)))
 
 	def test_quarter_hour_cron_key_is_gone(self):
 		self.assertNotIn("0/15 * * * *", hooks.scheduler_events["cron"])

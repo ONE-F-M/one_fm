@@ -5,41 +5,8 @@ import frappe
 from frappe.model.document import Document
 from frappe import _
 from collections import Counter
-from frappe.utils import today
 
 class LeaveHandover(Document):
-	def validate(self):
-		if not self.handover_items:
-			frappe.throw(_("No responsibilities found for {0}").format(self.employee_name))
-
-	def on_submit(self):
-		no_reliever_rows = []
-		not_accepted_rows = []
-
-		for item in self.handover_items:
-			if not item.reliever:
-				no_reliever_rows.append(str(item.idx))
-
-			if item.status != "Accepted":
-				not_accepted_rows.append(str(item.idx))
-
-		if no_reliever_rows:
-			frappe.throw(
-				msg=_("Ensure to set the reliever in row(s) {0} and then proceed").format(", ".join(no_reliever_rows)),
-				title=_("No Reliever Set")
-			)
-
-		if not_accepted_rows:
-			frappe.throw(
-				msg=_("Ensure that the reliever in row(s) {0} has accepted and update the status.").format(", ".join(not_accepted_rows)),
-				title=_("Not Accepted")
-			)
-
-		self.db_set("status", "Submitted")
-
-		if self.leave_start_date == today():
-			self.action_handover(revert=False)
-
 	@frappe.whitelist()
 	def action_handover(self, revert=False):
 		if revert and self.employee_user_id != frappe.session.user:

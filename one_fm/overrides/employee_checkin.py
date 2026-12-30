@@ -68,7 +68,9 @@ class EmployeeCheckinOverride(EmployeeCheckin):
 					current_shift_obj = curr_shift['data']
 					curr_shift = current_shift_obj.as_dict()
 					start_date = curr_shift["start_date"].strftime("%Y-%m-%d")
-					existing_perm = frappe.db.sql(f""" select name from `tabShift Permission` where date = '{start_date}' and employee = '{self.employee}' and permission_type = '{perm_map[self.log_type]}' and workflow_state = 'Approved' """, as_dict=1)
+					existing_perm = frappe.get_all("Shift Permission", filters={
+						"date": start_date, "employee": self.employee, "permission_type": perm_map[self.log_type], "workflow_state": "Approved"
+					})
 					self.shift_assignment = curr_shift["name"]
 					self.operations_shift = curr_shift["shift"]
 					self.roster_type = curr_shift['roster_type']
@@ -87,8 +89,11 @@ class EmployeeCheckinOverride(EmployeeCheckin):
 							self.time = curr_shift["end_datetime"]
 							self.skip_auto_attendance = 0
 							self.shift_permission = existing_perm[0]["name"]
+		except frappe.ValidationError:
+			raise
 		except Exception as e:
-			frappe.throw(frappe.get_traceback())
+			frappe.log_error(title="Employee Checkin Validation", defer_insert=True)
+			frappe.throw(_("The check-in could not be saved. Please contact support."), exc=frappe.ValidationError)
 
 		# Mobile App checkins store their GPS as a "latitude,longitude" string in
 		# device_id but leave the latitude/longitude float fields at 0, so populate
@@ -133,9 +138,13 @@ class EmployeeCheckinOverride(EmployeeCheckin):
 
 
 	def validate_duplicate_log(self):
-		doc = frappe.db.sql(f""" select name from `tabEmployee Checkin` where employee = '{self.employee}' and shift_assignment ='{self.shift_assignment}' and time = '{self.time}' and (NOT name = '{self.name}')""", as_dict=1)
+		if not self.shift_assignment:
+			return
+		doc = frappe.db.exists("Employee Checkin", {
+			"employee": self.employee, "shift_assignment": self.shift_assignment, "time": self.time, "name": ["!=", cstr(self.name)]
+		})
 		if doc:
-			doc_link = frappe.get_desk_link("Employee Checkin", doc[0]["name"])
+			doc_link = frappe.get_desk_link("Employee Checkin", doc)
 			frappe.throw(
 				_("This employee already has a log with the same timestamp.{0}").format("<Br>" + doc_link)
 			)
@@ -352,26 +361,6 @@ def after_insert_background(employee_checkin,current_shift):
 					message = _("{employee} has checked in on an unassigned shift".format(employee=self.employee_name))
 					for_users = [supervisor]
 					create_notification_log(subject, message, for_users, self)
-					
-
-
-@frappe.whitelist()
-def get_current_shift_checkin(employee):
-	# fetch datetime
-	current_datetime = now_datetime()
-
-	# fetch the last shift assignment
-	shift = frappe.db.sql(f""" select name, shift, shift_type, start_date, start_datetime, end_datetime, roster_type from `tabShift Assignment` where employee = '{employee}' order by creation desc limit 1 """, as_dict=1)
-	if shift:
-		before_time, after_time = frappe.db.sql(f""" select begin_check_in_before_shift_start_time, allow_check_out_after_shift_end_time from `tabShift Type` where name = '{shift[0]["shift_type"]}' """)[0]
-		if shift[0]["start_datetime"] and shift[0]["end_datetime"]:
-			# include early entry and late exit time
-			start_time = shift[0]["start_datetime"] - timedelta(minutes=before_time)
-			end_time = shift[0]["end_datetime"] + timedelta(minutes=after_time)
-
-			# Check if current time is within the shift start and end time.
-			if start_time <= current_datetime <= end_time:
-				return shift
 
 
 def get_shift_from_checkin(checkin):
@@ -399,7 +388,9 @@ def notify_supervisor_about_late_entry(checkin):
 			return # return if employee checkin is created from shift permission
 		auto_attendance_employee = frappe.get_value("Employee", {'name':checkin.employee}, ['auto_attendance'])
 		if auto_attendance_employee == 0:
-			shift_permission = frappe.db.sql(f""" select name from `tabShift Permission` where employee = '{checkin.employee}' and date = '{now_datetime().date()}' and log_type = 'IN' and workflow_state IN ('Pending','Approved') ;  """)
+			shift_permission = frappe.get_all("Shift Permission", filters={
+				"employee": checkin.employee, "date": now_datetime().date(), "log_type": "IN", "workflow_state": ["in", ["Pending", "Approved"]]
+			})
 			checkin_shift_assignment = False
 			if checkin.shift_assignment:
 				checkin_shift_assignment = last_shift_assignment = checkin.shift_assignment

@@ -29,16 +29,18 @@ def verify_pid(pid):
     verified_pid = frappe.db.get_value("GP Letter Request", filters = {"pid": pid}, fieldname = "pid")
     return verified_pid if verified_pid else False
 
-@frappe.whitelist(allow_guest = True)
-def get_candidates(pid):
+@frappe.whitelist()
+def get_candidates(pid: str):
+    frappe.has_permission("GP Letter Request", "write", throw=True)
     gp_letter_request = frappe.db.get_value("GP Letter Request", filters = {"pid": pid}, fieldname = "name")
 
     candidates = frappe.db.sql("select name, candidate_name, gp_letter_attachment from `tabGP Letter` where gp_letter_request_reference='{0}'".format(gp_letter_request))
     if candidates:
         return candidates
 
-@frappe.whitelist(allow_guest = True)
-def get_attachment_details(data, qp_letter):
+@frappe.whitelist(methods=["POST", "PUT"])
+def get_attachment_details(data: str, qp_letter: str):
+    frappe.has_permission("GP Letter Request", "write", throw=True)
 
     form_data = json.loads(data)
 

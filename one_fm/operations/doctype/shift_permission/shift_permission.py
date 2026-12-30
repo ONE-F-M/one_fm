@@ -6,7 +6,6 @@ from datetime import datetime
 import frappe
 from frappe.model.document import Document
 from frappe.utils import getdate, format_date, format_time
-from frappe.workflow.doctype.workflow_action.workflow_action import apply_workflow
 from frappe import _
 from frappe.desk.form.assign_to import add
 from one_fm.api.notification import create_notification_log, get_employee_user_id
@@ -314,28 +313,6 @@ def fetch_approver(employee, date=None):
 
 	frappe.throw("No shift assigned to {employee}".format(employee=employee))
 
-
-# approve open shift permission before marking attendance
-def approve_open_shift_permission(start_date, end_date):
-	try:
-		shift_permissions = frappe.db.sql(f"""
-			SELECT sp.name FROM `tabShift Permission` sp JOIN `tabShift Assignment` sa
-			ON sa.name=sp.assigned_shift
-			WHERE sa.start_date ='{start_date}' and sa.end_date <='{end_date}'
-			AND sa.is_replaced = 0
-			AND sp.workflow_state='Pending Approver' AND sp.docstatus=0
-		""", as_dict=1)
-		# apply workflow
-		error_list = """"""
-		for i in shift_permissions:
-			try:
-				shift_permission = frappe.get_doc("Shift Permission", i.name)
-				apply_workflow(shift_permission, 'Approve')
-			except Exception as e:
-				error_list += str(e)+'\n\n'
-		if error_list:frappe.log_error(message=error_list, title='Shift Permission')
-	except Exception as e:
-		frappe.log_error(message=frappe.get_traceback(), title='Shift Permission')
 
 def create_checkin(shift_permission):
 	# create checkin from shift permission

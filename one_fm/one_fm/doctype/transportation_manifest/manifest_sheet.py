@@ -27,6 +27,8 @@ import json
 import frappe
 from frappe import _
 
+from one_fm.one_fm.doctype.transportation_manifest.manifest_lock_notice import send_lock_notification
+
 # Camp-collapse mirrored from the manifest compiler (kept in sync deliberately) so a
 # passenger checked in at any Mahboula sub-camp reads as the one "Mahboula Camp"
 # banner on the sheet. Inlined rather than imported to keep this API lightweight.
@@ -289,13 +291,17 @@ def complete_stop(
 	# Today's roster, not the label stored at the last save: a rider who went on Day Off
 	# since then could neither be checked in nor let the stop close. Not saved here.
 	doc.stamp_off_duty_status()
-	unchecked = [
-		row.employee_name or row.employee
+	stop_rows = [
+		row
 		for row in doc.transportation_manifest_details
-		if row.employee_action == "Boarding"
-		and (not card_rows or row.name in card_rows)
+		if (not card_rows or row.name in card_rows)
 		and int(row.stop_sequence or 1) == stop_sequence
 		and (trip_id is None or str(row.trip_id or "") == str(trip_id or ""))
+	]
+	unchecked = [
+		row.employee_name or row.employee
+		for row in stop_rows
+		if row.employee_action == "Boarding"
 		and not row.attendance_status
 		# Day Off / Leave riders are not boarding, so they hold no stop open.
 		and not row.off_duty_status
@@ -307,7 +313,9 @@ def complete_stop(
 			)
 		)
 
-	return _set_active_stop(manifest, stop_sequence + 1, trip_id)
+	sheet = _set_active_stop(manifest, stop_sequence + 1, trip_id)
+	sheet["lock_notification"] = send_lock_notification(doc, stop_rows, stop_sequence, trip_id)
+	return sheet
 
 
 @frappe.whitelist(methods=["POST"])

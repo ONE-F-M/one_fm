@@ -63,7 +63,6 @@ function issue_penalty(element, penalty_code){
                 frappe.xcall('one_fm.api.tasks.issue_penalty',{
                     employee, date, penalty_code, shift, issuing_user, penalty_location
                 })
-                frappe.msgprint(_("{0} Has been penalised".format(employee)));
             },
             error => {
                 switch(error.code) {

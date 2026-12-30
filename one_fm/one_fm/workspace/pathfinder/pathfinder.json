@@ -17,7 +17,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Pathfinder",
-   "link_count": 5,
+   "link_count": 3,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
@@ -45,16 +45,6 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Process Roadmap",
-   "link_count": 0,
-   "link_to": "Process Roadmap",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
    "label": "Adhoc Development List",
    "link_count": 0,
    "link_to": "Adhoc Development",
@@ -63,7 +53,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-04-22 00:17:29.717206",
+ "modified": "2026-12-23 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "One Fm",
  "name": "Pathfinder",

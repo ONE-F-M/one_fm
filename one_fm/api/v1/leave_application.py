@@ -436,6 +436,10 @@ def create_new_leave_application(employee_id: str = None, from_date: str = None,
         else:
             doc = new_leave_application(employee, from_date, to_date, leave_type, "Open", reason, leave_approver,reliever, resumption_date=resumption_date)
         return response("Success", 201, doc)
+    except frappe.ValidationError as error:
+        frappe.db.rollback()
+        frappe.clear_messages()
+        return response(_("Leave Not Allowed"), 400, None, strip_html(cstr(error)))
     except Exception as error:
         frappe.log_error(
             title=f"Mobile API: leave_application.create_new_leave_application | {employee_id}",
