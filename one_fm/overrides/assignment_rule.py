@@ -74,26 +74,87 @@ def get_workflow_assignment_rule_description(doc, user):
     message_html += get_workflow_action_buttons(doc, user)
     return message_html
 
+def get_release_status(allocated_to):
+    """
+    Status for a ToDo that an assignment rule takes back.
+
+    The rule fires as whoever saved the document. If that is the assignee, they
+    actioned the record (for example approved it), so their ToDo is Closed.
+    Anyone else moving the record, or a reassignment, withdraws it: Cancelled.
+    """
+    return "Closed" if frappe.session.user == allocated_to else "Cancelled"
+
+
+def release_open_assignments(doctype, name, assignment_rule=None):
+    """
+    Take back the Open ToDos on a document, Closed or Cancelled per assignee.
+    ToDos already Closed or Cancelled are left as they are.
+    """
+    filters = {"reference_type": doctype, "reference_name": str(name), "status": "Open"}
+    if assignment_rule:
+        filters["assignment_rule"] = assignment_rule
+
+    todos = frappe.get_all("ToDo", fields=["name", "allocated_to"], filters=filters)
+    for todo in todos:
+        assign_to.set_status(
+            doctype,
+            name,
+            todo=todo.name,
+            assign_to=todo.allocated_to,
+            status=get_release_status(todo.allocated_to),
+            ignore_permissions=True,
+        )
+    return todos
+
+
+def clear_assignment(self, doc):
+    """
+    Replaces AssignmentRule.clear_assignment. Core sets every ToDo on the
+    document to Cancelled, even when the assignee approved it and even when the
+    ToDo was already Closed.
+    """
+    if not self.safe_eval("unassign_condition", doc):
+        return None
+
+    doctype, name = doc.get("doctype"), doc.get("name")
+    if not frappe.db.exists("ToDo", {"reference_type": doctype, "reference_name": str(name)}):
+        return False
+
+    release_open_assignments(doctype, name)
+    return True
+
+
+def get_assignments(doc):
+    """
+    Replaces assignment_rule.get_assignments. Core counts Closed ToDos as active,
+    so a Closed ToDo kept the rules from assigning the next person and was
+    reopened by reopen_closed_assignment on the next save.
+    """
+    return frappe.get_all(
+        "ToDo",
+        fields=["name", "assignment_rule"],
+        filters={"reference_type": doc.get("doctype"), "reference_name": str(doc.get("name")), "status": "Open"},
+        limit=5,
+    )
+
+
+def reopen_closed_assignment(doc):
+    """
+    Replaces assignment_rule.reopen_closed_assignment, which reopened every
+    Closed ToDo on the document whenever a rule's close condition was not met
+    (always, for rules without one). A Closed ToDo now stays Closed. If the
+    record comes back to someone, apply() assigns them a new ToDo, because
+    get_assignments no longer counts Closed ones.
+    """
+    return False
+
+
 def do_assignment(self, doc):
     # clear existing assignment, to reassign
     if frappe.session.user == "Guest":
         frappe.set_user('Administrator')
 
-    active_assignments = frappe.get_all(
-        "ToDo",
-        fields=["name", "allocated_to"],
-        filters={"reference_type": doc.get("doctype"), "reference_name": doc.get("name"), "status": "Open", "assignment_rule": self.name},
-        ignore_permissions=True,
-    )
-    for assignment in active_assignments:
-        assign_to.set_status(
-            doc.get("doctype"), 
-            doc.get("name"), 
-            todo=assignment.name, 
-            assign_to=assignment.allocated_to, 
-            status="Cancelled", 
-            ignore_permissions=True
-        )
+    release_open_assignments(doc.get("doctype"), doc.get("name"), assignment_rule=self.name)
 
 
     user = self.get_user(doc)

@@ -1,6 +1,6 @@
 import json
 import frappe
-from frappe.utils import get_url_to_form, getdate
+from frappe.utils import convert_utc_to_system_timezone, get_datetime, get_url_to_form, getdate
 from bs4 import BeautifulSoup
 from datetime import datetime,timezone, timedelta
 from one_fm.processor import is_user_id_company_prefred_email_in_employee, sendemail
@@ -45,27 +45,123 @@ def set_todo_type_from_refernce_doc(doc):
 def is_google_task_synchronization_enabled():
     return frappe.db.get_single_value("ONEFM General Setting", "google_task_synchronization_enabled")
 
-def get_google_task_service(employee_email):
-    """Return Google Tasks API service for the given employee email. Logs and returns None on error."""
+GOOGLE_TASKS_SCOPE = "https://www.googleapis.com/auth/tasks"
+# A user Google refused is not asked again for this long, so a fix in the Google Admin console
+# takes effect within the hour instead of the next day.
+GOOGLE_REFUSAL_PAUSE_SECONDS = 60 * 60
+DAY_SECONDS = 24 * 60 * 60
 
-    if not is_user_id_company_prefred_email_in_employee(employee_email):
-        frappe.log_error(
-            message="Employee {0} does not have a Google account associated.".format(employee_email), 
-            title="Google Task Service Error - Employee Email: {0}".format(employee_email)
+
+def _google_cache_key(*parts):
+    # Every key is written with an expiry, so read it with expires=True: that skips the
+    # per-request copy, which a write with an expiry does not update.
+    return "one_fm:google_tasks:" + ":".join(str(p) for p in parts)
+
+
+def _log_google_error_once_a_day(key, title, message):
+    """Write an Error Log for this key at most once a day."""
+    cache_key = _google_cache_key("logged", frappe.utils.today(), key)
+    if frappe.cache.get_value(cache_key, expires=True):
+        return
+    frappe.cache.set_value(cache_key, 1, expires_in_sec=DAY_SECONDS)
+    frappe.log_error(title=title, message=message)
+
+
+def _google_refused(employee_email, error):
+    """Remember that Google refused this user, and report it at most once a day.
+
+    unauthorized_client means the service account itself is not allowed to act for users with
+    the Tasks scope. While nobody has synced today, that is a missing permission, so one message
+    for the administrator is written instead of one per user.
+    """
+    frappe.cache.set_value(
+        _google_cache_key("refused", employee_email), 1, expires_in_sec=GOOGLE_REFUSAL_PAUSE_SECONDS
+    )
+    text = str(error)
+    nobody_synced_today = not frappe.cache.get_value(_google_cache_key("ok", frappe.utils.today()), expires=True)
+    if "unauthorized_client" in text and nobody_synced_today:
+        from one_fm.one_fm.google_credentials import load_service_account_info
+
+        try:
+            info = load_service_account_info()
+            account = "{0} (client ID {1})".format(info.get("client_email"), info.get("client_id"))
+        except Exception:
+            account = "the ONE FM service account"
+        _log_google_error_once_a_day(
+            "permission_missing",
+            "Google Tasks: permission missing for the ONE FM service account",
+            "Google refused {2} for Google Tasks, and no user has synced today. If every user is "
+            "refused, the service account is not allowed to act for users: in the Google Admin "
+            "console, under Security > Access and data control > API controls > Domain-wide "
+            "delegation, add {0} with the scope {1}. Google said: {3}".format(
+                account, GOOGLE_TASKS_SCOPE, employee_email, text
+            ),
         )
+    else:
+        _log_google_error_once_a_day(
+            "refused:" + employee_email,
+            "Google Tasks: Google refused {0}".format(employee_email),
+            text,
+        )
+
+
+def get_google_task_service(employee_email):
+    """Return Google Tasks API service for the given employee email, or None when there is none.
+
+    The access token is fetched here, so a refusal from Google shows up once in this function
+    instead of in every caller. A refused user is skipped for an hour and each problem is logged
+    at most once a day. A network failure still returns the service, so the caller's own error
+    handling (and its retry) runs as before.
+    """
+    if not employee_email or not is_user_id_company_prefred_email_in_employee(employee_email):
+        _log_google_error_once_a_day(
+            "no_account:" + str(employee_email),
+            "Google Task Service Error - Employee Email: {0}".format(employee_email),
+            "Employee {0} does not have a Google account associated.".format(employee_email),
+        )
+        return None
+
+    if frappe.cache.get_value(_google_cache_key("refused", employee_email), expires=True):
         return None
 
     # Key from ONEFM General Setting > Google > Service Account JSON, falling
     # back to private/files/gcp.json for sites still carrying the file.
-    from one_fm.one_fm.google_credentials import get_service
+    from google.auth.exceptions import RefreshError, TransportError
+    from google.auth.transport.requests import Request
+    from googleapiclient.discovery import build
+
+    from one_fm.one_fm.google_credentials import get_credentials
 
     try:
-        return get_service(
-            "tasks", "v1", ["https://www.googleapis.com/auth/tasks"], subject=employee_email
-        )
+        credentials = get_credentials([GOOGLE_TASKS_SCOPE], subject=employee_email)
     except Exception as e:
-        frappe.log_error(title="Error reading Google credentials", message=str(e))
+        _log_google_error_once_a_day("credentials", "Error reading Google credentials", str(e))
         return None
+
+    try:
+        credentials.refresh(Request())
+    except RefreshError as e:
+        if getattr(e, "retryable", False):
+            pass  # Google's token service is down for now; let the caller's retry handle it
+        else:
+            _google_refused(employee_email, e)
+            return None
+    except TransportError:
+        pass  # no connection to Google; let the caller's retry handle it
+    else:
+        frappe.cache.set_value(_google_cache_key("ok", frappe.utils.today()), 1, expires_in_sec=DAY_SECONDS)
+
+    return build("tasks", "v1", credentials=credentials, cache_discovery=False)
+
+def queue_google_task_retry(todo, action, error):
+    """Keep a Google Tasks action that failed because Google was unavailable, for a later retry.
+
+    Called from the ToDo Processa scripts' except blocks. Returns True when the action was queued,
+    False when the error is not a service outage (the script then handles it as before).
+    """
+    from one_fm.one_fm.doctype.google_task_sync_retry.google_task_sync_retry import queue_retry
+
+    return queue_retry(todo, action, error)
 
 def create_description_for_google_todo(doc):
     """Generate a plain text description for Google Task from ToDo details."""
@@ -119,8 +215,33 @@ def get_mapped_status_from_google_task(task):
         return "Closed"
     return "Open"
 
-@frappe.whitelist()
+def is_erp_origin_todo(todo):
+    """A ToDo made in ERP (it has a reference, or its source is not Google Task) owns its own fields."""
+    return bool(todo.reference_type) or todo.custom_source != "Google Task"
+
+
+def resolve_status_for_terminal_todo(todo, google_task, mapped_status):
+    """The status the sync may give a ToDo, read before anything is written to it.
+
+    A Closed or Cancelled ToDo keeps its status when its Google Task was deleted, or was not
+    changed after the ToDo (Google "updated" is UTC, ToDo "modified" is system time).
+    """
+    if todo.status not in ("Closed", "Cancelled"):
+        return mapped_status
+    if google_task.get("deleted"):
+        return todo.status
+    google_updated = convert_utc_to_system_timezone(
+        datetime.fromisoformat(google_task["updated"].replace("Z", "+00:00"))
+    ).replace(tzinfo=None)
+    if google_updated <= get_datetime(todo.modified):
+        return todo.status
+    return mapped_status
+
+
+@frappe.whitelist(methods=["POST"])
 def sync_google_tasks_with_todos():
+    # The ONEFM General Setting button; it syncs every user, so only a System Manager may run it
+    frappe.only_for("System Manager")
     try:
         # Skip if general trigger is not enabled
         if not is_google_task_synchronization_enabled():
@@ -142,14 +263,16 @@ def sync_google_tasks_with_todos():
         return { "error": True, "message" : str(e) }
 
 
-@frappe.whitelist()
-def sync_google_tasks_for_users(user_emails=[], timedelta_kwargs=None):
+def sync_google_tasks_for_users(user_emails=None, timedelta_kwargs=None):
+    # Not whitelisted; it runs only as the background job queued above, or from a patch
     all_google_tasks = []
 
     # Iterate through user emails having google account and fetch each user's tasks
-    for user_email in user_emails:
+    for user_email in user_emails or []:
         try:
             service = get_google_task_service(user_email)
+            if not service:
+                continue
 
             if timedelta_kwargs is None:
                 timedelta_kwargs = {"minutes": 5}
@@ -185,10 +308,14 @@ def sync_google_tasks_for_users(user_emails=[], timedelta_kwargs=None):
             if todos:
                 # If ToDo already exists
                 todo = frappe.get_doc("ToDo", todos[0]["name"])
-                todo.db_set("description", task_description)
-                todo.db_set("custom_google_task_title", task_title)
-                todo.db_set("date", due_date)
-                todo.db_set("allocated_to", allocated_to)
+                # Same rules as the Processa sync scripts. Decide the status first,
+                # because the field writes below change todo.modified.
+                mapped_status = resolve_status_for_terminal_todo(todo, google_task, mapped_status)
+                if not is_erp_origin_todo(todo):
+                    todo.db_set("description", task_description)
+                    todo.db_set("custom_google_task_title", task_title)
+                    todo.db_set("date", due_date)
+                    todo.db_set("allocated_to", allocated_to)
 
                 # If status doesnot match
                 if mapped_status != todo.status:
@@ -204,6 +331,9 @@ def sync_google_tasks_for_users(user_emails=[], timedelta_kwargs=None):
                     else:
                         todo.db_set("status", mapped_status)
             else:
+                # A deleted or hidden Google Task has nothing to bring into ERP
+                if google_task.get("deleted") or google_task.get("hidden"):
+                    continue
                 # If ToDo doesn't exist, create a new ToDo with google task details
                 new_todo = frappe.get_doc({
                     "doctype": "ToDo",
