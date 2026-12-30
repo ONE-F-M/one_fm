@@ -235,12 +235,17 @@ class TestLegacyGoogleTaskSync(FrappeTestCase):
             task["deleted"] = True
         return task
 
-    def run_sync(self, *tasks):
+    def run_sync(self, *tasks, on_commit=None):
         service = MagicMock()
         service.tasks.return_value.list.return_value.execute.return_value = {"items": list(tasks)}
-        with patch("one_fm.overrides.todo.get_google_task_service", return_value=service):
+        # The sync commits before it reads a ToDo; keep the test inside its rollback
+        with patch("one_fm.overrides.todo.get_google_task_service", return_value=service), \
+                patch("one_fm.overrides.todo.frappe.db.commit", side_effect=on_commit):
             todo_mod.sync_google_tasks_for_users(user_emails=[self.USER])
         return service
+
+    def google_updates(self, service):
+        return [c.kwargs for c in service.tasks.return_value.update.call_args_list]
 
     def value(self, name, field):
         import frappe
@@ -255,6 +260,51 @@ class TestLegacyGoogleTaskSync(FrappeTestCase):
         name, task_id = self.make_todo(status="Closed", minutes_ago=60)
         self.run_sync(self.google_task(task_id, updated_minutes=0))
         self.assertEqual(self.value(name, "status"), "Open")
+
+    def test_closed_erp_todo_stays_closed_when_its_task_was_reopened(self):
+        # The sync's own warning edit makes the Google Task newer than the Closed ToDo
+        for source, reference_type in (("ERPNext", None), ("ERP", "Residency Payment Request")):
+            name, task_id = self.make_todo(status="Closed", source=source, reference_type=reference_type, minutes_ago=60)
+            task = self.google_task(task_id, updated_minutes=0)
+            task["title"] = "[Hey!! You cant do that, Close the task in ERPNext] - ERP title"
+            service = self.run_sync(task)
+            self.assertEqual(self.value(name, "status"), "Closed")
+            updates = self.google_updates(service)
+            self.assertEqual(len(updates), 1)
+            self.assertEqual(updates[0]["task"], task_id)
+            self.assertEqual(updates[0]["body"]["status"], "completed")
+            self.assertEqual(updates[0]["body"]["title"], "ERP title")
+            self.assertNotIn("user_email", updates[0]["body"])
+
+    def test_closed_erp_todo_with_completed_task_is_left_alone(self):
+        name, task_id = self.make_todo(status="Closed", source="ERP", reference_type="Task", minutes_ago=60)
+        service = self.run_sync(self.google_task(task_id, status="completed", updated_minutes=0))
+        self.assertEqual(self.value(name, "status"), "Closed")
+        self.assertEqual(self.google_updates(service), [])
+
+    def test_cancelled_erp_todo_stays_cancelled(self):
+        name, task_id = self.make_todo(status="Cancelled", source="ERP", reference_type="Task", minutes_ago=60)
+        service = self.run_sync(self.google_task(task_id, updated_minutes=0))
+        self.assertEqual(self.value(name, "status"), "Cancelled")
+        self.assertEqual(self.google_updates(service), [])
+
+    def test_todo_closed_while_the_job_runs_gets_no_warning(self):
+        # The job started while the ToDo was Open; the user's close becomes visible at the commit
+        import frappe
+        name, task_id = self.make_todo(status="Open", source="ERP", reference_type="Task", minutes_ago=60)
+        close = lambda: frappe.db.set_value("ToDo", name, "status", "Closed", update_modified=False)
+        service = self.run_sync(self.google_task(task_id, status="completed"), on_commit=close)
+        self.assertEqual(self.value(name, "status"), "Closed")
+        self.assertEqual(self.google_updates(service), [])
+
+    def test_open_erp_todo_completed_in_google_still_gets_the_warning(self):
+        name, task_id = self.make_todo(status="Open", source="ERP", reference_type="Task")
+        service = self.run_sync(self.google_task(task_id, status="completed"))
+        self.assertEqual(self.value(name, "status"), "Open")
+        updates = self.google_updates(service)
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(updates[0]["body"]["status"], "needsAction")
+        self.assertTrue(updates[0]["body"]["title"].startswith("[Hey!!"))
 
     def test_deleted_google_task_does_not_flip_closed_todo(self):
         name, task_id = self.make_todo(status="Closed", minutes_ago=60)
