@@ -10,7 +10,7 @@ from frappe.utils import cint, cstr, getdate, add_months, add_days, strip_html
 from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on, get_leave_allocation_records, get_leave_details
 
 from one_fm.api.tasks import get_action_user,get_notification_user
-from one_fm.api.v1.utils import check_own_employee, get_own_employee, log_access_mismatch, not_own_employee_response, response, validate_date
+from one_fm.api.v1.utils import check_own_employee, get_own_employee, has_employee_access, log_access_mismatch, not_own_employee_response, response, validate_date
 from one_fm.utils import check_if_backdate_allowed, get_approver, get_approver_user
 from one_fm.api.utils import validate_sick_leave_attachment
 
@@ -517,8 +517,10 @@ def fetch_leave_approver(employee: str) -> str:
     Returns:
         str: user id of leave approver
     """
-    approver = get_approver_user(employee)
-    return approver
+    if not has_employee_access(employee):
+        frappe.throw(_("You can only do this for your own account."), frappe.PermissionError)
+
+    return get_approver_user(employee)
 
 
 def proof_document_required_for_leave_type(leave_type):

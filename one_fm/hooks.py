@@ -401,7 +401,7 @@ doc_events = {
 		"on_update": "one_fm.utils.supplier_group_on_update",
 	},
 	"Bank Account": {
-		"after_insert": "one_fm.api.doc_methods.bank_account.after_insert",
+		"autoname": "one_fm.overrides.bank_account.autoname",
 		"on_trash": "one_fm.utils.bank_account_on_trash",
 		"validate": [
 			"one_fm.utils.validate_iban_is_filled",
@@ -721,6 +721,8 @@ scheduler_events = {
 			#"one_fm.api.tasks.automatic_checkout",
 			"one_fm.one_fm.doctype.password_reset_token.password_reset_token.revoke_password_tokens",
 			"one_fm.one_fm.doctype.temporary_access_request.access.sync_all_temporary_access",
+			# Retry Google Tasks actions that failed while Google was unavailable
+			"one_fm.one_fm.doctype.google_task_sync_retry.google_task_sync_retry.process_due_retries",
 		],
 		"30 10 * * *": [
 			'one_fm.utils.create_gp_letter_request'

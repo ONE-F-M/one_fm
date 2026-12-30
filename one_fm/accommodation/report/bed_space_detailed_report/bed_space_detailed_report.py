@@ -27,7 +27,7 @@ def get_columns():
 
 def get_data(filters):
 	data=[]
-	acc_list=frappe.db.sql("""select * from `tabAccommodation`""",as_dict=1)
+	acc_list=frappe.qb.from_("Accommodation").select("*").run(as_dict=True)
 	for acc in acc_list:
 		for gender in ["Male", "Female"]:
 			filters['accommodation'] = acc.name

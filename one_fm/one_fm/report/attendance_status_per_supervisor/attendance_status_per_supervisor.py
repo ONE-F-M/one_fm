@@ -4,6 +4,7 @@
 from frappe.utils import getdate
 from datetime import timedelta, date
 import frappe
+from frappe.query_builder.functions import Count
 
 
 def execute(filters=None):
@@ -14,41 +15,42 @@ def execute(filters=None):
 
 
 def fetch_created_attendance_check(supervisor,filters):
-    created_query = f"""
-            select  DATE_FORMAT(ac.date, '%d-%b') AS formatted_date, IFNULL(count(ac.name),0) as number from 
-            `tabAttendance Check`ac JOIN `tabEmployee`emp on ac.shift_supervisor = emp.name 
-               where emp.employee_name  = '{supervisor}' and ac.date BETWEEN 
-               '{filters.get("from_date")}' and '{filters.get("to_date")}' and ac.docstatus = 1 
-            GROUP BY ac.date
-              """
-    
-    present_query = f"""
-            select  DATE_FORMAT(ac.date, '%d-%b') AS formatted_date, IFNULL(count(ac.name),0) as number from 
-            `tabAttendance Check`ac JOIN `tabEmployee`emp on ac.shift_supervisor = emp.name 
-               where emp.employee_name  = '{supervisor}' and ac.date BETWEEN 
-               '{filters.get("from_date")}' and '{filters.get("to_date")}' and ac.docstatus = 1 and ac.attendance_status = 'Present'
-            GROUP BY ac.date
-              """
-    
-    created_rs = frappe.db.sql(created_query,as_dict=1)
-    created_rd = {row.formatted_date:row.number for row in created_rs}
-    present_rs = frappe.db.sql(present_query,as_dict=1)
-    present_rd = {row.formatted_date:row.number for row in present_rs}
+    created_rd = count_attendance_checks(supervisor, filters)
+    present_rd = count_attendance_checks(supervisor, filters, attendance_status="Present")
     return [created_rd,present_rd]
+
+
+def count_attendance_checks(supervisor, filters, attendance_status=None):
+    Check = frappe.qb.DocType("Attendance Check")
+    Employee = frappe.qb.DocType("Employee")
+    query = (
+        frappe.qb.from_(Check)
+        .inner_join(Employee).on(Check.shift_supervisor == Employee.name)
+        .select(Check.date, Count(Check.name).as_("number"))
+        .where(Employee.employee_name == str(supervisor))
+        .where(Check.date[filters.get("from_date"):filters.get("to_date")])
+        .where(Check.docstatus == 1)
+        .groupby(Check.date)
+    )
+    if attendance_status:
+        query = query.where(Check.attendance_status == attendance_status)
+    return {row.date.strftime('%d-%b'): row.number for row in query.run(as_dict=True)}
     
 
 def fetch_daily_count(supervisor,filters):
     #Fetch the daily checkin and attendance check of each supervisor
-    
-    query = f"""
-            select  DATE_FORMAT(ecn.date, '%d-%b') AS formatted_date, IFNULL(count(ecn.name),0) as number from `tabEmployee Checkin`ecn JOIN `tabOperations Shift`ops on ops.name = ecn.operations_shift 
-               where ecn.log_type = "IN" and ops.supervisor_name = '{supervisor}' and ecn.date BETWEEN 
-               '{filters.get("from_date")}' and '{filters.get("to_date")}'
-            GROUP BY ecn.date
-              """
-    result_set = frappe.db.sql(query,as_dict=1)
-    result_dict = {row.formatted_date:row.number for row in result_set}
-    return result_dict
+    Checkin = frappe.qb.DocType("Employee Checkin")
+    Shift = frappe.qb.DocType("Operations Shift")
+    result_set = (
+        frappe.qb.from_(Checkin)
+        .inner_join(Shift).on(Shift.name == Checkin.operations_shift)
+        .select(Checkin.date, Count(Checkin.name).as_("number"))
+        .where(Checkin.log_type == "IN")
+        .where(Shift.supervisor_name == str(supervisor))
+        .where(Checkin.date[filters.get("from_date"):filters.get("to_date")])
+        .groupby(Checkin.date)
+    ).run(as_dict=True)
+    return {row.date.strftime('%d-%b'): row.number for row in result_set}
 
 
 
@@ -57,14 +59,15 @@ def fetch_data(filters):
     init_dict = {}
     for one in column_names.values():
         init_dict[one] = 0
-    query = f"""
-                SELECT DISTINCT ecn.operations_shift,ops.supervisor_name
-                FROM `tabEmployee Checkin`ecn JOIN `tabOperations Shift`ops ON 
-                ops.name = ecn.operations_shift  
-                WHERE ecn.date BETWEEN '{filters.get("from_date")}' and '{filters.get("to_date")}'
-
-            """
-    result_set = frappe.db.sql(query,as_dict=1)
+    Checkin = frappe.qb.DocType("Employee Checkin")
+    Shift = frappe.qb.DocType("Operations Shift")
+    result_set = (
+        frappe.qb.from_(Checkin)
+        .inner_join(Shift).on(Shift.name == Checkin.operations_shift)
+        .select(Checkin.operations_shift, Shift.supervisor_name)
+        .distinct()
+        .where(Checkin.date[filters.get("from_date"):filters.get("to_date")])
+    ).run(as_dict=True)
     if result_set:
         unique_supervisors = list(set([i.supervisor_name for i in result_set]))
         datapack = update_data(unique_supervisors,filters,init_dict,column_names)

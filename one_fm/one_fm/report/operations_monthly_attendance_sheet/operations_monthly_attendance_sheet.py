@@ -3,6 +3,7 @@
 
 import frappe
 from frappe import _
+from frappe.desk.query_report import get_report_doc
 from frappe.query_builder.functions import Extract
 from frappe.utils import cint, cstr, getdate, nowdate
 from calendar import monthrange
@@ -429,6 +430,7 @@ def get_attendance_status(filters, employee_non_day_off_attendance, employee_day
 @frappe.whitelist()
 def get_attendance_years():
 	"""Returns all the years for which attendance records exist"""
+	get_report_doc("Operations Monthly Attendance Sheet")
 	Attendance = frappe.qb.DocType("Attendance")
 	year_list = (
 		frappe.qb.from_(Attendance).select(Extract("year", Attendance.attendance_date).as_("year")).distinct()

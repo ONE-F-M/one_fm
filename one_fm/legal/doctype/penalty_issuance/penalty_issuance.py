@@ -5,8 +5,10 @@
 from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
-from frappe.utils import cint, getdate, now_datetime
+from frappe.utils import cint, flt, getdate, now_datetime
 from frappe import _
+from pypika import CustomFunction, Interval
+from pypika.functions import Cast
 
 # The Initiate Penalty Issuance process owns the lifecycle: the checks before submit, the
 # manual-location notice to Legal and the routing to an HR Enquiry or a Legal Investigation.
@@ -44,40 +46,16 @@ def submit_through_process(doc):
 
 
 @frappe.whitelist()
-def get_current_penalty_location(location, penalty_occurence_time):
+def get_current_penalty_location(location: str, penalty_occurence_time: str):
+	frappe.has_permission("Penalty Issuance", "create", throw=True)
 	latitude, longitude = location.split(",")
-	site = frappe.db.sql("""
-		SELECT
-			(((acos(
-				sin(( {latitude} * pi() / 180))
-				*
-				sin(( loc.latitude * pi() / 180)) + cos(( {latitude} * pi() /180 ))
-				*
-				cos(( loc.latitude  * pi() / 180)) * cos((( {longitude} - loc.longitude) * pi()/180))
-			))
-			* 180/pi()) * 60 * 1.1515 * 1.609344 * 1000
-			)AS distance, os.name, os.site_location, os.project FROM `tabLocation` AS loc, `tabOperations Site` AS os
-	WHERE os.site_location = loc.name ORDER BY distance ASC """.format(latitude=latitude, longitude=longitude), as_dict=1)
+	site = get_closest_site(flt(latitude), flt(longitude))
 
-	site_name = site[0].name
-
-	if not site or (site and site[0].distance > 100):
+	if not site or site[0].distance > 100:
 		frappe.throw(_("No active shift and site found matching current time and location. Please enter manually."))
 
 	#Check for active shift at the closest site.
-	active_shift = frappe.db.sql("""
-		SELECT 
-			name 
-		FROM `tabOperations Shift`
-		WHERE 
-			site="{site_name}" AND
-			CAST("{current_time}" as datetime) 
-			BETWEEN
-				CAST(start_time as datetime) 
-			AND 
-				IF(end_time < start_time, DATE_ADD(CAST(end_time as datetime), INTERVAL 1 DAY), CAST(end_time as datetime)) 
-			
-	""".format(current_time=penalty_occurence_time, site_name=site_name), as_dict=1)
+	active_shift = get_shifts_running_at(site[0].name, penalty_occurence_time)
 
 	if len(active_shift) > 0:
 		return {
@@ -88,6 +66,44 @@ def get_current_penalty_location(location, penalty_occurence_time):
 		}
 	else:
 		return ''
+
+
+def get_closest_site(latitude: float, longitude: float):
+	"""The Operations Site nearest the point, with its distance in metres."""
+	acos, sin, cos = (CustomFunction(name, ["angle"]) for name in ("acos", "sin", "cos"))
+	pi = CustomFunction("pi", [])
+	Location = frappe.qb.DocType("Location")
+	Site = frappe.qb.DocType("Operations Site")
+	angle = acos(
+		sin(latitude * pi() / 180) * sin(Location.latitude * pi() / 180)
+		+ cos(latitude * pi() / 180) * cos(Location.latitude * pi() / 180)
+		* cos((longitude - Location.longitude) * pi() / 180)
+	)
+	distance = angle * 180 / pi() * 60 * 1.1515 * 1.609344 * 1000
+	return (
+		frappe.qb.from_(Location)
+		.inner_join(Site).on(Site.site_location == Location.name)
+		.select(distance.as_("distance"), Site.name, Site.site_location, Site.project)
+		.orderby(distance)
+		.limit(1)
+	).run(as_dict=True)
+
+
+def get_shifts_running_at(site: str, time: str):
+	"""Operations Shifts of the site whose hours cover the time, overnight ones included."""
+	add_interval = CustomFunction("DATE_ADD", ["date", "interval"])
+	when = CustomFunction("IF", ["condition", "then", "otherwise"])
+	Shift = frappe.qb.DocType("Operations Shift")
+	start = Cast(Shift.start_time, "datetime")
+	end = Cast(Shift.end_time, "datetime")
+	end = when(Shift.end_time < Shift.start_time, add_interval(end, Interval(days=1)), end)
+	return (
+		frappe.qb.from_(Shift)
+		.select(Shift.name)
+		.where(Shift.site == site)
+		.where(Cast(time, "datetime").between(start, end))
+	).run(as_dict=True)
+
 
 # Roles that see every Penalty Issuance. Legal User is the read-only viewer role, so it must
 # outrank Penalty Issuer: a supervisor holding both would otherwise see only his own penalties.
@@ -142,3 +158,24 @@ def get_filtered_employees(shift, penalty_occurence_time, as_dict=None, txt=None
 	if cint(as_dict):
 		return [{**row, "designation": designations.get(row.employee)} for row in rows]
 	return [(row.employee, row.employee_name, designations.get(row.employee)) for row in rows]
+
+
+def list_penalty_types() -> list:
+	PenaltyType = frappe.qb.DocType("Penalty Type")
+	return (
+		frappe.qb.from_(PenaltyType).select(PenaltyType.name, PenaltyType.penalty_name_arabic)
+	).run(as_dict=True)
+
+
+def list_shifts_with_location(active_only: bool = False) -> list:
+	Shift = frappe.qb.DocType("Operations Shift")
+	Site = frappe.qb.DocType("Operations Site")
+	query = (
+		frappe.qb.from_(Shift)
+		.inner_join(Site).on(Shift.site == Site.name)
+		.select(Shift.name, Shift.site, Shift.project, Site.site_location)
+		.orderby(Shift.name)
+	)
+	if active_only:
+		query = query.where(Shift.status == "Active")
+	return query.run(as_dict=True)

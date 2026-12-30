@@ -150,8 +150,7 @@ export default {
         )
       } else {
         document.querySelector('#cover-spin').style.display = 'block';
-        me.imageFiles.reference_doctype = this.job_applicant.doctype;
-        me.imageFiles.reference_docname = this.job_applicant.name;
+        me.imageFiles.magic_link = this.magicLink;
 
         let uploadImage = createResource({
         url: '/api/method/one_fm.www.job_applicant_magic_link.index.upload_image',
@@ -173,6 +172,7 @@ export default {
           me.imageFiles = {};
           document.querySelector('#cover-spin').style.display = 'none';
         },
+        onError: me.showRequestError,
       })
       uploadImage.fetch()
         console.log(uploadImage)
@@ -183,13 +183,12 @@ export default {
       let me = this;
       if(e.target.value){
         // update job applicant
-        let params = {field:e.target.name, value:e.target.value, doctype:me.job_applicant.doctype,
-          docname:me.job_applicant.name
-        }
+        let params = {field:e.target.name, value:e.target.value, magic_link:me.magicLink}
         let job_applicant = createResource({
           url: '/api/method/one_fm.www.job_applicant_magic_link.index.update_job_applicant',
           params: params,
           method: 'POST',
+          onError: me.showRequestError,
         })
         job_applicant.fetch().then(res=>{
           if(res.error){
@@ -233,8 +232,9 @@ export default {
       document.querySelector('#cover-spin').style.display = 'block';
       let complete = createResource({
           url: '/api/method/one_fm.www.job_applicant_magic_link.index.submit_job_applicant',
-          params: {job_applicant:me.job_applicant.name},
+          params: {magic_link:me.magicLink},
           method: 'POST',
+          onError: me.showRequestError,
         })
         complete.fetch().then(res=>{
           if(res.error){
@@ -264,8 +264,9 @@ export default {
       let me = this;
       let res = createResource({
         url: '/api/method/one_fm.www.job_applicant_magic_link.index.update_job_applicant',
-        params: {field: field, value: value, doctype: me.job_applicant.doctype, docname: me.job_applicant.name},
+        params: {field: field, value: value, magic_link: me.magicLink},
         method: 'POST',
+        onError: me.showRequestError,
       })
       res.fetch().then(r => {
         if (r && r.error){
@@ -283,6 +284,14 @@ export default {
         this.job_applicant.one_fm_country_code = match.name;
         this.persistField('one_fm_country_code', match.name);
       }
+    },
+    showRequestError(error){
+      document.querySelector('#cover-spin').style.display = 'none';
+      Swal.fire(
+        'Error',
+        error.exc_type === 'PermissionError' ? 'Magic link invalid or expired' : 'Your request could not be completed, please try again.',
+        'warning'
+      )
     },
     launchToast(desc) {
         var x = document.getElementById("toast")

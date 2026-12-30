@@ -15,21 +15,17 @@ def execute(filters=None):
         {"fieldname": "resolution_details", "label": "Resolution", "fieldtype": "Small Text", "width": 300},
     ]
 
-    conditions = "WHERE ticket_type = 'Bug'"
+    Ticket = frappe.qb.DocType("HD Ticket")
+    query = (
+        frappe.qb.from_(Ticket)
+        .select(
+            Ticket.name, Ticket.subject, Ticket.planning_prompts_count, Ticket.execution_prompt_count,
+            Ticket.custom_bug_buster, Ticket.resolution_details,
+        )
+        .where(Ticket.ticket_type == "Bug")
+    )
     if filters.get("from_date") and filters.get("to_date"):
-        conditions += f" AND creation BETWEEN '{filters.get('from_date')}' AND '{filters.get('to_date')}'"
-
-    data = frappe.db.sql(f"""
-        SELECT
-            name,
-            subject,
-            planning_prompts_count,
-            execution_prompt_count,
-            custom_bug_buster,
-            resolution_details
-        FROM
-            `tabHD Ticket`
-        {conditions}
-    """, as_dict=True)
+        query = query.where(Ticket.creation[filters.get("from_date"):filters.get("to_date")])
+    data = query.run(as_dict=True)
 
     return columns, data

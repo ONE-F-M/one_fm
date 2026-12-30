@@ -135,25 +135,14 @@ def get_columns(filters):
 	return columns
 
 
-def get_conditions(filters):
-	conditions = ""
-	fields = ['accommodation', 'accommodation_unit', 'accommodation_space', 'bed', 'employee', 'employee_id', 'tenant_category']
-	for field in fields:
-		if filters.get(field):
-			conditions += " and {0}='{1}' ".format(field, filters.get(field))
-	return conditions
 
 def get_data(filters):
     data = []
     current_list_only = filters.get('current_list_only')
     checkout_list_only = filters.get('checkout_list_only')
-    conditions = get_conditions(filters)
     leave_data = get_leave_data()
 
-    acc_list = frappe.db.sql("""
-        SELECT * FROM `tabAccommodation Checkin Checkout`
-        WHERE type = 'IN' {0}
-    """.format(conditions), as_dict=1)
+    acc_list = get_checkins(filters)
 
     for acc in acc_list:
         checkout = ''
@@ -225,6 +214,15 @@ def get_data(filters):
 
     return data
 
+
+def get_checkins(filters):
+	Record = frappe.qb.DocType("Accommodation Checkin Checkout")
+	query = frappe.qb.from_(Record).select("*").where(Record.type == "IN")
+	fields = ['accommodation', 'accommodation_unit', 'accommodation_space', 'bed', 'employee', 'employee_id', 'tenant_category']
+	for field in fields:
+		if filters.get(field):
+			query = query.where(Record[field] == filters.get(field))
+	return query.run(as_dict=True)
 
 def get_leave_data():
 	query = frappe.db.get_list(

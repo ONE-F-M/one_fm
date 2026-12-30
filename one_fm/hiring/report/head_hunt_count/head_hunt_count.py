@@ -4,6 +4,7 @@
 from __future__ import unicode_literals
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Count
 
 def execute(filters=None):
 	columns, data = get_columns(), get_data(filters)
@@ -17,24 +18,25 @@ def get_columns():
 		_("Total Count") + ":Data:150",
         ]
 
-def get_conditions(filters):
-	conditions = ""
-	if filters.get("source"):
-		conditions += " and lead_owner = '{0}' ".format(filters.get("source"))
-	if filters.get("from_date"):
-		conditions += " and creation>='{0}' ".format(filters.get("from_date"))
-	if filters.get("to_date"):
-		conditions += " and creation<='{0}' ".format(filters.get("to_date"))
-	return conditions
 
 def get_data(filters):
 	data=[]
-	conditions = get_conditions(filters)
-
-    #Fetch 
-	head_hunt = frappe.db.sql("""SELECT * , 
-			(select COUNT(*) from `tabHead Hunt Item` I WHERE parenttype="Head Hunt" AND parent=H.name) as count
-			from `tabHead Hunt` H where 1=1 {0} """.format(conditions),as_dict=1)
+	Head = frappe.qb.DocType("Head Hunt")
+	Item = frappe.qb.DocType("Head Hunt Item")
+	item_count = (
+		frappe.qb.from_(Item)
+		.select(Count("*"))
+		.where(Item.parenttype == "Head Hunt")
+		.where(Item.parent == Head.name)
+	)
+	query = frappe.qb.from_(Head).select(Head.name, Head.lead_owner, Head.creation, item_count.as_("count"))
+	if filters.get("source"):
+		query = query.where(Head.lead_owner == filters.get("source"))
+	if filters.get("from_date"):
+		query = query.where(Head.creation >= filters.get("from_date"))
+	if filters.get("to_date"):
+		query = query.where(Head.creation <= filters.get("to_date"))
+	head_hunt = query.run(as_dict=True)
 
 	for h in head_hunt:
 		row = [ h.name, h.lead_owner, h.creation, h.count ]

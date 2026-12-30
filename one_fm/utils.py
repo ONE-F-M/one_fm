@@ -8,6 +8,8 @@ from dateutil.relativedelta import relativedelta
 from datetime import datetime  # nosemgrep: frappe-semgrep-rules.rules.frappe-monkey-patching-not-allowed
 import pandas as pd
 from six import string_types
+from typing import Annotated
+from pydantic import Strict
 
 from firebase_admin import messaging
 import frappe
@@ -1242,7 +1244,7 @@ def validate_item(doc, method):
 
 def set_item_id(doc):
     next_item_id = "000000"
-    item_id = get_item_id_series(doc.subitem_group, doc.item_group)
+    item_id = get_last_item_id(doc.subitem_group, doc.item_group)
     if item_id:
         next_item_id = str(int(item_id)+1)
         for i in range(0, 6-len(next_item_id)):
@@ -1315,35 +1317,29 @@ def validate_get_item_group_parent(doc, method):
     doc.item_group_code = str(int(new_item_group_code_final)).zfill(3)
 
 
-@frappe.whitelist(allow_guest=True)
-def get_item_id_series(subitem_group, item_group):
+@frappe.whitelist()
+def get_item_id_series(subitem_group: str, item_group: str):
+    frappe.has_permission("Item", "read", throw=True)
+    return get_last_item_id(subitem_group, item_group)
+
+def get_last_item_id(subitem_group, item_group):
     # Check all item groups that share the same abbreviation within the same subitem_group
+    item_groups = [item_group]
     item_group_abbr = frappe.db.get_value('Item Group', item_group, 'one_fm_item_group_abbr')
     if item_group_abbr:
-        abbr_item_group_list = frappe.db.get_list('Item Group', {'one_fm_item_group_abbr': item_group_abbr})
-        if abbr_item_group_list:
-            item_id_list = []
-            for abbr_item_group in abbr_item_group_list:
-                # IMPORTANT: We must filter by subitem_group to prevent pulling item_id's from other subitem sequences (e.g. SER-CIV)
-                item_id = frappe.db.sql("select item_id from `tabItem` where subitem_group='{0}' and item_group='{1}' order by item_id desc limit 1".format(subitem_group, abbr_item_group['name']))
-                if item_id:
-                    item_id_list.append(item_id[0][0])
-            if item_id_list:
-                return get_sorted_item_id(item_id_list)
+        item_groups += frappe.db.get_list('Item Group', {'one_fm_item_group_abbr': item_group_abbr}, pluck='name')
 
-    # Fallback to the current subitem_group & item_group if it doesn't have an abbreviation but has items
-    previous_item_id = frappe.db.sql("select item_id from `tabItem` where subitem_group='{0}' and item_group='{1}' order by item_id desc limit 1".format(subitem_group, item_group))
-    if previous_item_id:
-        return previous_item_id[0][0]
-    
-    return '0000'
-
-def get_sorted_item_id(item_id_list):
-    max = item_id_list[0]
-    for item_id in item_id_list:
-        if item_id > max:
-            max = item_id
-    return max
+    # IMPORTANT: We must filter by subitem_group to prevent pulling item_id's from other subitem sequences (e.g. SER-CIV)
+    Item = DocType("Item")
+    last_item = (
+        frappe.qb.from_(Item)
+        .select(Item.item_id)
+        .where(Item.subitem_group == subitem_group)
+        .where(Item.item_group.isin(item_groups))
+        .orderby(Item.item_id, order=frappe.qb.desc)
+        .limit(1)
+    ).run()
+    return last_item[0][0] if last_item else '0000'
 
 def filter_uniform_type_description(doctype, txt, searchfield, start, page_len, filters):
 	query = """
@@ -2301,10 +2297,6 @@ def generate_code():
     return code
 
 @frappe.whitelist()
-def fetch_employee_signature(user_id):
-    return frappe.get_value("Employee", {"user_id":user_id},["employee_signature"])
-
-@frappe.whitelist()
 def get_issue_type_in_department(doctype, txt, searchfield, start, page_len, filters):
     query = """SELECT name FROM `tabIssue Type` WHERE name LIKE %(txt)s"""
     if filters.get('department'):
@@ -2569,10 +2561,10 @@ def set_expire_magic_link(reference_doctype, reference_docname, link_for):
             reference_docname: Data (Example: 'HR-APP-2022-00286')
             link_for: Data (Example: Career History)
     """
-    magic_link = frappe.db.exists('Magic Link', {'reference_doctype': reference_doctype,
-        'reference_docname': reference_docname, 'link_for': link_for, 'expired': False})
-    if magic_link:
-        frappe.db.set_value('Magic Link', magic_link, {'expired': True, "expired_on": now_datetime()})
+    live_links = {'reference_doctype': reference_doctype,
+        'reference_docname': reference_docname, 'link_for': link_for, 'expired': False}
+    if frappe.db.exists('Magic Link', live_links):
+        frappe.db.set_value('Magic Link', live_links, {'expired': True, "expired_on": now_datetime()})
         expired_field = "applicant_doc_ml_expired"
         if link_for == "Career History":
             expired_field = "career_history_ml_expired"
@@ -3000,8 +2992,17 @@ def get_project_manager_user(employee):
         return frappe.db.get_value("Employee", pm_employee, "user_id")
     return None
 
+# Frappe checks these hints on every call made during a request, server code included, so the date
+# must also accept the date and datetime objects that Server Scripts and BPMN script tasks pass
+# (for example getdate(doc.creation)); the desk and the API send it as text.
+# Strict keeps a number from being read as a 1970 timestamp: 0 and 1 still become False and True
+# through bool, exactly as with the earlier str | bool hint.
+# `date` and `datetime` here are the classes imported at the top of this module.
+ApproverDate = str | bool | Annotated[date, Strict()] | Annotated[datetime, Strict()] | None
+
+
 @frappe.whitelist()
-def get_approver(employee: str, skip_shift_supervisor: bool = False, date: str | bool = False):
+def get_approver(employee: str, skip_shift_supervisor: bool = False, date: ApproverDate = False):
     '''
         Method to get the line manager employee of an employee with the priority
         args:
@@ -3012,6 +3013,10 @@ def get_approver(employee: str, skip_shift_supervisor: bool = False, date: str |
 
     if not frappe.db.exists("Employee", {'name':employee}):
         frappe.throw(f"Employee {employee} does not exists")
+
+    # Employee Schedule.date is a Date column: a datetime with a time of day would match no row.
+    if isinstance(date, datetime):
+        date = date.date()
 
     employee_field_list = ["user_id", "reports_to", "shift", "site", "shift_working", "employee_name", "is_store_reviewer"]
     employee_data = frappe.db.get_value('Employee', employee, employee_field_list, as_dict=1)

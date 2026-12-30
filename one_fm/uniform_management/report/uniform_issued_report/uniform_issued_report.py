@@ -29,19 +29,22 @@ def get_data(filters):
 	data=[]
 	conditions = []
 
-	query = """
-		select
-			u.employee, u.employee_id, u.employee_name, ui.item, ui.issued_on, ui.quantity, ui.returned, ui.rate, ui.expire_on
-		from
-			`tabEmployee Uniform` u, `tabEmployee Uniform Item` ui
-		where
-			u.name = ui.parent and u.type='Issue'
-	"""
+	Uniform = frappe.qb.DocType("Employee Uniform")
+	Item = frappe.qb.DocType("Employee Uniform Item")
+	query = (
+		frappe.qb.from_(Uniform)
+		.inner_join(Item).on(Uniform.name == Item.parent)
+		.select(
+			Uniform.employee, Uniform.employee_id, Uniform.employee_name, Item.item, Item.issued_on,
+			Item.quantity, Item.returned, Item.rate, Item.expire_on,
+		)
+		.where(Uniform.type == "Issue")
+	)
 
 	if filters.employee:
-		query += "and u.employee = '%s' "%filters.employee
+		query = query.where(Uniform.employee == filters.employee)
 
-	uniform_list=frappe.db.sql(query,as_dict=1)
+	uniform_list = query.run(as_dict=True)
 	for uniform in uniform_list:
 		pay_back = calculate_amount_pay_back(uniform, filters.returned_on)
 		uniform_status = "Valid"

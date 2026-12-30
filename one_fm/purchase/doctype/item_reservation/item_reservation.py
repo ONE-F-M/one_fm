@@ -31,7 +31,7 @@ class ItemReservation(Document):
 
 	def check_balance(self):
 		# check item balance against reservation qty
-		item_balance = get_item_balance(self.item_code).get('total', 0)
+		item_balance = _get_item_balance(self.item_code).get('total', 0)
 		if(item_balance < self.qty):
 			frappe.throw(
 				_(f"""
@@ -42,14 +42,17 @@ class ItemReservation(Document):
 
 	def validate_reservation_date(self):
 		# validate no reservation within selected date range
-		reservations = frappe.db.sql(f"""
-			SELECT name, from_date, to_date, item_code, status
-			FROM `tabItem Reservation`
-			WHERE item_code="{self.item_code}"
-			AND docstatus=1 AND status='Active' AND
-			('{self.from_date}' BETWEEN from_date AND to_date
-			OR '{self.to_date}' BETWEEN from_date AND to_date)
-		;""", as_dict=1)
+		Reservation = frappe.qb.DocType("Item Reservation")
+		covers_from = (Reservation.from_date <= self.from_date) & (Reservation.to_date >= self.from_date)
+		covers_to = (Reservation.from_date <= self.to_date) & (Reservation.to_date >= self.to_date)
+		reservations = (
+			frappe.qb.from_(Reservation)
+			.select(Reservation.name, Reservation.from_date, Reservation.to_date)
+			.where(Reservation.item_code == self.item_code)
+			.where(Reservation.docstatus == 1)
+			.where(Reservation.status == "Active")
+			.where(covers_from | covers_to)
+		).run(as_dict=True)
 		if(reservations):
 			print(reservations)
 			doc = frappe.get_doc(self.doctype, reservations[0].name)
@@ -114,13 +117,15 @@ class ItemReservation(Document):
 
 
 @frappe.whitelist()
-def get_item_balance(item_code):
+def get_item_balance(item_code: str):
+	frappe.has_permission("Item Reservation", "read", throw=True)
+	return _get_item_balance(item_code)
+
+
+def _get_item_balance(item_code: str) -> dict:
 	# get item balance from all warehouse
-	warehouses = [warehouse.name for warehouse in frappe.db.sql("""
-		SELECT name FROM `tabWarehouse` WHERE is_group=0;
-	""", as_dict=1)]
 	total = 0
-	for warehouse in warehouses:
+	for warehouse in frappe.get_all("Warehouse", filters={"is_group": 0}, pluck="name"):
 		total += get_stock_item_details(
 			warehouse, today(),
 			item=item_code, barcode=None
@@ -129,12 +134,12 @@ def get_item_balance(item_code):
 
 
 @frappe.whitelist()
-def get_rfm_items(doctype, txt, searchfield, start, page_len, filters):
-	# your logic
-	res = [[i.item_code, i.item_name]
-			for i in frappe.get_doc(doctype, txt).items]
+def get_rfm_items(doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict | None = None):
+	frappe.has_permission("Item Reservation", "read", throw=True)
+	source = frappe.get_doc(doctype, txt)
+	source.check_permission("read")
+	res = [[i.item_code, i.item_name] for i in source.items]
 	if not res:
-		res = frappe.db.sql("""
-			SELECT name, item_name FROM tabItem;
-		""")
+		Item = frappe.qb.DocType("Item")
+		res = frappe.qb.from_(Item).select(Item.name, Item.item_name).run()
 	return res

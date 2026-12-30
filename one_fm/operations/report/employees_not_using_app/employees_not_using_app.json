@@ -10,7 +10,7 @@
  "idx": 0,
  "is_standard": "Yes",
  "letter_head": "ONEFM",
- "modified": "2023-02-04 12:20:32.508084",
+ "modified": "2026-12-27 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Operations",
  "name": "Employees Not Using App",
@@ -28,9 +28,6 @@
   },
   {
    "role": "HR User"
-  },
-  {
-   "role": "Employee"
   }
  ]
 }

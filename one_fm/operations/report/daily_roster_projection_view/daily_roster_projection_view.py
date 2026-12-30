@@ -11,17 +11,18 @@ def execute(filters=None):
 
 def get_data(filters):
 	print(filters)
-	conditions = ""
+	Report = frappe.qb.DocType("Prepared Report")
+	query = (
+		frappe.qb.from_(Report)
+		.select(Report.name, Report.ref_report_doctype, Report.creation)
+		.where(Report.ref_report_doctype == "Roster Projection View")
+		.orderby(Report.creation, order=frappe.qb.desc)
+	)
 	if filters.date:
-		conditions += f" AND creation BETWEEN '{filters.date} 00:00:00.000000' AND '{filters.date} 23:59:59.999999'"
-	query = f"""
-		SELECT name, ref_report_doctype, creation
-		FROM `tabPrepared Report`
-		WHERE ref_report_doctype='Roster Projection View'
-		{conditions}
-		ORDER BY CREATION DESC
-	"""
-	data = frappe.db.sql(query, as_dict=1)
+		query = query.where(
+			Report.creation.between(f"{filters.date} 00:00:00.000000", f"{filters.date} 23:59:59.999999")
+		)
+	data = query.run(as_dict=True)
 	for row in data:
 		row.name = "<a href='/app/query-report/Roster Projection View/prepared_report_name={row.name}'>{row.name}</a>".format(
 			row=row
