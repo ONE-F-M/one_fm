@@ -220,15 +220,34 @@ def is_erp_origin_todo(todo):
     return bool(todo.reference_type) or todo.custom_source != "Google Task"
 
 
+def complete_google_task_of_closed_todo(todo, google_task, user_email):
+    """Mark the Google Task of a Closed ERP ToDo completed again, with the ToDo's own title.
+
+    The task can be open while the ToDo is Closed when a sync run read the ToDo just before the
+    user closed it and answered the completed task with its "close it in ERPNext" warning.
+    """
+    if (todo.status != "Closed" or not is_erp_origin_todo(todo)
+            or google_task.get("deleted") or google_task.get("status") == "completed"):
+        return
+    service = get_google_task_service(user_email)
+    if not service:
+        return
+    body = {key: value for key, value in google_task.items() if key != "user_email"}
+    body.update({"status": "completed", "title": todo.custom_google_task_title or todo.name})
+    service.tasks().update(tasklist="@default", task=google_task["id"], body=body).execute()
+
+
 def resolve_status_for_terminal_todo(todo, google_task, mapped_status):
     """The status the sync may give a ToDo, read before anything is written to it.
 
-    A Closed or Cancelled ToDo keeps its status when its Google Task was deleted, or was not
-    changed after the ToDo (Google "updated" is UTC, ToDo "modified" is system time).
+    A Closed or Cancelled ToDo keeps its status when it was made in ERP, when its Google Task was
+    deleted, or when its Google Task was not changed after the ToDo (Google "updated" is UTC,
+    ToDo "modified" is system time). The sync itself edits the Google Task of an ERP ToDo, so a
+    newer Google Task says nothing about the user for those ToDos.
     """
     if todo.status not in ("Closed", "Cancelled"):
         return mapped_status
-    if google_task.get("deleted"):
+    if is_erp_origin_todo(todo) or google_task.get("deleted"):
         return todo.status
     google_updated = convert_utc_to_system_timezone(
         datetime.fromisoformat(google_task["updated"].replace("Z", "+00:00"))
@@ -306,8 +325,11 @@ def sync_google_tasks_for_users(user_emails=None, timedelta_kwargs=None):
             mapped_status = get_mapped_status_from_google_task(google_task)
 
             if todos:
-                # If ToDo already exists
+                # This job reads every user's tasks in one transaction. Commit first, so the
+                # ToDo is read as it is now and not as it was when the job started.
+                frappe.db.commit()
                 todo = frappe.get_doc("ToDo", todos[0]["name"])
+                complete_google_task_of_closed_todo(todo, google_task, allocated_to)
                 # Same rules as the Processa sync scripts. Decide the status first,
                 # because the field writes below change todo.modified.
                 mapped_status = resolve_status_for_terminal_todo(todo, google_task, mapped_status)
