@@ -152,13 +152,27 @@
 			${legs}`;
 	}
 
+	// Phones only dial a saved number reliably in international form, but most Employee
+	// numbers are saved as "965XXXXXXXX" with no "+", some as "00..." and some as the
+	// bare 8-digit Kuwait number. Anything too short to be a phone number is left as is.
+	function dialNumber(mobile) {
+		const raw = String(mobile || "").trim();
+		const digits = raw.replace(/\D/g, "");
+		if (!digits) return "";
+		if (raw.startsWith("+")) return `+${digits}`;
+		if (digits.startsWith("00")) return `+${digits.slice(2)}`;
+		if (digits.length === 8) return `+965${digits}`;
+		if (digits.length > 8) return `+${digits}`;
+		return digits;
+	}
+
 	function option(label, mobile, caption, missing) {
-		const number = String(mobile || "").replace(/[^\d+]/g, "");
+		const number = dialNumber(mobile);
 		if (!number) {
 			return `<div class="mfst-phone-option"><strong>${esc(label)}</strong><br>${esc(missing)}</div>`;
 		}
-		return `<a class="mfst-phone-option" href="tel:${number}">
-			<strong>${esc(label)}: ${esc(mobile)}</strong><br>${esc(caption)}</a>`;
+		return `<a class="mfst-phone-option" href="tel:${esc(number)}">
+			<strong>${esc(label)}: ${esc(number)}</strong><br>${esc(caption)}</a>`;
 	}
 
 	function phone(event, rowId) {
@@ -192,6 +206,7 @@
 		render,
 		lines,
 		phone,
+		dialNumber,
 		has: (rowId) => !!state.rows[rowId],
 		skipped: (rowId) => !!(state.rows[rowId] && state.rows[rowId].leg.requires_reliever),
 	};

@@ -566,7 +566,7 @@ function renderManifest($container, data, partial) {
 		if (window.mfstFind.has(rowId)) {
 			phoneIcon = `<span class="mfst-emp-call-btn" role="button" tabindex="0" title="${__("Call")}" onclick="window.mfstFind.phone(event, '${esc(rowId)}')"><span class="material-symbols-outlined">call</span></span>`;
 		} else if (effectiveMobile || mobile) {
-			const mobToUse = effectiveMobile || safeMobile;
+			const mobToUse = esc(window.mfstFind.dialNumber(effectiveMobile || safeMobile));
 			const isMobile = /Android|iPhone|iPad|iPod|webOS|BlackBerry/i.test(navigator.userAgent);
 			if (isMobile) {
 				phoneIcon = `<a href="tel:${mobToUse}" class="mfst-emp-call-btn" title="Call ${mobToUse}" onclick="event.stopPropagation()"><span class="material-symbols-outlined">call</span></a>`;
@@ -935,7 +935,7 @@ function renderManifest($container, data, partial) {
 			.filter(Boolean).map(escHtml);
 		const driver = meta.driver && meta.driver !== "\u2014"
 			? `<span class="material-symbols-outlined mfst-info-icon">person</span> ${escHtml(meta.driver)}`
-				+ (meta.driver_mobile ? ` <span class="mfst-mono">${escHtml(meta.driver_mobile)}</span>` : "")
+				+ (meta.driver_mobile ? ` <span class="mfst-mono">${escHtml(window.mfstFind.dialNumber(meta.driver_mobile))}</span>` : "")
 			: "";
 		return `<div class="mfst-slot-trip-header">
 			<div class="mfst-slot-trip-title">
