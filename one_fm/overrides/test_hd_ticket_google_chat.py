@@ -16,10 +16,23 @@ from one_fm.overrides.hd_ticket import (
 )
 
 
+def ensure_draft_ticket_status():
+	# "Draft" comes from a one_fm patch, and patches do not run on a freshly installed test site
+	if not frappe.db.exists("HD Ticket Status", "Draft"):
+		frappe.get_doc({
+			"doctype": "HD Ticket Status",
+			"label_agent": "Draft",
+			"color": "Gray",
+			"enabled": 1,
+			"category": "Paused",
+		}).insert(ignore_permissions=True)
+
+
 class TestTicketGoogleChatTriggers(FrappeTestCase):
 	"""Which saves post a Google Chat card, and how: right away on creation, queued on Draft to Open."""
 
 	def setUp(self):
+		ensure_draft_ticket_status()
 		patchers = [
 			# no outgoing Email Account on a test site
 			patch("helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.HDTicket.send_acknowledgement_email"),
@@ -191,9 +204,15 @@ class TestTicketGoogleChatMessage(FrappeTestCase):
 		http.return_value.request.assert_not_called()
 		log_error.assert_not_called()
 
-	def test_google_refusal_is_logged(self):
+	def test_google_refusal_is_logged_against_the_ticket(self):
 		_get_url, _http, log_error = self.post(TICKET_CHAT_CARD_NEW, status=429)
 		log_error.assert_called_once()
+		kwargs = log_error.call_args.kwargs
+		self.assertEqual(kwargs["reference_doctype"], "HD Ticket")
+		self.assertEqual(kwargs["reference_name"], self.ticket.name)
+		# the message is the same for every ticket, so repeats of one failure read as one issue
+		self.assertNotIn(str(self.ticket.name), kwargs["message"])
+		self.assertIn("HTTP 429", kwargs["message"])
 
 	def test_direct_send_posts_the_creation_card(self):
 		http = MagicMock()

@@ -313,12 +313,21 @@ def send_ticket_chat_card(ticket, card_type, ticket_url):
             body=dumps(bot_message),
         )
         if response.status >= 400:
+            # Same message for every ticket (the ticket is in the reference), so repeats of one
+            # Google failure read as one issue rather than one per ticket
             frappe.log_error(
-                message=f"HD Ticket {ticket_name}: HTTP {response.status}\n{content}",
+                message=f"Google Chat refused the message: HTTP {response.status}\n{content}",
                 title="Error while sending google notification",
+                reference_doctype="HD Ticket",
+                reference_name=ticket_name,
             )
     except Exception:
-        frappe.log_error(message=frappe.get_traceback(), title="Error while sending google notification")
+        frappe.log_error(
+            message=frappe.get_traceback(),
+            title="Error while sending google notification",
+            reference_doctype="HD Ticket",
+            reference_name=ticket_name,
+        )
 
 
 IMG_SRC = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
