@@ -106,7 +106,6 @@ def get_penalty():
 		elif "Penalty Issuer" in user_roles:
 			List = frappe.get_list("Penalty", {"issuer_employee": employee})
 		else:
-			print(employee)
 			List = frappe.get_list("Penalty", {"recipient_employee": employee})
 	return List
 
