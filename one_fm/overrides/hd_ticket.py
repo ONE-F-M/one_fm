@@ -21,8 +21,14 @@ GOOGLE_CHAT_TIMEOUT = 30
 # Characters of the ticket description shown on the card; Google refuses messages over 32,000 bytes
 GOOGLE_CHAT_BODY_LIMIT = 2000
 GOOGLE_CHAT_ERROR_TEXT_LIMIT = 2000
-SCRIPT_STYLE_BLOCK = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
-HTML_TAG = re.compile(r"<[^>]*>")
+# Each pattern only moves forward, so cleaning a description stays linear in its length even for
+# crafted email bodies (many unclosed "<" or "<script"); this runs inside the ticket insert
+SCRIPT_STYLE_OPEN = re.compile(r"<(script|style)\b", re.IGNORECASE)
+SCRIPT_STYLE_CLOSE = {
+    "script": re.compile(r"</script\b[^<>]*>", re.IGNORECASE),
+    "style": re.compile(r"</style\b[^<>]*>", re.IGNORECASE),
+}
+HTML_TAG = re.compile(r"<[^<>]*>")
 WEBHOOK_SECRET_PATTERN = re.compile(r"\b(key|token)=[^&\s'\"<>]+", re.IGNORECASE)
 
 class HDTicketOverride(HDTicket):
@@ -231,9 +237,27 @@ def mask_webhook_secrets(text):
     return WEBHOOK_SECRET_PATTERN.sub(r"\1=****", text or "")
 
 
+def remove_script_style_blocks(text):
+    """Drop <script> and <style> blocks, and everything after one that is never closed."""
+    parts = []
+    pos = 0
+    while True:
+        opening = SCRIPT_STYLE_OPEN.search(text, pos)
+        if not opening:
+            parts.append(text[pos:])
+            break
+        parts.append(text[pos:opening.start()])
+        parts.append(" ")
+        closing = SCRIPT_STYLE_CLOSE[opening.group(1).lower()].search(text, opening.end())
+        if not closing:
+            break
+        pos = closing.end()
+    return "".join(parts)
+
+
 def get_ticket_chat_body(description):
     """Plain text version of the ticket description, capped so the card stays under Google's size limit."""
-    text = SCRIPT_STYLE_BLOCK.sub(" ", description or "")
+    text = remove_script_style_blocks(description or "")
     # a space per tag keeps words from separate paragraphs and lines apart
     text = html.unescape(HTML_TAG.sub(" ", text))
     text = " ".join(text.split())
@@ -349,7 +373,9 @@ def send_ticket_chat_card(ticket, card_type, ticket_url):
         if response.status >= 400:
             # Same message for every ticket (the ticket is in the reference), so repeats of one
             # Google failure read as one issue rather than one per ticket
-            response_text = (content or b"").decode("utf-8", "replace")[:GOOGLE_CHAT_ERROR_TEXT_LIMIT]
+            # UTF-8 is at most 4 bytes a character, so this slice always covers the text limit
+            response_text = (content or b"")[:GOOGLE_CHAT_ERROR_TEXT_LIMIT * 4].decode("utf-8", "replace")
+            response_text = response_text[:GOOGLE_CHAT_ERROR_TEXT_LIMIT]
             frappe.log_error(
                 message=mask_webhook_secrets(
                     f"Google Chat refused the message: HTTP {response.status}\n{response_text}"

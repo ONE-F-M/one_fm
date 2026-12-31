@@ -1,4 +1,5 @@
 import json
+import time
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import frappe
@@ -210,6 +211,23 @@ class TestTicketGoogleChatMessage(FrappeTestCase):
 		self.assertLessEqual(len(body), hd_ticket.GOOGLE_CHAT_BODY_LIMIT + 3)
 		# the whole message stays well under Google's 32,000 byte limit
 		self.assertLess(len(http.return_value.request.call_args.kwargs["body"].encode()), 32000)
+
+	def test_body_cleanup_handles_unclosed_and_mixed_case_blocks(self):
+		self.assertEqual(
+			hd_ticket.get_ticket_chat_body('<p>a</p><SCRIPT type="x">alert(1)</Script ><p>b</p>'), "a b"
+		)
+		# an unclosed block hides everything after it rather than leaking script text
+		self.assertEqual(hd_ticket.get_ticket_chat_body("before <style>p {} after"), "before")
+		self.assertEqual(hd_ticket.get_ticket_chat_body(None), "")
+
+	def test_body_cleanup_stays_fast_on_crafted_input(self):
+		# runs inside the ticket insert (email pull included); a quadratic pattern took about a
+		# minute on inputs like these
+		crafted = ["<script x " * 50000, "a<" * 250000, "<script>x</script>ok " * 50000]
+		for description in crafted:
+			started = time.perf_counter()
+			hd_ticket.get_ticket_chat_body(description)
+			self.assertLess(time.perf_counter() - started, 2)
 
 	def test_subject_and_raised_by_are_escaped(self):
 		self.ticket.db_set("subject", "<b>Bold & <i>markup</i></b>")
