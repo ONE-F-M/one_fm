@@ -810,3 +810,4 @@ one_fm.patches.v15_0.reclassify_finished_todo_statuses #2026-12-24 finished ToDo
 one_fm.patches.v15_0.clean_up_google_tasks_of_finished_todos #2026-12-26 run again for the users in PATCH_USERS (abdullah@one-fm.com): quotaExceeded is now waited for and writes are paced
 one_fm.patches.v15_0.close_todos_reopened_by_google_sync #2026-12-30 ToDos the Google Task sync reopened after their users closed them take back their status
 one_fm.patches.v15_0.approve_hr_confirmed_attendance_checks_dec_2026 #2026-12-31 HR confirmed checks of 24 to 28 Dec approved as Present, one queued job per check
+one_fm.patches.v15_0.approve_pending_timesheets_before_processa_dec_2026 #2026-12-31 three 30 Dec timesheets left in Pending Approval by the Processa switch get their process and are approved
