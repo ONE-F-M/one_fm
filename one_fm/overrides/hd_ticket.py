@@ -1,6 +1,6 @@
 import frappe, requests, re, json
 from frappe import _
-from frappe.utils import getdate, now, get_fullname
+from frappe.utils import getdate, now, get_fullname, format_datetime
 from json import dumps
 from httplib2 import Http
 from frappe.desk.form.assign_to import get as get_assignments,add as add_assignment
@@ -123,11 +123,19 @@ class HDTicketOverride(HDTicket):
                 # Construct the request URL
                 url = f"""{google_chat.url}/spaces/{google_chat.api_parameter[0].get_password('value')}/messages?key={google_chat.get_password('api_key')}&token={google_chat.get_password('api_token')}"""
 
+                # SLA due dates are set in validate, before after_insert sends this message
+                not_set = _("Not set")
+                first_response_due = format_datetime(self.response_by) if self.response_by else not_set
+                resolution_due = format_datetime(self.resolution_by) if self.resolution_by else not_set
+
                 # Construct Message Body
                 message = f"""<b>A new Issue has been created</b><br>
                     <i>Details:</i> <br>
                     Subject: {self.subject} <br>
                     Name: {self.name} <br>
+                    Priority: {self.priority or not_set} <br>
+                    First Response Due: {first_response_due} <br>
+                    Resolution Due: {resolution_due} <br>
                     Raised By (Email): {self.raised_by} <br>
                     Body: {self.description}<br>
                     """
