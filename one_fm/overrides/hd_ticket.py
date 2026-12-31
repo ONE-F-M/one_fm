@@ -2,6 +2,7 @@ import frappe, requests, re, json
 from frappe import _
 from frappe.utils import getdate, now, get_fullname, format_datetime
 from json import dumps
+from urllib.parse import quote
 from httplib2 import Http
 from frappe.desk.form.assign_to import get as get_assignments,add as add_assignment
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import HDTicket
@@ -13,6 +14,10 @@ try:
     from processa.api import send_message as send_processa_message
 except ImportError:
     send_processa_message = None
+
+TICKET_CHAT_CARD_NEW = "new"
+TICKET_CHAT_CARD_OPENED = "opened"
+GOOGLE_CHAT_TIMEOUT = 30
 
 class HDTicketOverride(HDTicket):
     @property
@@ -52,6 +57,7 @@ class HDTicketOverride(HDTicket):
         super().on_update()
         self.apply_ticket_escalation()
         self.update_helpdesk_process_message()
+        self.send_open_status_chat_reply()
 
     def apply_ticket_escalation(self):
         if self.agreement_status != 'Failed':
@@ -110,83 +116,17 @@ class HDTicketOverride(HDTicket):
         self.send_google_chat_notification()
 
     def send_google_chat_notification(self):
-        """Hangouts Chat incoming webhook to send the Issues Created, in Card Format."""
-        # Fetch the Key and Token for the API
-        try:
-            default_api_integration = frappe.get_doc("Default API Integration")
+        """Post the new ticket card to Google Chat. It starts this ticket's thread."""
+        enqueue_ticket_chat_card(self, TICKET_CHAT_CARD_NEW)
 
-            google_chat = frappe.get_doc("API Integration",
-                [i for i in default_api_integration.integration_setting
-                    if i.app_name=='Google Chat'][0].app_name)
-
-            if google_chat.active:
-                # Construct the request URL
-                url = f"""{google_chat.url}/spaces/{google_chat.api_parameter[0].get_password('value')}/messages?key={google_chat.get_password('api_key')}&token={google_chat.get_password('api_token')}"""
-
-                # SLA due dates are set in validate, before after_insert sends this message
-                not_set = _("Not set")
-                first_response_due = format_datetime(self.response_by) if self.response_by else not_set
-                resolution_due = format_datetime(self.resolution_by) if self.resolution_by else not_set
-
-                # Construct Message Body
-                message = f"""<b>A new Issue has been created</b><br>
-                    <i>Details:</i> <br>
-                    Subject: {self.subject} <br>
-                    Name: {self.name} <br>
-                    Priority: {self.priority or not_set} <br>
-                    First Response Due: {first_response_due} <br>
-                    Resolution Due: {resolution_due} <br>
-                    Raised By (Email): {self.raised_by} <br>
-                    Body: {self.description}<br>
-                    """
-
-                # Construct Card the allows Button action
-                bot_message = {
-                    "cards_v2": [
-                        {
-                        "card_id": "IssueCard",
-                        "card": {
-                        "sections": [
-                        {
-                            "widgets": [
-                                {
-                                "textParagraph": {
-                                "text": message
-                                }
-                                },
-                            {
-                            "buttonList": {
-                                "buttons": [
-                                {
-                                    "text": "Open Document",
-                                    "onClick": {
-                                    "openLink": {
-                                        "url": frappe.utils.get_url(self.get_url()),
-                                    }
-                                    }
-                                },
-                                ]
-                            }
-                            }
-                        ]
-                        }
-                        ]
-                    }
-                    }
-                    ]
-                }
-
-                # Call the API
-                message_headers = {'Content-Type': 'application/json; charset=UTF-8'}
-                http_obj = Http()
-                response = http_obj.request(
-                    uri=url,
-                    method='POST',
-                    headers=message_headers,
-                    body=dumps(bot_message),
-                )
-        except Exception as e:
-             frappe.log_error(message=frappe.get_traceback(), title="Error while sending google notification")
+    def send_open_status_chat_reply(self):
+        """Reply in the ticket's Google Chat thread when it moves from Draft to Open."""
+        previous_doc = self.get_doc_before_save()
+        # on_update also runs during insert; the creation card already covers new tickets
+        if not previous_doc:
+            return
+        if previous_doc.status == "Draft" and self.status == "Open":
+            enqueue_ticket_chat_card(self, TICKET_CHAT_CARD_OPENED)
 
     @property
     def get_name_for_mailing(self):
@@ -252,6 +192,121 @@ class HDTicketOverride(HDTicket):
             return
 
         self.description = replace_cid_images(self.description, c.content)
+
+
+def enqueue_ticket_chat_card(ticket, card_type):
+    """Send the ticket's Google Chat card after commit, so a slow Google call never delays the save.
+
+    The link is built here, in the original request, so it keeps the host the user is on.
+    """
+    frappe.enqueue(
+        "one_fm.overrides.hd_ticket.post_ticket_chat_card",
+        queue="short",
+        enqueue_after_commit=True,
+        ticket_name=ticket.name,
+        card_type=card_type,
+        ticket_url=frappe.utils.get_url(ticket.get_url()),
+    )
+
+
+def get_google_chat_messages_url(thread_key):
+    """Return the Google Chat webhook URL that posts into the thread for thread_key, or None when inactive.
+
+    Every message with the same thread key lands in one thread; if that thread cannot be found,
+    Google starts a new one instead of failing.
+    """
+    default_api_integration = frappe.get_doc("Default API Integration")
+
+    google_chat = frappe.get_doc("API Integration",
+        [i for i in default_api_integration.integration_setting
+            if i.app_name=='Google Chat'][0].app_name)
+
+    if not google_chat.active:
+        return None
+
+    return (
+        f"{google_chat.url}/spaces/{google_chat.api_parameter[0].get_password('value')}/messages"
+        f"?key={google_chat.get_password('api_key')}&token={google_chat.get_password('api_token')}"
+        f"&threadKey={quote(str(thread_key), safe='')}"
+        "&messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
+    )
+
+
+def get_ticket_chat_heading(card_type):
+    if card_type == TICKET_CHAT_CARD_OPENED:
+        return _("Ticket status changed from Draft to Open")
+    return _("A new Issue has been created")
+
+
+def build_ticket_chat_card(ticket, card_type, ticket_url):
+    """Card with the ticket details and an Open Document button."""
+    not_set = _("Not set")
+    first_response_due = format_datetime(ticket.response_by) if ticket.response_by else not_set
+    resolution_due = format_datetime(ticket.resolution_by) if ticket.resolution_by else not_set
+
+    message = f"""<b>{get_ticket_chat_heading(card_type)}</b><br>
+        <i>Details:</i> <br>
+        Subject: {ticket.subject} <br>
+        Name: {ticket.name} <br>
+        Status: {ticket.status} <br>
+        Priority: {ticket.priority or not_set} <br>
+        First Response Due: {first_response_due} <br>
+        Resolution Due: {resolution_due} <br>
+        Raised By (Email): {ticket.raised_by} <br>
+        Body: {ticket.description}<br>
+        """
+
+    return {
+        "cards_v2": [
+            {
+                "card_id": "IssueCard",
+                "card": {
+                    "sections": [
+                        {
+                            "widgets": [
+                                {"textParagraph": {"text": message}},
+                                {
+                                    "buttonList": {
+                                        "buttons": [
+                                            {
+                                                "text": "Open Document",
+                                                "onClick": {"openLink": {"url": ticket_url}},
+                                            },
+                                        ]
+                                    }
+                                },
+                            ]
+                        }
+                    ]
+                },
+            }
+        ]
+    }
+
+
+def post_ticket_chat_card(ticket_name, card_type, ticket_url):
+    """Background job: post the ticket card into the ticket's Google Chat thread."""
+    try:
+        url = get_google_chat_messages_url(ticket_name)
+        if not url:
+            return
+
+        ticket = frappe.get_doc("HD Ticket", ticket_name)
+        bot_message = build_ticket_chat_card(ticket, card_type, ticket_url)
+
+        response, content = Http(timeout=GOOGLE_CHAT_TIMEOUT).request(
+            uri=url,
+            method="POST",
+            headers={"Content-Type": "application/json; charset=UTF-8"},
+            body=dumps(bot_message),
+        )
+        if response.status >= 400:
+            frappe.log_error(
+                message=f"HD Ticket {ticket_name}: HTTP {response.status}\n{content}",
+                title="Error while sending google notification",
+            )
+    except Exception:
+        frappe.log_error(message=frappe.get_traceback(), title="Error while sending google notification")
 
 
 IMG_SRC = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
