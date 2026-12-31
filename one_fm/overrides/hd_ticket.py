@@ -1,4 +1,4 @@
-import frappe, requests, re, json
+import frappe, requests, re, json, html
 from frappe import _
 from frappe.utils import getdate, now, get_fullname, format_datetime
 from json import dumps
@@ -18,6 +18,12 @@ except ImportError:
 TICKET_CHAT_CARD_NEW = "new"
 TICKET_CHAT_CARD_OPENED = "opened"
 GOOGLE_CHAT_TIMEOUT = 30
+# Characters of the ticket description shown on the card; Google refuses messages over 32,000 bytes
+GOOGLE_CHAT_BODY_LIMIT = 2000
+GOOGLE_CHAT_ERROR_TEXT_LIMIT = 2000
+SCRIPT_STYLE_BLOCK = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+HTML_TAG = re.compile(r"<[^>]*>")
+WEBHOOK_SECRET_PATTERN = re.compile(r"\b(key|token)=[^&\s'\"<>]+", re.IGNORECASE)
 
 class HDTicketOverride(HDTicket):
     @property
@@ -211,6 +217,31 @@ def enqueue_ticket_chat_card(ticket, card_type):
     )
 
 
+def get_ticket_chat_thread_key(ticket_name):
+    """Thread key for a ticket's Google Chat thread.
+
+    Prefixed with the site so a staging or local copy of production never posts into the
+    thread of a real production ticket that has the same number.
+    """
+    return f"{frappe.local.site}-hd-ticket-{ticket_name}"
+
+
+def mask_webhook_secrets(text):
+    """Hide the webhook key and token in text that is about to be logged."""
+    return WEBHOOK_SECRET_PATTERN.sub(r"\1=****", text or "")
+
+
+def get_ticket_chat_body(description):
+    """Plain text version of the ticket description, capped so the card stays under Google's size limit."""
+    text = SCRIPT_STYLE_BLOCK.sub(" ", description or "")
+    # a space per tag keeps words from separate paragraphs and lines apart
+    text = html.unescape(HTML_TAG.sub(" ", text))
+    text = " ".join(text.split())
+    if len(text) > GOOGLE_CHAT_BODY_LIMIT:
+        text = text[:GOOGLE_CHAT_BODY_LIMIT].rstrip() + "..."
+    return html.escape(text)
+
+
 def get_google_chat_messages_url(thread_key):
     """Return the Google Chat webhook URL that posts into the thread for thread_key, or None when inactive.
 
@@ -240,25 +271,27 @@ def get_ticket_chat_heading(card_type):
     return _("A new Issue has been created")
 
 
-def build_ticket_chat_card(ticket, card_type, ticket_url):
-    """Card with the ticket details and an Open Document button."""
+def build_ticket_chat_card(ticket, card_type, ticket_url, thread_key):
+    """Card with the ticket details and an Open Document button, posted into the ticket's thread."""
     not_set = _("Not set")
     first_response_due = format_datetime(ticket.response_by) if ticket.response_by else not_set
     resolution_due = format_datetime(ticket.resolution_by) if ticket.resolution_by else not_set
 
     message = f"""<b>{get_ticket_chat_heading(card_type)}</b><br>
         <i>Details:</i> <br>
-        Subject: {ticket.subject} <br>
+        Subject: {html.escape(ticket.subject or "")} <br>
         Name: {ticket.name} <br>
         Status: {ticket.status} <br>
         Priority: {ticket.priority or not_set} <br>
         First Response Due: {first_response_due} <br>
         Resolution Due: {resolution_due} <br>
-        Raised By (Email): {ticket.raised_by} <br>
-        Body: {ticket.description}<br>
+        Raised By (Email): {html.escape(ticket.raised_by or "")} <br>
+        Body: {get_ticket_chat_body(ticket.description)}<br>
         """
 
     return {
+        # Google documents the webhook thread key in the body; the URL carries it as well
+        "thread": {"threadKey": thread_key},
         "cards_v2": [
             {
                 "card_id": "IssueCard",
@@ -300,11 +333,12 @@ def send_ticket_chat_card(ticket, card_type, ticket_url):
     """Post the ticket card into the ticket's Google Chat thread. Failures are logged, never raised."""
     ticket_name = ticket.name
     try:
-        url = get_google_chat_messages_url(ticket_name)
+        thread_key = get_ticket_chat_thread_key(ticket_name)
+        url = get_google_chat_messages_url(thread_key)
         if not url:
             return
 
-        bot_message = build_ticket_chat_card(ticket, card_type, ticket_url)
+        bot_message = build_ticket_chat_card(ticket, card_type, ticket_url, thread_key)
 
         response, content = Http(timeout=GOOGLE_CHAT_TIMEOUT).request(
             uri=url,
@@ -315,15 +349,19 @@ def send_ticket_chat_card(ticket, card_type, ticket_url):
         if response.status >= 400:
             # Same message for every ticket (the ticket is in the reference), so repeats of one
             # Google failure read as one issue rather than one per ticket
+            response_text = (content or b"").decode("utf-8", "replace")[:GOOGLE_CHAT_ERROR_TEXT_LIMIT]
             frappe.log_error(
-                message=f"Google Chat refused the message: HTTP {response.status}\n{content}",
+                message=mask_webhook_secrets(
+                    f"Google Chat refused the message: HTTP {response.status}\n{response_text}"
+                ),
                 title="Error while sending google notification",
                 reference_doctype="HD Ticket",
                 reference_name=ticket_name,
             )
     except Exception:
+        # an invalid webhook URL puts the whole URL, key and token included, in the exception text
         frappe.log_error(
-            message=frappe.get_traceback(),
+            message=mask_webhook_secrets(frappe.get_traceback()),
             title="Error while sending google notification",
             reference_doctype="HD Ticket",
             reference_name=ticket_name,

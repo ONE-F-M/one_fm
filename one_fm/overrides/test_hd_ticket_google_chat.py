@@ -164,23 +164,58 @@ class TestTicketGoogleChatMessage(FrappeTestCase):
 			ticket.insert(ignore_permissions=True)
 		self.ticket = ticket
 
-	def post(self, card_type, status=200, url="https://chat.example.com/messages?threadKey=x"):
+	def post(self, card_type, status=200, url="https://chat.example.com/messages?threadKey=x", content=b"{}"):
 		http = MagicMock()
-		http.return_value.request.return_value = (MagicMock(status=status), b"{}")
+		http.return_value.request.return_value = (MagicMock(status=status), content)
 		with patch("one_fm.overrides.hd_ticket.get_google_chat_messages_url", return_value=url) as get_url, \
 			patch("one_fm.overrides.hd_ticket.Http", http), \
 			patch("one_fm.overrides.hd_ticket.frappe.log_error") as log_error:
 			post_ticket_chat_card(self.ticket.name, card_type, "https://example.com/ticket")
 		return get_url, http, log_error
 
+	def sent_body(self, http):
+		return json.loads(http.return_value.request.call_args.kwargs["body"])
+
 	def sent_text(self, http):
-		body = json.loads(http.return_value.request.call_args.kwargs["body"])
-		widgets = body["cards_v2"][0]["card"]["sections"][0]["widgets"]
+		widgets = self.sent_body(http)["cards_v2"][0]["card"]["sections"][0]["widgets"]
 		return widgets[0]["textParagraph"]["text"], widgets[1]["buttonList"]["buttons"][0]
 
-	def test_thread_key_is_the_ticket_name(self):
-		get_url, _http, _log = self.post(TICKET_CHAT_CARD_NEW)
-		get_url.assert_called_once_with(self.ticket.name)
+	def thread_key(self):
+		return f"{frappe.local.site}-hd-ticket-{self.ticket.name}"
+
+	def test_thread_key_is_site_and_ticket_in_url_and_body(self):
+		get_url, http, _log = self.post(TICKET_CHAT_CARD_NEW)
+		# the site prefix keeps a staging or local copy out of production ticket threads
+		get_url.assert_called_once_with(self.thread_key())
+		self.assertEqual(self.sent_body(http)["thread"], {"threadKey": self.thread_key()})
+
+	def test_body_is_plain_text_without_scripts(self):
+		self.ticket.db_set(
+			"description",
+			'<div><p>Hello&nbsp;team,</p><p>Price &lt;5 &amp; urgent</p>'
+			'<script>alert(1)</script><style>p {color: red}</style><b>bold</b></div>',
+		)
+		_get_url, http, _log = self.post(TICKET_CHAT_CARD_NEW)
+		text, _button = self.sent_text(http)
+		self.assertIn("Body: Hello team, Price &lt;5 &amp; urgent bold<br>", text)
+		self.assertNotIn("alert", text)
+		self.assertNotIn("color", text)
+
+	def test_long_body_is_capped(self):
+		self.ticket.db_set("description", "<p>" + "word " * 5000 + "</p>")
+		_get_url, http, _log = self.post(TICKET_CHAT_CARD_NEW)
+		text, _button = self.sent_text(http)
+		body = text.split("Body: ", 1)[1].split("<br>", 1)[0]
+		self.assertTrue(body.endswith("..."))
+		self.assertLessEqual(len(body), hd_ticket.GOOGLE_CHAT_BODY_LIMIT + 3)
+		# the whole message stays well under Google's 32,000 byte limit
+		self.assertLess(len(http.return_value.request.call_args.kwargs["body"].encode()), 32000)
+
+	def test_subject_and_raised_by_are_escaped(self):
+		self.ticket.db_set("subject", "<b>Bold & <i>markup</i></b>")
+		_get_url, http, _log = self.post(TICKET_CHAT_CARD_NEW)
+		text, _button = self.sent_text(http)
+		self.assertIn("Subject: &lt;b&gt;Bold &amp; &lt;i&gt;markup&lt;/i&gt;&lt;/b&gt; <br>", text)
 
 	def test_opened_card_carries_status_and_ticket_details(self):
 		_get_url, http, log_error = self.post(TICKET_CHAT_CARD_OPENED)
@@ -214,6 +249,30 @@ class TestTicketGoogleChatMessage(FrappeTestCase):
 		self.assertNotIn(str(self.ticket.name), kwargs["message"])
 		self.assertIn("HTTP 429", kwargs["message"])
 
+	def test_refusal_text_is_decoded_and_masked(self):
+		content = b'{"error": "bad request for /messages?key=SECRETKEY&token=SECRETTOKEN"}'
+		_get_url, _http, log_error = self.post(TICKET_CHAT_CARD_NEW, status=400, content=content)
+		message = log_error.call_args.kwargs["message"]
+		self.assertNotIn("b'", message)
+		self.assertNotIn("SECRETKEY", message)
+		self.assertNotIn("SECRETTOKEN", message)
+		self.assertIn("key=****&token=****", message)
+
+	def test_exception_text_is_masked(self):
+		# an invalid webhook URL puts the whole URL into the exception message
+		http = MagicMock()
+		http.return_value.request.side_effect = ValueError(
+			"Invalid URL https://chat.googleapis.com/v1/spaces/S/messages?key=SECRETKEY&token=SECRETTOKEN"
+		)
+		with patch("one_fm.overrides.hd_ticket.get_google_chat_messages_url", return_value="https://x"), \
+			patch("one_fm.overrides.hd_ticket.Http", http), \
+			patch("one_fm.overrides.hd_ticket.frappe.log_error") as log_error:
+			send_ticket_chat_card(self.ticket, TICKET_CHAT_CARD_NEW, "https://example.com/ticket")
+		message = log_error.call_args.kwargs["message"]
+		self.assertIn("Invalid URL", message)
+		self.assertNotIn("SECRETKEY", message)
+		self.assertNotIn("SECRETTOKEN", message)
+
 	def test_direct_send_posts_the_creation_card(self):
 		http = MagicMock()
 		http.return_value.request.return_value = (MagicMock(status=200), b"{}")
@@ -221,7 +280,7 @@ class TestTicketGoogleChatMessage(FrappeTestCase):
 			patch("one_fm.overrides.hd_ticket.Http", http), \
 			patch("one_fm.overrides.hd_ticket.frappe.log_error") as log_error:
 			send_ticket_chat_card(self.ticket, TICKET_CHAT_CARD_NEW, "https://example.com/ticket")
-		get_url.assert_called_once_with(self.ticket.name)
+		get_url.assert_called_once_with(self.thread_key())
 		text, _button = self.sent_text(http)
 		self.assertIn("A new Issue has been created", text)
 		http.assert_called_once_with(timeout=hd_ticket.GOOGLE_CHAT_TIMEOUT)
@@ -250,14 +309,17 @@ class TestGoogleChatThreadUrl(FrappeTestCase):
 		return lambda doctype, *args: default if doctype == "Default API Integration" else google_chat
 
 	def test_url_posts_into_the_ticket_thread(self):
-		# HD Ticket names are autoincrement, so the thread key arrives as an int
 		with patch("one_fm.overrides.hd_ticket.frappe.get_doc", side_effect=self.integration_docs(True)):
-			url = hd_ticket.get_google_chat_messages_url(12345)
+			url = hd_ticket.get_google_chat_messages_url("one-fm.com-hd-ticket-12345")
 		self.assertEqual(
 			url,
 			"https://chat.googleapis.com/v1/spaces/SPACE/messages?key=KEY&token=TOKEN"
-			"&threadKey=12345&messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD",
+			"&threadKey=one-fm.com-hd-ticket-12345&messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD",
 		)
+
+	def test_thread_key_carries_site_and_ticket(self):
+		# HD Ticket names can arrive as int
+		self.assertEqual(hd_ticket.get_ticket_chat_thread_key(12345), f"{frappe.local.site}-hd-ticket-12345")
 
 	def test_inactive_integration_gives_no_url(self):
 		with patch("one_fm.overrides.hd_ticket.frappe.get_doc", side_effect=self.integration_docs(False)):
