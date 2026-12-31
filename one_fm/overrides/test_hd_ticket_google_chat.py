@@ -11,12 +11,13 @@ from one_fm.overrides.hd_ticket import (
 	HDTicketOverride,
 	enqueue_ticket_chat_card,
 	post_ticket_chat_card,
+	send_ticket_chat_card,
 	update_ticket,
 )
 
 
 class TestTicketGoogleChatTriggers(FrappeTestCase):
-	"""Which saves queue a Google Chat card, and which do not."""
+	"""Which saves post a Google Chat card, and how: right away on creation, queued on Draft to Open."""
 
 	def setUp(self):
 		patchers = [
@@ -27,6 +28,10 @@ class TestTicketGoogleChatTriggers(FrappeTestCase):
 		for patcher in patchers:
 			patcher.start()
 			self.addCleanup(patcher.stop)
+
+		send_patcher = patch("one_fm.overrides.hd_ticket.send_ticket_chat_card")
+		self.send_now = send_patcher.start()
+		self.addCleanup(send_patcher.stop)
 
 		enqueue_patcher = patch("one_fm.overrides.hd_ticket.enqueue_ticket_chat_card")
 		self.enqueue_card = enqueue_patcher.start()
@@ -47,7 +52,10 @@ class TestTicketGoogleChatTriggers(FrappeTestCase):
 		self.assertEqual(ticket.status, start_status)
 		return ticket
 
-	def card_types(self):
+	def sent_now(self):
+		return [c.args[1] for c in self.send_now.call_args_list]
+
+	def queued(self):
 		return [c.args[1] for c in self.enqueue_card.call_args_list]
 
 	def set_status(self, ticket, status):
@@ -56,19 +64,25 @@ class TestTicketGoogleChatTriggers(FrappeTestCase):
 		ticket.flags.ignore_mandatory = True
 		ticket.save(ignore_permissions=True)
 
-	def test_created_open_sends_only_the_creation_card(self):
+	def test_created_open_sends_creation_card_right_away_and_nothing_else(self):
 		# on_update also runs during insert; it must not add an "opened" reply
-		self.make_ticket("Open")
-		self.assertEqual(self.card_types(), [TICKET_CHAT_CARD_NEW])
+		ticket = self.make_ticket("Open")
+		self.assertEqual(self.sent_now(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.queued(), [])
+		sent_ticket, _card_type, ticket_url = self.send_now.call_args.args
+		self.assertEqual(sent_ticket.name, ticket.name)
+		self.assertIn(ticket.get_url(), ticket_url)
 
-	def test_created_draft_sends_only_the_creation_card(self):
+	def test_created_draft_sends_creation_card_right_away_and_nothing_else(self):
 		self.make_ticket("Draft")
-		self.assertEqual(self.card_types(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.sent_now(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.queued(), [])
 
-	def test_draft_to_open_sends_thread_reply(self):
+	def test_draft_to_open_queues_thread_reply(self):
 		ticket = self.make_ticket("Draft")
 		self.set_status(ticket, "Open")
-		self.assertEqual(self.card_types(), [TICKET_CHAT_CARD_NEW, TICKET_CHAT_CARD_OPENED])
+		self.assertEqual(self.sent_now(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.queued(), [TICKET_CHAT_CARD_OPENED])
 		self.assertEqual(self.enqueue_card.call_args.args[0].name, ticket.name)
 
 	def test_saving_an_open_ticket_again_sends_nothing(self):
@@ -77,27 +91,30 @@ class TestTicketGoogleChatTriggers(FrappeTestCase):
 		ticket.reload()
 		ticket.subject = "Google Chat thread test, edited"
 		ticket.save(ignore_permissions=True)
-		self.assertEqual(self.card_types(), [TICKET_CHAT_CARD_NEW, TICKET_CHAT_CARD_OPENED])
+		self.assertEqual(self.sent_now(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.queued(), [TICKET_CHAT_CARD_OPENED])
 
 	def test_open_from_a_status_other_than_draft_sends_nothing(self):
 		ticket = self.make_ticket("Open")
 		self.set_status(ticket, "Replied")
 		self.set_status(ticket, "Open")
-		self.assertEqual(self.card_types(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.sent_now(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.queued(), [])
 
 	def test_draft_to_another_status_sends_nothing(self):
 		ticket = self.make_ticket("Draft")
 		self.set_status(ticket, "Replied")
-		self.assertEqual(self.card_types(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.sent_now(), [TICKET_CHAT_CARD_NEW])
+		self.assertEqual(self.queued(), [])
 
-	def test_edit_page_submit_on_draft_sends_thread_reply(self):
+	def test_edit_page_submit_on_draft_queues_thread_reply(self):
 		ticket = self.make_ticket("Draft")
 		# update_ticket commits; keep the test inside the rollback
 		with patch.object(frappe.db, "commit"):
 			update_ticket(ticket.name, json.dumps({"subject": "Edited from the ticket edit page"}))
-		self.assertEqual(self.card_types(), [TICKET_CHAT_CARD_NEW, TICKET_CHAT_CARD_OPENED])
+		self.assertEqual(self.queued(), [TICKET_CHAT_CARD_OPENED])
 
-	def test_card_is_queued_after_commit_with_ticket_link(self):
+	def test_reply_is_queued_after_commit_with_ticket_link(self):
 		ticket = self.make_ticket("Draft")
 		# the module attribute is patched in setUp; call the real function imported above
 		with patch("one_fm.overrides.hd_ticket.frappe.enqueue") as enqueue:
@@ -112,7 +129,7 @@ class TestTicketGoogleChatTriggers(FrappeTestCase):
 
 
 class TestTicketGoogleChatMessage(FrappeTestCase):
-	"""What the background job sends to Google Chat."""
+	"""What is sent to Google Chat, by the direct send and by the background job."""
 
 	def setUp(self):
 		patcher = patch("helpdesk.helpdesk.doctype.hd_ticket.hd_ticket.HDTicket.send_acknowledgement_email")
@@ -129,7 +146,9 @@ class TestTicketGoogleChatMessage(FrappeTestCase):
 			"priority": "Medium",
 		})
 		ticket.flags.ignore_mandatory = True
-		ticket.insert(ignore_permissions=True)
+		# never reach Google from a test: block the creation card for the fixture ticket
+		with patch("one_fm.overrides.hd_ticket.send_ticket_chat_card"):
+			ticket.insert(ignore_permissions=True)
 		self.ticket = ticket
 
 	def post(self, card_type, status=200, url="https://chat.example.com/messages?threadKey=x"):
@@ -174,6 +193,27 @@ class TestTicketGoogleChatMessage(FrappeTestCase):
 
 	def test_google_refusal_is_logged(self):
 		_get_url, _http, log_error = self.post(TICKET_CHAT_CARD_NEW, status=429)
+		log_error.assert_called_once()
+
+	def test_direct_send_posts_the_creation_card(self):
+		http = MagicMock()
+		http.return_value.request.return_value = (MagicMock(status=200), b"{}")
+		with patch("one_fm.overrides.hd_ticket.get_google_chat_messages_url", return_value="https://chat.example.com") as get_url, \
+			patch("one_fm.overrides.hd_ticket.Http", http), \
+			patch("one_fm.overrides.hd_ticket.frappe.log_error") as log_error:
+			send_ticket_chat_card(self.ticket, TICKET_CHAT_CARD_NEW, "https://example.com/ticket")
+		get_url.assert_called_once_with(self.ticket.name)
+		text, _button = self.sent_text(http)
+		self.assertIn("A new Issue has been created", text)
+		http.assert_called_once_with(timeout=hd_ticket.GOOGLE_CHAT_TIMEOUT)
+		log_error.assert_not_called()
+
+	def test_job_for_a_missing_ticket_logs_and_sends_nothing(self):
+		http = MagicMock()
+		with patch("one_fm.overrides.hd_ticket.Http", http), \
+			patch("one_fm.overrides.hd_ticket.frappe.log_error") as log_error:
+			post_ticket_chat_card("no-such-ticket", TICKET_CHAT_CARD_OPENED, "https://example.com/ticket")
+		http.return_value.request.assert_not_called()
 		log_error.assert_called_once()
 
 	def test_request_has_a_timeout(self):

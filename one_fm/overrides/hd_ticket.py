@@ -116,8 +116,8 @@ class HDTicketOverride(HDTicket):
         self.send_google_chat_notification()
 
     def send_google_chat_notification(self):
-        """Post the new ticket card to Google Chat. It starts this ticket's thread."""
-        enqueue_ticket_chat_card(self, TICKET_CHAT_CARD_NEW)
+        """Post the new ticket card to Google Chat right away. It starts this ticket's thread."""
+        send_ticket_chat_card(self, TICKET_CHAT_CARD_NEW, frappe.utils.get_url(self.get_url()))
 
     def send_open_status_chat_reply(self):
         """Reply in the ticket's Google Chat thread when it moves from Draft to Open."""
@@ -196,6 +196,8 @@ class HDTicketOverride(HDTicket):
 
 def enqueue_ticket_chat_card(ticket, card_type):
     """Send the ticket's Google Chat card after commit, so a slow Google call never delays the save.
+
+    Used for status updates. The creation card is sent directly from after_insert.
 
     The link is built here, in the original request, so it keeps the host the user is on.
     """
@@ -287,11 +289,21 @@ def build_ticket_chat_card(ticket, card_type, ticket_url):
 def post_ticket_chat_card(ticket_name, card_type, ticket_url):
     """Background job: post the ticket card into the ticket's Google Chat thread."""
     try:
+        ticket = frappe.get_doc("HD Ticket", ticket_name)
+    except Exception:
+        frappe.log_error(message=frappe.get_traceback(), title="Error while sending google notification")
+        return
+    send_ticket_chat_card(ticket, card_type, ticket_url)
+
+
+def send_ticket_chat_card(ticket, card_type, ticket_url):
+    """Post the ticket card into the ticket's Google Chat thread. Failures are logged, never raised."""
+    ticket_name = ticket.name
+    try:
         url = get_google_chat_messages_url(ticket_name)
         if not url:
             return
 
-        ticket = frappe.get_doc("HD Ticket", ticket_name)
         bot_message = build_ticket_chat_card(ticket, card_type, ticket_url)
 
         response, content = Http(timeout=GOOGLE_CHAT_TIMEOUT).request(
