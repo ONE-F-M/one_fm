@@ -685,10 +685,6 @@ scheduler_events = {
 			'one_fm.grd.doctype.work_permit.work_permit.system_remind_transfer_operator_to_apply',
 			'one_fm.grd.doctype.medical_insurance.medical_insurance.system_remind_renewal_operator_to_apply_mi',#mi
 			'one_fm.grd.doctype.medical_insurance.medical_insurance.system_remind_transfer_operator_to_apply_mi',
-			'one_fm.grd.doctype.paci.paci.system_remind_renewal_operator_to_apply',#paci
-			'one_fm.grd.doctype.paci.paci.system_remind_transfer_operator_to_apply',
-			'one_fm.grd.doctype.paci.paci.notify_operator_to_take_hawiyati_renewal',#paci hawiyati
-			'one_fm.grd.doctype.paci.paci.notify_operator_to_take_hawiyati_transfer',
 			# WI-001829: three working days of silence from the previous employer is a
 			# refusal. On this schedule because it only counts working days anyway.
 			'one_fm.grd.doctype.work_permit.work_permit.auto_reject_unanswered_previous_company'
@@ -712,7 +708,6 @@ scheduler_events = {
 			'one_fm.utils.send_gp_letter_attachment_reminder2',
 			'one_fm.utils.send_gp_letter_attachment_no_response',
 			'one_fm.grd.doctype.fingerprint_appointment.fingerprint_appointment.before_one_day_of_appointment_date',
-			# 'one_fm.grd.doctype.paci.paci.notify_to_upload_hawiyati',
 			# 'one_fm.grd.doctype.fingerprint_appointment.fingerprint_appointment.get_employee_list',
 			# 'one_fm.grd.doctype.fingerprint_appointment.fingerprint_appointment.notify_grd_operator_documents',
 			'one_fm.grd.doctype.pifss_form_103.pifss_form_103.notify_grd_to_check_under_process_status_on_pifss',

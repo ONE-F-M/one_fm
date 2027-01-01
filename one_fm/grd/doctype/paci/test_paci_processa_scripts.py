@@ -222,3 +222,26 @@ class TestCompletePACI(FrappeTestCase):
 	def test_a_damj_writes_the_original_civil_id(self):
 		run("Complete PACI", a_paci(employee=self.employee, new_civil_id_expiry_date=today(), damj_is_applicable=1, original_civil_id="288888888888"))
 		self.assertEqual(frappe.db.get_value("Employee", self.employee, "one_fm_civil_id"), "288888888888")
+
+
+class TestPaciReminderJobsRemoved(FrappeTestCase):
+	REMOVED = (
+		"notify_operator_to_take_hawiyati_renewal",
+		"notify_operator_to_take_hawiyati_transfer",
+		"system_remind_renewal_operator_to_apply",
+		"system_remind_transfer_operator_to_apply",
+		"notification_reminder",
+		"email_notification_reminder",
+		"send_email",
+	)
+
+	def test_no_paci_reminder_is_scheduled(self):
+		from one_fm import hooks
+
+		scheduled = [method for methods in hooks.scheduler_events["cron"].values() for method in methods]
+		self.assertFalse([m for m in scheduled if "doctype.paci.paci." in m])
+
+	def test_the_reminder_functions_are_gone(self):
+		from one_fm.grd.doctype.paci import paci
+
+		self.assertFalse([name for name in self.REMOVED if hasattr(paci, name)])
