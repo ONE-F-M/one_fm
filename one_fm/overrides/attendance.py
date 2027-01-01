@@ -350,7 +350,7 @@ def mark_bulk_attendance(employee: str, from_date: str | p_date, to_date: str | 
 
 
 @frappe.whitelist(methods=["POST"])
-def apply_attendance_correction(attendance: str, day_off_ot, reason: str):
+def apply_attendance_correction(attendance: str, day_off_ot: int, reason: str):
     """Payroll Operator correction for the Day Off OT setting on a submitted,
     Basic-roster Attendance record.
 
