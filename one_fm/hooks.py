@@ -159,6 +159,7 @@ doctype_list_js = {
     "ToDo": "public/js/doctype_list_js/todo_list.js",
     "Designation": "public/js/doctype_list_js/designation_list.js",
     "Shift Request": "public/js/doctype_list_js/shift_request_list.js",
+    "Attendance Request": "public/js/doctype_list_js/attendance_request_list.js",
 }
 doctype_tree_js = {
 	"Warehouse" : "public/js/doctype_tree_js/warehouse_tree.js",

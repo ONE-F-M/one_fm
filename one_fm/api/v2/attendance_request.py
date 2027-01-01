@@ -1,15 +1,15 @@
 """Mobile endpoints for Attendance Request.
 
 The form follows the desk Attendance Request: the same fields, and the same rules,
-which live in AttendanceRequestOverride and are not repeated here. The employee is
-always the logged-in user's own record, never one passed in by the app.
+which live in the Attendance Request Lifecycle map and are not repeated here. The
+employee is always the logged-in user's own record, never one passed in by the app.
 """
 
 import frappe
 from frappe import _
-from frappe.model.workflow import apply_workflow, get_transitions
 from frappe.utils import add_months, cint, get_datetime, getdate, today
 
+from one_fm.api.v1.resignation import complete_waiting_task, get_waiting_task
 from one_fm.api.v1.utils import response
 from one_fm.utils import get_approver
 
@@ -77,20 +77,30 @@ def _session_employee() -> frappe._dict:
 
 def _get_request(name: str, employee: frappe._dict):
 	"""The request, if the user may see it: its employee, its approver, or whoever
-	the desk lets act on it (AttendanceRequestOverride.reports_to)."""
+	the process lets decide on it."""
 	if not name or not frappe.db.exists(DOCTYPE, name):
 		frappe.throw(_("Attendance Request {0} not found.").format(name), frappe.DoesNotExistError)
 	doc = frappe.get_doc(DOCTYPE, name)
-	if doc.employee != employee.name and doc.approver_user != frappe.session.user and not doc.reports_to():
+	if (
+		doc.employee != employee.name
+		and doc.approver_user != frappe.session.user
+		and not get_waiting_task(DOCTYPE, doc.name, APPROVE_ACTION)
+	):
 		frappe.throw(_("You are not allowed to view this Attendance Request."), frappe.PermissionError)
 	return doc
 
 
 def _can_act(doc) -> bool:
 	"""True when the desk would show this user the Approve action on the request."""
-	if doc.workflow_state != PENDING or not doc.reports_to():
-		return False
-	return any(t.action == APPROVE_ACTION for t in get_transitions(doc))
+	return bool(get_waiting_task(DOCTYPE, doc.name, APPROVE_ACTION))
+
+
+def _undo() -> None:
+	"""Roll back to the savepoint. A process that stops on an error commits, which removes the savepoint."""
+	try:
+		frappe.db.rollback(save_point=SAVEPOINT)
+	except frappe.db.OperationalError:
+		pass
 
 
 @frappe.whitelist(methods=["GET"])
@@ -146,13 +156,6 @@ def create_attendance_request(
 	"""
 	try:
 		employee = _session_employee()
-		if reason not in REASONS:
-			frappe.throw(_("Reason must be one of: {0}").format(", ".join(REASONS)))
-		explanation = (explanation or "").strip()
-		if not explanation:
-			# Mandatory on the desk form (one_fm property setter).
-			frappe.throw(_("Explanation is required."))
-
 		doc = frappe.get_doc(
 			{
 				"doctype": DOCTYPE,
@@ -164,16 +167,20 @@ def create_attendance_request(
 				# Only shift-working employees are offered the field.
 				"shift": shift if cint(employee.shift_working) and shift else None,
 				"include_holidays": cint(include_holidays),
-				"explanation": explanation,
+				"explanation": (explanation or "").strip(),
 			}
 		)
 		frappe.db.savepoint(SAVEPOINT)
 		try:
 			doc.insert()
-			doc = apply_workflow(doc, SUBMIT_ACTION)
+			task = get_waiting_task(DOCTYPE, doc.name, SUBMIT_ACTION)
+			if not task:
+				frappe.throw(_("The Attendance Request could not be sent for approval. Please try again."))
+			complete_waiting_task(task, SUBMIT_ACTION)
 		except Exception:
-			frappe.db.rollback(save_point=SAVEPOINT)
+			_undo()
 			raise
+		doc.reload()
 		return response(
 			"Success",
 			201,
@@ -264,15 +271,16 @@ def _act(name: str, action: str) -> dict:
 	doc = _get_request(name, employee)
 	if doc.workflow_state != PENDING:
 		frappe.throw(_("This Attendance Request is {0}, not {1}.").format(_(doc.workflow_state), _(PENDING)))
-	if not doc.reports_to():
+	task = get_waiting_task(DOCTYPE, doc.name, action)
+	if not task:
 		frappe.throw(_("Only the approver can act on this Attendance Request."), frappe.PermissionError)
-	# apply_workflow also checks that the user's roles allow the action.
 	frappe.db.savepoint(SAVEPOINT)
 	try:
-		doc = apply_workflow(doc, action)
+		complete_waiting_task(task, action)
 	except Exception:
-		frappe.db.rollback(save_point=SAVEPOINT)
+		_undo()
 		raise
+	doc.reload()
 	return response("Success", 200, {"name": doc.name, "workflow_state": doc.workflow_state})
 
 
