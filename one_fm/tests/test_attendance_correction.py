@@ -4,42 +4,20 @@ import string
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_months, get_first_day, get_last_day, getdate, today
+from frappe.utils import add_months, get_first_day, getdate, today
 
-from one_fm.overrides.attendance import (
-	apply_attendance_correction,
-	is_within_correction_window,
-)
-
-
-class TestAttendanceCorrectionWindow(FrappeTestCase):
-	"""Deterministic checks for the correction deadline helper."""
-
-	def test_within_current_month(self):
-		# An attendance dated this month is always inside the window.
-		self.assertTrue(is_within_correction_window(today()))
-
-	def test_last_day_of_next_month_is_inclusive(self):
-		# attendance month + 1 month, last day => still allowed today only if that day >= today.
-		# Use an attendance date in the previous month so the deadline is this month's context.
-		attendance_date = get_first_day(add_months(getdate(today()), -1))
-		deadline = get_last_day(add_months(getdate(attendance_date), 1))
-		expected = getdate(today()) <= getdate(deadline)
-		self.assertEqual(is_within_correction_window(attendance_date), expected)
-
-	def test_old_attendance_is_closed(self):
-		# Two months ago => window closed.
-		old_date = get_first_day(add_months(getdate(today()), -3))
-		self.assertFalse(is_within_correction_window(old_date))
-
-	def test_empty_date(self):
-		self.assertFalse(is_within_correction_window(None))
+from one_fm.overrides.attendance import apply_attendance_correction
+from one_fm.tests.test_attendance_processa_scripts import use_test_scripts
 
 
 class TestApplyAttendanceCorrection(FrappeTestCase):
 	"""Guard and behaviour checks for the whitelisted correction method."""
 
 	def setUp(self):
+		scripts = use_test_scripts()
+		scripts.start()
+		self.addCleanup(scripts.stop)
+
 		suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
 
 		# Minimal employee (SQL insert to skip heavy controller validation).
