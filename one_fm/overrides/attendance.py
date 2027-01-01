@@ -9,7 +9,6 @@ from datetime import date as p_date
 from hrms.hr.doctype.attendance.attendance import *
 from hrms.hr.utils import  validate_active_employee, get_holidays_for_employee
 from one_fm.utils import get_holiday_today
-from one_fm.operations.doctype.shift_permission.shift_permission import create_checkin as approve_shift_permission
 from frappe.model import table_fields
 
 def get_duplicate_attendance_record(employee, attendance_date, shift, roster_type, name=None):
@@ -327,18 +326,6 @@ def mark_for_shift_assignment(employee, att_date, roster_type='Basic'):
         }, ["*"], as_dict=1
     )
     if shift_assignment:
-        # checkin if any open shift permission and approve
-        shift_permissions = frappe.db.get_list("Shift Permission", filters={
-            'employee':employee,
-            'date':att_date,
-            'docstatus':0,
-            'workflow_state':'Pending'
-        })
-        if shift_permissions:
-            for i in shift_permissions:
-                idoc = frappe.get_doc("Shift Permission", i.name)
-                approve_shift_permission(idoc)
-
         status = 'Absent'
         comment = 'No checkin records found'
         working_hours = 0
