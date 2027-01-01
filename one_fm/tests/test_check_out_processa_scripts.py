@@ -14,100 +14,87 @@ from frappe.tests.utils import FrappeTestCase
 
 
 SCRIPTS = {
-	"Notify Automated Checkout": """# Tells the supervisor an employee forgot to check out and the log was made for them.
-from one_fm.api.doc_events import get_notification_user
-from one_fm.api.tasks import send_notification
+	"Notify Automated Checkout": r'''# A check-out with no location was made for the employee, not by the employee: ask the shift's supervisor to review it.
+from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
-is_automated_checkout = (
-	doc.log_type == "OUT"
-	and not doc.device_id
-	and not doc.shift_permission
-	and doc.source != "Attendance Check"
-	and not doc.skip_auto_attendance
+# Check-outs a supervisor made on purpose need no review.
+REVIEWED_SOURCES = ["Attendance Check"]
+
+supervisor = task_data.get("supervisor_user")
+# Employees on automatic attendance never check out themselves, so nobody forgot anything.
+notify = bool(
+    supervisor
+    and doc.source not in REVIEWED_SOURCES
+    and not doc.shift_permission
+    and not task_data.get("auto_attendance")
+    and not task_data.get("repeat_log")
 )
+result["automated_checkout_notified"] = notify
 
-if is_automated_checkout:
-	subject = frappe._("Automated Checkout: {0} forgot to checkout.").format(doc.employee_name)
-	message = frappe._("<a class=\\"btn btn-primary\\" href=\\"/app/employee-checkin/{0}\\">Review check out</a>&nbsp;").format(doc.name)
-	send_notification("Checkin Report", subject, message, "Attendance", [get_notification_user(doc, doc.employee)])
-""",
-	"Notify Early Exit": """# Tells the supervisor an employee checked out early on a Shift Type with Enable Early Exit Marking.
-from one_fm.api.doc_events import get_notification_user, validate_location
-from one_fm.operations.doctype.operations_site.operations_site import create_notification_log
+if notify:
+    subject = _("Automated Checkout: {0} forgot to checkout.").format(frappe.utils.escape_html(doc.employee_name or doc.employee))
+    link = "<a class='btn btn-primary' href='/app/employee-checkin/{0}'>{1}</a>".format(context_docname, _("Review check out"))
+    enqueue_create_notification([supervisor], {
+        "type": "Alert", "document_type": context_doctype, "document_name": context_docname,
+        "title": "Checkin Report", "category": "Attendance", "one_fm_mobile_app": 1,
+        "subject": subject, "from_user": doc.owner, "email_content": link,
+    })
+''',
+	"Notify Early Exit": r'''# Tell the shift's supervisor that an employee left before the shift ended, with the Issue Penalty button.
+from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
-shift_type = None
-if doc.shift_type:
-	shift_type = frappe.db.get_value("Shift Type", doc.shift_type, ["enable_exit_grace_period", "early_exit_grace_period"], as_dict=True)
+# A Shift Permission in one of these states for this shift means the early exit is known.
+KNOWN_PERMISSION_STATES = ["Pending Approver", "Approved"]
 
-is_early_exit = False
-if doc.log_type == "OUT" and doc.device_id and doc.shift_assignment and doc.shift_actual_end and shift_type and shift_type.enable_exit_grace_period:
-	earliest_on_time = frappe.utils.add_to_date(doc.shift_actual_end, minutes=-int(shift_type.early_exit_grace_period or 0))
-	earlier_log = frappe.db.exists("Employee Checkin", {
-		"shift_assignment": doc.shift_assignment,
-		"log_type": "OUT",
-		"skip_auto_attendance": 0,
-		"name": ["!=", doc.name],
-	})
-	is_early_exit = not earlier_log and frappe.utils.get_datetime(doc.time) < frappe.utils.get_datetime(earliest_on_time)
+supervisor = task_data.get("supervisor_user")
+known = doc.shift_permission or frappe.db.exists("Shift Permission", {
+    "employee": doc.employee, "assigned_shift": doc.shift_assignment, "log_type": "OUT",
+    "workflow_state": ["in", KNOWN_PERMISSION_STATES],
+})
+notify = bool(supervisor and not known and not task_data.get("auto_attendance") and not task_data.get("repeat_log"))
+result["early_exit_notified"] = notify
 
-if is_early_exit:
-	distance, radius = validate_location(doc)
-	if distance <= radius:
-		location = frappe._("Location logged is inside the site.")
-	else:
-		location = frappe._("Location logged is {0}m outside the site location.").format(int(distance) - radius)
-	minutes = int(frappe.utils.time_diff_in_seconds(doc.shift_actual_end, doc.time) // 60)
-	early = "{0} hrs {1} mins".format(minutes // 60, minutes % 60) if minutes >= 60 else "{0} mins".format(minutes)
-	subject = frappe._("{0} has checked out early by {1}. {2}").format(doc.employee_name, early, location)
-	button_id = "{0}_{1}_{2}".format(doc.employee, doc.time, doc.operations_shift)
-	message = frappe._("{0} has checked out early by {1}. {2} <br><br><div class='btn btn-primary btn-danger early-punch-out' id='{3}'>Issue Penalty</div>").format(doc.employee_name, early, location, button_id)
-	create_notification_log(subject, message, [get_notification_user(doc, doc.employee)], doc)
-""",
+if notify:
+    subject = _("{0} has checked out early by {1}. {2}").format(
+        frappe.utils.escape_html(doc.employee_name or doc.employee), task_data.get("time_off"), task_data.get("location_note") or ""
+    )
+    # The Notification Log form reads employee, time and shift from the id of the button.
+    button = "<div class='btn btn-primary btn-danger early-punch-out' id='{0}_{1}_{2}'>{3}</div>".format(
+        doc.employee, doc.time, doc.operations_shift, _("Issue Penalty")
+    )
+    enqueue_create_notification([supervisor], {
+        "type": "Alert", "document_type": context_doctype, "document_name": context_docname,
+        "subject": subject, "from_user": doc.owner, "email_content": subject + "<br><br>" + button,
+    })
+''',
 }
 
+SUPERVISOR = "supervisor@example.com"
+NOTICE = "frappe.desk.doctype.notification_log.notification_log.enqueue_create_notification"
 
-def run(script_name, doc):
-	"""Run a script the way the Processa engine does."""
-	namespace = {
+
+def run(script_name, known=None, facts=None, **values):
+	"""Run a script the way the Processa engine does; returns the notice mock, the result and the permission lookup."""
+	doc = frappe._dict({
+		"name": "EMP-CKIN-TEST-1", "employee": "HR-EMP-TEST-1", "employee_name": "Test <b>Employee</b>",
+		"owner": "employee@example.com", "log_type": "OUT", "time": "2026-11-15 15:00:00",
+		"shift_assignment": "HR-SHA-TEST-1", "operations_shift": "Test Shift", **values,
+	})
+	# The enrich step of the map sets these facts.
+	facts = {"supervisor_user": SUPERVISOR, "time_off": "2 hrs 0 mins", "location_note": "", **(facts or {})}
+	names = {
 		"frappe": frappe,
+		"_": frappe._,
 		"doc": doc,
-		"task_data": {},
+		"task_data": facts,
 		"result": {},
 		"context_doctype": "Employee Checkin",
 		"context_docname": doc.name,
 		"bpmn_id": "test",
 	}
-	with patch("frappe.msgprint"):
-		exec(SCRIPTS[script_name], namespace)
-
-
-def checkin(**kw):
-	values = {
-		"doctype": "Employee Checkin",
-		"name": "HR-EMP-CHKIN-TEST-1",
-		"employee": "HR-EMP-00001",
-		"employee_name": "Test Employee",
-		"log_type": "OUT",
-		"device_id": "",
-		"source": "",
-		"shift_permission": "",
-		"skip_auto_attendance": 0,
-		"shift_type": "Test Shift Type",
-		"shift_assignment": "HR-SHA-TEST-1",
-		"operations_shift": "Test Operations Shift",
-		"shift_actual_end": "2026-01-01 17:00:00",
-		"time": "2026-01-01 15:00:00",
-	}
-	values.update(kw)
-	return frappe._dict(values)
-
-
-SHIFT_TYPE = frappe._dict(enable_exit_grace_period=1, early_exit_grace_period=15)
-NOTIFY_USER = "supervisor@example.com"
-SEND = "one_fm.api.tasks.send_notification"
-LOG = "one_fm.operations.doctype.operations_site.operations_site.create_notification_log"
-SUPERVISOR = "one_fm.api.doc_events.get_notification_user"
-LOCATION = "one_fm.api.doc_events.validate_location"
+	with patch(NOTICE) as notice, patch("frappe.db.exists", return_value=known) as exists:
+		exec(SCRIPTS[script_name], names)
+	return notice, names["result"], exists
 
 
 class TestSiteScripts(FrappeTestCase):
@@ -119,68 +106,46 @@ class TestSiteScripts(FrappeTestCase):
 			self.assertEqual(saved.strip(), body.strip(), name)
 
 
-@patch(SUPERVISOR, return_value=NOTIFY_USER)
-@patch(SEND)
 class TestNotifyAutomatedCheckout(FrappeTestCase):
-	def test_notifies_for_a_log_made_for_the_employee(self, send, _supervisor):
-		run("Notify Automated Checkout", checkin())
-		send.assert_called_once()
-		self.assertEqual(send.call_args[0][4], [NOTIFY_USER])
+	def test_asks_the_supervisor_to_review_the_check_out(self):
+		notice, result, _exists = run("Notify Automated Checkout")
+		users, values = notice.call_args[0]
+		self.assertEqual(users, [SUPERVISOR])
+		self.assertTrue(result["automated_checkout_notified"])
+		self.assertEqual(values["one_fm_mobile_app"], 1)
+		self.assertIn("/app/employee-checkin/EMP-CKIN-TEST-1", values["email_content"])
+		self.assertNotIn("<b>", values["subject"])
 
-	def test_skips_an_attendance_check_log(self, send, _supervisor):
-		run("Notify Automated Checkout", checkin(source="Attendance Check"))
-		send.assert_not_called()
-
-	def test_skips_a_shift_permission_log(self, send, _supervisor):
-		run("Notify Automated Checkout", checkin(shift_permission="SHP-TEST-1"))
-		send.assert_not_called()
-
-	def test_skips_an_automatic_attendance_log(self, send, _supervisor):
-		run("Notify Automated Checkout", checkin(skip_auto_attendance=1))
-		send.assert_not_called()
-
-	def test_skips_a_check_out_made_on_a_device(self, send, _supervisor):
-		run("Notify Automated Checkout", checkin(device_id="29.37,47.97"))
-		send.assert_not_called()
-
-	def test_skips_a_check_in(self, send, _supervisor):
-		run("Notify Automated Checkout", checkin(log_type="IN"))
-		send.assert_not_called()
+	def test_no_notice_when_nobody_forgot_or_it_was_sent(self):
+		for case in (
+			{"source": "Attendance Check"}, {"shift_permission": "SHP-TEST-1"}, {"facts": {"auto_attendance": True}},
+			{"facts": {"repeat_log": True}}, {"facts": {"supervisor_user": ""}},
+		):
+			notice, result, _exists = run("Notify Automated Checkout", **case)
+			notice.assert_not_called()
+			self.assertFalse(result["automated_checkout_notified"], case)
 
 
-@patch(SUPERVISOR, return_value=NOTIFY_USER)
-@patch(LOCATION, return_value=(5, 10))
-@patch(LOG)
 class TestNotifyEarlyExit(FrappeTestCase):
-	def early(self, notify, exists=None, shift_type=SHIFT_TYPE, **kw):
-		with patch("frappe.db.get_value", return_value=shift_type), patch("frappe.db.exists", return_value=exists) as found:
-			run("Notify Early Exit", checkin(device_id="29.37,47.97", **kw))
-		return found
+	def test_button_carries_the_employee_id(self):
+		notice, result, _exists = run("Notify Early Exit")
+		users, values = notice.call_args[0]
+		self.assertEqual(users, [SUPERVISOR])
+		self.assertTrue(result["early_exit_notified"])
+		self.assertIn("id='HR-EMP-TEST-1_2026-11-15 15:00:00_Test Shift'", values["email_content"])
 
-	def test_button_carries_the_employee_id(self, notify, _location, _supervisor):
-		self.early(notify)
-		notify.assert_called_once()
-		message = notify.call_args[0][1]
-		self.assertIn("id='HR-EMP-00001_2026-01-01 15:00:00_Test Operations Shift'", message)
-		self.assertNotIn("Test Employee_", message)
+	def test_permission_is_looked_up_on_the_same_shift_assignment(self):
+		filters = run("Notify Early Exit")[2].call_args[0][1]
+		self.assertEqual((filters["assigned_shift"], filters["log_type"]), ("HR-SHA-TEST-1", "OUT"))
 
-	def test_earlier_log_is_looked_up_on_the_same_shift_assignment_only(self, notify, _location, _supervisor):
-		found = self.early(notify)
-		filters = found.call_args[0][1]
-		self.assertEqual(filters["shift_assignment"], "HR-SHA-TEST-1")
-		self.assertNotIn("shift_type", filters)
-
-	def test_earlier_log_on_the_shift_assignment_stops_the_notice(self, notify, _location, _supervisor):
-		self.early(notify, exists="HR-EMP-CHKIN-TEST-0")
-		notify.assert_not_called()
-
-	def test_skips_a_shift_type_without_early_exit_marking(self, notify, _location, _supervisor):
-		self.early(notify, shift_type=frappe._dict(enable_exit_grace_period=0, early_exit_grace_period=15))
-		notify.assert_not_called()
-
-	def test_skips_a_check_out_inside_the_grace_period(self, notify, _location, _supervisor):
-		self.early(notify, time="2026-01-01 16:50:00")
-		notify.assert_not_called()
+	def test_no_notice_when_it_is_known_or_was_sent(self):
+		for case in (
+			{"known": "SHP-TEST-1"}, {"shift_permission": "SHP-TEST-1"}, {"facts": {"auto_attendance": True}},
+			{"facts": {"repeat_log": True}}, {"facts": {"supervisor_user": ""}},
+		):
+			notice, result, _exists = run("Notify Early Exit", **case)
+			notice.assert_not_called()
+			self.assertFalse(result["early_exit_notified"], case)
 
 
 class TestNoOvertimePayOnCheckout(FrappeTestCase):
