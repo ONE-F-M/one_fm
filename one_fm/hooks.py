@@ -398,9 +398,6 @@ doc_events = {
 			"one_fm.overrides.bank_account.validate_civil_id",
 		],
 	},
-	"Employee Checkin": {
-		"on_update": "one_fm.utils.create_additional_salary_for_overtime_request_for_head_office"
-	},
 	"Request for Purchase": {
 		"on_submit": "one_fm.purchase.doctype.request_for_material.request_for_material.update_rfm_status_against_rfp",
 		"on_cancel": "one_fm.purchase.doctype.request_for_material.request_for_material.update_rfm_status_against_rfp",
@@ -698,7 +695,6 @@ scheduler_events = {
 			# "one_fm.api.tasks.checkin_checkout_initial_reminder",
 			# "one_fm.api.tasks.checkin_checkout_final_reminder",
 			# "one_fm.api.tasks.checkin_deadline",
-			#"one_fm.api.tasks.automatic_checkout",
 			"one_fm.one_fm.doctype.password_reset_token.password_reset_token.revoke_password_tokens",
 			"one_fm.one_fm.doctype.temporary_access_request.access.sync_all_temporary_access",
 		],
