@@ -10,7 +10,6 @@ from one_fm.operations.doctype.operations_site.operations_site import create_not
 import datetime
 from frappe.permissions import remove_user_permission
 from hrms.hr.utils import get_holidays_for_employee
-from one_fm.operations.doctype.operations_shift.operations_shift import get_shift_supervisor
 
 #Shift Type
 @frappe.whitelist()
@@ -28,141 +27,6 @@ def shift_after_insert(doc, method):
 		pass
 	elif doc.start_time > doc.end_time:
 		pass
-
-
-def get_notification_user(doc, employee=None):
-	"""
-		Shift > Site > Project > Reports to
-	"""
-	if not doc.operations_shift:
-		return
-
-	line_manager = None
-	if doc.operations_shift:
-		line_manager = get_shift_supervisor(doc.operations_shift)
-		if not line_manager:
-			site = frappe.db.get_value('Operations Shift', doc.operations_shift, 'site')
-			line_manager = frappe.db.get_value('Operations Site', site, 'site_supervisor')
-			if not line_manager:
-				project = frappe.db.get_value('Operations Site', site, 'project')
-				if project:
-					line_manager = frappe.db.get_value('Project', project, 'project_manager')
-	if not line_manager and employee:
-		line_manager = frappe.db.get_value("Employee", employee, "reports_to")
-
-	if line_manager:
-		return get_employee_user_id(line_manager)
-	return
-
-def validate_location(doc):
-	checkin_lat, checkin_lng = doc.device_id.split(",") if doc.device_id else (0, 0)
-	site_name = frappe.get_value("Operations Shift", doc.operations_shift, "site")
-
-	# Check for multi-location support
-	multi_locations = frappe.get_all(
-		"Operations Site Location Items",
-		filters={"parent": site_name, "parenttype": "Operations Site"},
-		fields=["site_location", "disabled"]
-	)
-
-	if multi_locations:
-		# Multi-location mode: find closest active location for notification
-		closest_distance = float("inf")
-		closest_radius = 0
-		for loc_row in multi_locations:
-			if loc_row.disabled:
-				continue
-			if not loc_row.site_location:
-				continue
-			loc_data = frappe.db.get_value("Location", loc_row.site_location, ["latitude", "longitude", "geofence_radius"])
-			if not loc_data:
-				continue
-			loc_lat, loc_lng, loc_radius = loc_data
-			dist = haversine(loc_lat, loc_lng, checkin_lat, checkin_lng)
-			if dist < closest_distance:
-				closest_distance = dist
-				closest_radius = loc_radius
-		if closest_distance == float("inf"):
-			# Fallback: no active locations found, use single site_location
-			site_location = frappe.get_value("Operations Site", site_name, "site_location")
-			if site_location:
-				site_lat, site_lng, radius = frappe.get_value("Location", site_location, ["latitude", "longitude", "geofence_radius"])
-				return haversine(site_lat, site_lng, checkin_lat, checkin_lng), radius
-			return 0, 0
-		return closest_distance, closest_radius
-	else:
-		# Single location mode (backward compatible)
-		site_location = frappe.get_value("Operations Site", site_name, "site_location")
-		if not site_location:
-			return 0, 0
-		site_lat, site_lng, radius = frappe.get_value("Location", site_location, ["latitude", "longitude", "geofence_radius"])
-		distance = haversine(site_lat, site_lng, checkin_lat, checkin_lng)
-		return distance, radius
-
-
-def validate_multi_location_checkin(doc):
-	"""Validate that an Employee Checkin falls within an active (non-disabled)
-	geofence location for multi-location Operations Sites.
-
-	This function is called during Employee Checkin validation to enforce
-	geofence-based check-in restrictions.
-
-	Returns True if validation passes or if multi-location is not configured.
-	Raises frappe.ValidationError if check-in is outside all boundaries or
-	the matched location is disabled.
-	"""
-	if not doc.device_id or not doc.operations_shift:
-		return True
-
-	site_name = frappe.get_value("Operations Shift", doc.operations_shift, "site")
-	if not site_name:
-		return True
-
-	multi_locations = frappe.get_all(
-		"Operations Site Location Items",
-		filters={"parent": site_name, "parenttype": "Operations Site"},
-		fields=["site_location", "disabled"]
-	)
-
-	if not multi_locations:
-		return True  # Single location mode — no blocking
-
-	checkin_lat, checkin_lng = doc.device_id.split(",") if doc.device_id else (0, 0)
-	checkin_lat = float(checkin_lat)
-	checkin_lng = float(checkin_lng)
-
-	matched_active = False
-	matched_disabled = False
-
-	for loc_row in multi_locations:
-		if not loc_row.site_location:
-			continue
-		loc_data = frappe.db.get_value("Location", loc_row.site_location, ["latitude", "longitude", "geofence_radius"])
-		if not loc_data:
-			continue
-		loc_lat, loc_lng, loc_radius = loc_data
-		dist = haversine(loc_lat, loc_lng, checkin_lat, checkin_lng)
-
-		if dist <= float(loc_radius):
-			if not loc_row.disabled:
-				matched_active = True
-				break  # Found an active match — check-in is valid
-			else:
-				matched_disabled = True
-
-	if matched_active:
-		return True
-
-	if matched_disabled:
-		frappe.throw(
-			_("Check-in failed: This site location is currently disabled."),
-			title=_("Location Disabled")
-		)
-
-	frappe.throw(
-		_("Check-in failed: You are not within the approved boundaries for this Operations Site."),
-		title=_("Outside Geofence")
-	)
 
 
 # Project
@@ -215,50 +79,6 @@ def get_recipients(doc):
 @frappe.whitelist()
 def get_employee_user_id(employee):
 	return frappe.get_value("Employee", {"name": employee}, ["user_id"])
-
-def get_closest_location(time, location):
-	time = get_datetime(time).strftime("%Y-%m-%d %H:%M")
-	latitude, longitude = location.split(",")
-
-	#Get the closest site according to the checkin location
-	site = frappe.db.sql("""
-		SELECT
-			(((acos(
-				sin(( {latitude} * pi() / 180))
-				*
-				sin(( loc.latitude * pi() / 180)) + cos(( {latitude} * pi() /180 ))
-				*
-				cos(( loc.latitude  * pi() / 180)) * cos((( {longitude} - loc.longitude) * pi()/180))
-			))
-			* 180/pi()) * 60 * 1.1515 * 1.609344 * 1000
-			)AS distance, os.name FROM `tabLocation` AS loc, `tabOperations Site` AS os
-		WHERE os.site_location = loc.name ORDER BY distance ASC """.format(latitude=latitude, longitude=longitude), as_dict=1)
-
-	site_name = site[0].name
-	# Unused for now
-	distance = site[0].distance
-
-	#Check for active shift at the closest site.
-	active_shift = frappe.db.sql("""
-		SELECT
-			supervisor
-		FROM `tabOperations Shift`
-		WHERE
-			site="{site_name}" AND
-			CAST("{current_time}" as datetime)
-			BETWEEN
-				CAST(start_time as datetime)
-			AND
-				IF(end_time < start_time, DATE_ADD(CAST(end_time as datetime), INTERVAL 1 DAY), CAST(end_time as datetime))
-
-	""".format(current_time=time, site_name=site_name), as_dict=1)
-
-	if len(active_shift) > 0:
-		# Return supervisor user and distance
-		return get_employee_user_id(active_shift[0].supervisor)
-	else:
-		return ''
-
 
 def haversine(ofc_lat, ofc_lng, emp_lat, emp_lng):
 	"""
