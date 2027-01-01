@@ -1,7 +1,10 @@
+"""Retire the Process Task and the job type that still point at the removed manage_helpdesk_leave_assignments.
+
+The HelpDesk assignment runs as the Processa timer process update_helpdesk_assignment_d1b25947.
+"""
+
 import frappe
 
-# The HelpDesk assignment runs as the Processa timer process update_helpdesk_assignment_d1b25947.
-# Retire the Process Task and the job type that still point at the removed function.
 METHOD_SUFFIX = ".manage_helpdesk_leave_assignments"
 
 

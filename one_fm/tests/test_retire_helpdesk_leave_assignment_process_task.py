@@ -6,7 +6,7 @@ from one_fm.patches.v15_0.create_enrollment_status_process_task import (
 )
 from one_fm.patches.v15_0.retire_helpdesk_leave_assignment_process_task import execute
 
-METHOD = "one_fm.one_fm.utils.leave_application.manage_helpdesk_leave_assignments"
+METHOD = "one_fm.overrides.leave_application.manage_helpdesk_leave_assignments"
 OTHER_METHOD = "one_fm.utils.send_enrollment_status"
 TASK = "Pending Face Recognition Enrollment"
 
