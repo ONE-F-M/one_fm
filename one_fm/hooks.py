@@ -491,14 +491,7 @@ doc_events = {
     "Shift Request":{
         "before_save":[
             "one_fm.overrides.shift_request.fill_to_date",
-            "one_fm.overrides.shift_request.validate_from_date"
         ],
-        "on_update": [
-            "one_fm.overrides.shift_request.on_update",
-        ],
-        "validate": [
-            "one_fm.overrides.shift_request.validate",
-        ]
     },
 	"Customer": {
 		"on_update":"one_fm.tasks.erpnext.customer.on_update",

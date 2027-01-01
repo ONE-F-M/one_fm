@@ -1,11 +1,12 @@
 import frappe
+from frappe import _
 from one_fm.api.v1.utils import check_own_employee, get_own_employee, log_access_mismatch, not_own_employee_response, response, validate_date
 from frappe.utils import getdate, add_months
 from one_fm.utils import (
     get_approver
 )
 from one_fm.api.notification import get_employee_user_id
-from frappe.model.workflow import apply_workflow
+from one_fm.api.v1.resignation import complete_waiting_task, get_waiting_task
 
 @frappe.whitelist()
 def shift_request_list(employee_id: str, from_date: str = None, to_date: str = None, 
@@ -106,6 +107,15 @@ def get_shift_request_detail(shift_request_id: str) -> dict:
         frappe.log_error(title="Shift Request Detail API", message=frappe.get_traceback())
         return response("error", 500, {}, str(e))
 
+def take_action(doc, action):
+    """Complete the process task waiting on the request with the session user's action."""
+    task = get_waiting_task(doc.doctype, doc.name, action)
+    if not task:
+        frappe.throw(_("You cannot {0} Shift Request {1} now.").format(_(action), doc.name), frappe.PermissionError)
+    complete_waiting_task(task, action)
+    doc.reload()
+
+
 @frappe.whitelist()
 def create_shift_request(employee_id: str, purpose: str, from_date: str, to_date: str, reason: str = None) -> dict:
     """
@@ -147,11 +157,12 @@ def create_shift_request(employee_id: str, purpose: str, from_date: str, to_date
         approver_user_id = get_employee_user_id(approver)
         shift_req.approver = approver_user_id
         shift_req.insert(ignore_permissions=True)
-        shift_req.db_set('workflow_state',"Pending Approval")
+        take_action(shift_req, "Submit for Review")
         frappe.db.commit()
         
         return response("Success", 201, shift_req.as_dict())
     except Exception as e:
+        frappe.db.rollback()  # a request or action the map refused is not kept
         frappe.log_error(title="Create Shift Request API", message=frappe.get_traceback())
         return response("error", 500, {}, str(e))
 
@@ -174,12 +185,10 @@ def shift_request_action(shift_request_id: str, action: str, reason: str = None)
         if reason:
             doc.db_set('reason', reason)
 
-        # Apply workflow action
-        
-        apply_workflow(doc, action)
-        
+        take_action(doc, action)
 
         return response("Success", 200, doc.as_dict())
     except Exception as e:
+        frappe.db.rollback()  # a request or action the map refused is not kept
         frappe.log_error(title="Shift Request Action API", message=frappe.get_traceback())
         return response("error", 500, {}, str(e))
