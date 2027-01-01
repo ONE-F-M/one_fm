@@ -66,16 +66,7 @@ def _create_transit_log(source_doctype: str, source_name: str) -> str:
 
 	values = rules["new_log_values"](source)
 
-	transit_log = frappe.get_doc({
-		"doctype": "Transit Log",
-		"reference_doctype": values["reference_doctype"],
-		"reference_name": values["reference_name"],
-		"purpose": values["purpose"],
-		"courier": values["courier"],
-		"status": "Pending",
-		"api_sync_status": "Not Started",
-		"transit_item_details": values["items"],
-	})
+	transit_log = frappe.get_doc({"doctype": "Transit Log", **values})
 	transit_log.insert(ignore_permissions=True)
 
 	frappe.msgprint(
@@ -90,7 +81,7 @@ def _create_transit_log(source_doctype: str, source_name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Courier API Clients - Placeholder Implementations
+# Courier API Clients — Placeholder Implementations
 # ---------------------------------------------------------------------------
 
 def _track_dhl(tracking_number: str, api_key: str) -> dict:
