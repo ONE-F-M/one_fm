@@ -159,6 +159,7 @@ doctype_list_js = {
     "ToDo": "public/js/doctype_list_js/todo_list.js",
     "Designation": "public/js/doctype_list_js/designation_list.js",
     "Shift Request": "public/js/doctype_list_js/shift_request_list.js",
+    "Attendance Request": "public/js/doctype_list_js/attendance_request_list.js",
 }
 doctype_tree_js = {
 	"Warehouse" : "public/js/doctype_tree_js/warehouse_tree.js",
@@ -398,9 +399,6 @@ doc_events = {
 			"one_fm.overrides.bank_account.validate_civil_id",
 		],
 	},
-	"Employee Checkin": {
-		"on_update": "one_fm.utils.create_additional_salary_for_overtime_request_for_head_office"
-	},
 	"Request for Purchase": {
 		"on_submit": "one_fm.purchase.doctype.request_for_material.request_for_material.update_rfm_status_against_rfp",
 		"on_cancel": "one_fm.purchase.doctype.request_for_material.request_for_material.update_rfm_status_against_rfp",
@@ -419,12 +417,6 @@ doc_events = {
 	"Contact": {
 		"on_update": "one_fm.accommodation.doctype.accommodation.accommodation.accommodation_contact_update",
         "validate": "one_fm.accommodation.doctype.accommodation.accommodation.validate_contact",
-	},
-	"Attendance": {
-		"on_submit": [
-			"one_fm.one_fm.utils.manage_attendance_on_holiday"
-		],
-		"on_cancel": "one_fm.one_fm.utils.manage_attendance_on_holiday"
 	},
 	"Asset":{
 		"after_insert" : "one_fm.one_fm.asset_custom.after_insert_asset",
@@ -651,7 +643,6 @@ scheduler_events = {
         "one_fm.developer.doctype.bug_buster.bug_buster.roster_bug_buster",
         'one_fm.utils.send_pending_alm_checkout_notifications',
         'one_fm.utils.send_pending_alm_checkin_notifications',
-        'one_fm.utils.update_active_employees_assurance_level',
         'one_fm.operations.doctype.process_task.process_task.create_task_on_monthly_on_day',
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_day_process_task',
         'one_fm.operations.doctype.process_task.process_task.trigger_method_from_monthly_on_last_day_process_task',
@@ -674,14 +665,6 @@ scheduler_events = {
 	# "15 12 * * *" below is a duplicate key that predates this line; merging it changes which jobs run, so it is fixed on its own.
 	"cron": {  # nosemgrep: frappe-semgrep-rules.rules.frappe-same-key-assigned-twice
 		"40 5 * * 0,1,2,3,4":[#run durring working days only “At 05:40 on Sunday, Monday, Tuesday, Wednesday, and Thursday.”
-			'one_fm.grd.doctype.work_permit.work_permit.system_remind_renewal_operator_to_apply',#wp
-			'one_fm.grd.doctype.work_permit.work_permit.system_remind_transfer_operator_to_apply',
-			'one_fm.grd.doctype.medical_insurance.medical_insurance.system_remind_renewal_operator_to_apply_mi',#mi
-			'one_fm.grd.doctype.medical_insurance.medical_insurance.system_remind_transfer_operator_to_apply_mi',
-			'one_fm.grd.doctype.paci.paci.system_remind_renewal_operator_to_apply',#paci
-			'one_fm.grd.doctype.paci.paci.system_remind_transfer_operator_to_apply',
-			'one_fm.grd.doctype.paci.paci.notify_operator_to_take_hawiyati_renewal',#paci hawiyati
-			'one_fm.grd.doctype.paci.paci.notify_operator_to_take_hawiyati_transfer',
 			# WI-001829: three working days of silence from the previous employer is a
 			# refusal. On this schedule because it only counts working days anyway.
 			'one_fm.grd.doctype.work_permit.work_permit.auto_reject_unanswered_previous_company'
@@ -691,7 +674,6 @@ scheduler_events = {
 			# "one_fm.api.tasks.checkin_checkout_initial_reminder",
 			# "one_fm.api.tasks.checkin_checkout_final_reminder",
 			# "one_fm.api.tasks.checkin_deadline",
-			#"one_fm.api.tasks.automatic_checkout",
 			"one_fm.one_fm.doctype.password_reset_token.password_reset_token.revoke_password_tokens",
 			"one_fm.one_fm.doctype.temporary_access_request.access.sync_all_temporary_access",
 		],
@@ -705,7 +687,6 @@ scheduler_events = {
 			'one_fm.utils.send_gp_letter_attachment_reminder2',
 			'one_fm.utils.send_gp_letter_attachment_no_response',
 			'one_fm.grd.doctype.fingerprint_appointment.fingerprint_appointment.before_one_day_of_appointment_date',
-			# 'one_fm.grd.doctype.paci.paci.notify_to_upload_hawiyati',
 			# 'one_fm.grd.doctype.fingerprint_appointment.fingerprint_appointment.get_employee_list',
 			# 'one_fm.grd.doctype.fingerprint_appointment.fingerprint_appointment.notify_grd_operator_documents',
 			'one_fm.grd.doctype.pifss_form_103.pifss_form_103.notify_grd_to_check_under_process_status_on_pifss',
@@ -736,9 +717,6 @@ scheduler_events = {
         "* * * * *": [ # Runs every minute
             "one_fm.operations.doctype.process_task.process_task.create_task_on_cron_process_task"
         ],
-		"0 */12 * * *": [ # Sync courier transit log statuses every 12 hours
-			"one_fm.one_fm.doctype.transit_log.transit_log_utils.sync_transit_log_status"
-		],
 		"45 7 * * *": [ # Story 1: Remind creators of stale Client Interview Shortlists at 7:45 AM
 			"one_fm.one_fm.doctype.client_interview_shortlist.client_interview_shortlist.send_pending_operations_supervisor_reminder"
 		]

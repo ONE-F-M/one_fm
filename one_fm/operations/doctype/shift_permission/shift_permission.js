@@ -5,12 +5,6 @@ frappe.ui.form.on('Shift Permission', {
 	onload: function(frm) {
 		set_employee_from_the_session_user(frm);
 	},
-	refresh: function(frm) {
-		set_options_for_permission_type(frm);
-	},
-	log_type: function(frm) {
-		set_options_for_permission_type(frm);
-	},
 	employee: function(frm) {
 		get_shift_assignment(frm);
 	},
@@ -20,9 +14,6 @@ frappe.ui.form.on('Shift Permission', {
 	},
 	validate: function(frm){
 		validate_date(frm)
-	},
-	permission_type: function(frm) {
-		get_shift_assignment(frm);
 	},
 });
 
@@ -39,20 +30,6 @@ function set_employee_from_the_session_user(frm) {
 				});
 			}
 		});
-	}
-};
-
-function set_options_for_permission_type(frm) {
-	if(frm.doc.log_type){
-		if(frm.doc.log_type == 'IN'){
-			frm.set_df_property('permission_type', 'options', ['', 'Arrive Late', ]);
-		}
-		else{
-			frm.set_df_property('permission_type', 'options', ['', 'Leave Early', ]);
-		}
-	}
-	else{
-		frm.set_df_property('permission_type', 'options', ['Select Log Type first']);
 	}
 };
 

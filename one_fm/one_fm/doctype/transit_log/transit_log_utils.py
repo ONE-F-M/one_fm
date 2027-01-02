@@ -1,6 +1,38 @@
+"""Transit Log code the Processa scripts call or the forms use.
+
+track_shipment asks the courier API; create_transit_log_from_po and create_transit_log_from_rfm build a log from the site rule values.
+"""
+
 import frappe
 from frappe import _
-from frappe.utils import now_datetime, getdate
+
+from one_fm.one_fm.processa_rules import site_rules
+
+
+# ---------------------------------------------------------------------------
+# Courier API Tracking
+# ---------------------------------------------------------------------------
+
+def track_shipment(courier: str, tracking_number: str) -> dict:
+	"""Track a shipment with the courier Supplier's API provider, using the Supplier's stored keys.
+
+	Returns the provider reply: transit_status and expected_delivery_date, or an empty dict.
+	"""
+	supplier = frappe.get_cached_doc("Supplier", courier)
+	provider = supplier.custom_courier_api_provider
+
+	# Decrypt the stored keys and strip whitespace from copy-paste artifacts
+	api_key = (supplier.get_password("custom_api_key") or "").strip() if supplier.custom_api_key else ""
+	api_secret = (supplier.get_password("custom_api_secret") or "").strip() if supplier.custom_api_secret else ""
+	account_number = (supplier.custom_api_account_number or "").strip()
+
+	if provider == "DHL":
+		return _track_dhl(tracking_number, api_key)
+	if provider == "FedEx":
+		return _track_fedex(tracking_number, api_key, api_secret, account_number)
+	if provider == "UPS":
+		return _track_ups(tracking_number, api_key, api_secret)
+	return {}
 
 
 # ---------------------------------------------------------------------------
@@ -9,104 +41,32 @@ from frappe.utils import now_datetime, getdate
 
 @frappe.whitelist()
 def create_transit_log_from_po(po_name: str) -> str:
-	"""Create a Transit Log from a submitted Purchase Order.
+	"""Create a Transit Log from a submitted Purchase Order and return its name.
 
-	Used both by the auto-creation on PO submit (Story 2) and by the
-	manual "Create Transit Log" button on the PO form.
-
-	Returns the name of the newly created Transit Log.
+	Used by the Purchase Order submit updates and the "Create Transit Log" button on the form.
 	"""
-	frappe.has_permission("Purchase Order", "read", throw=True)
-
-	po = frappe.get_doc("Purchase Order", po_name)
-	po.check_permission("read")
-
-	if po.docstatus != 1:
-		frappe.throw(_("Purchase Order {0} must be submitted before creating a Transit Log.").format(po_name))
-
-	# Prevent duplicate Transit Logs for the same PO
-	existing = frappe.db.exists("Transit Log", {
-		"reference_doctype": "Purchase Order",
-		"reference_name": po_name
-	})
-	if existing:
-		frappe.throw(_("A Transit Log {0} already exists for this Purchase Order.").format(existing))
-
-	transit_log = frappe.new_doc("Transit Log")
-	transit_log.reference_doctype = "Purchase Order"
-	transit_log.reference_name = po_name
-	transit_log.purpose = po.custom_purpose or ""
-	transit_log.courier = po.supplier
-	transit_log.status = "Pending"
-	transit_log.api_sync_status = "Not Started"
-
-	for item in po.items:
-		transit_log.append("transit_item_details", {
-			"item_code": item.item_code,
-			"item_name": item.item_name,
-			"quantity": item.qty
-		})
-
-	transit_log.insert(ignore_permissions=True)
-
-	frappe.msgprint(
-		_("Transit Log {0} created successfully.").format(
-			frappe.utils.get_link_to_form("Transit Log", transit_log.name)
-		),
-		alert=True,
-		indicator="green"
-	)
-
-	return transit_log.name
+	return _create_transit_log("Purchase Order", po_name)
 
 
 @frappe.whitelist()
 def create_transit_log_from_rfm(rfm_name: str) -> str:
-	"""Create a Transit Log from an approved Request for Material (Story 4).
+	"""Create a Transit Log from a submitted Sample Stock Receipt Request for Material and return its name."""
+	return _create_transit_log("Request for Material", rfm_name)
 
-	Only applicable when RFM purpose = 'Sample Stock Receipt' and items
-	have item_code populated.
 
-	Returns the name of the newly created Transit Log.
-	"""
-	frappe.has_permission("Request for Material", "read", throw=True)
+def _create_transit_log(source_doctype: str, source_name: str) -> str:
+	frappe.has_permission(source_doctype, "read", throw=True)
 
-	rfm = frappe.get_doc("Request for Material", rfm_name)
-	rfm.check_permission("read")
+	source = frappe.get_doc(source_doctype, source_name)
+	source.check_permission("read")
 
-	if rfm.docstatus != 1:
-		frappe.throw(_("Request for Material {0} must be submitted before creating a Transit Log.").format(rfm_name))
+	rules = site_rules("Transit Log - Fetch Reference Details")
+	if rules is None:
+		frappe.throw(_("The Transit Log rules are not available. Import the Transit Log process configuration."))
 
-	if rfm.purpose != "Sample Stock Receipt":
-		frappe.throw(_("Transit Log can only be created for RFMs with purpose 'Sample Stock Receipt'."))
+	values = rules["new_log_values"](source)
 
-	# Prevent duplicate Transit Logs for the same RFM
-	existing = frappe.db.exists("Transit Log", {
-		"reference_doctype": "Request for Material",
-		"reference_name": rfm_name
-	})
-	if existing:
-		frappe.throw(_("A Transit Log {0} already exists for this Request for Material.").format(existing))
-
-	# Only include items that have an item_code
-	items_with_code = [item for item in rfm.items if item.item_code]
-	if not items_with_code:
-		frappe.throw(_("No items with Item Code found in this Request for Material."))
-
-	transit_log = frappe.new_doc("Transit Log")
-	transit_log.reference_doctype = "Request for Material"
-	transit_log.reference_name = rfm_name
-	transit_log.purpose = rfm.purpose
-	transit_log.status = "Pending"
-	transit_log.api_sync_status = "Not Started"
-
-	for item in items_with_code:
-		transit_log.append("transit_item_details", {
-			"item_code": item.item_code,
-			"item_name": item.item_name or item.requested_item_name,
-			"quantity": item.qty
-		})
-
+	transit_log = frappe.get_doc({"doctype": "Transit Log", **values})
 	transit_log.insert(ignore_permissions=True)
 
 	frappe.msgprint(
@@ -118,195 +78,6 @@ def create_transit_log_from_rfm(rfm_name: str) -> str:
 	)
 
 	return transit_log.name
-
-
-# ---------------------------------------------------------------------------
-# Backtracking Utilities (Story 3 & 4)
-# ---------------------------------------------------------------------------
-
-def _check_and_complete_transit_log(reference_doctype: str, reference_name: str):
-	"""Core backtracking logic: compare received quantities against Transit
-	Log item quantities and set status to 'Completed' if all items are
-	fulfilled.
-	"""
-	transit_logs = frappe.get_list(
-		"Transit Log",
-		filters={
-			"reference_doctype": reference_doctype,
-			"reference_name": reference_name,
-			"status": "Pending"
-		},
-		fields=["name"]
-	)
-
-	if not transit_logs:
-		return
-
-	# Build received quantity map based on reference type
-	received_map = _get_received_quantities(reference_doctype, reference_name)
-
-	for tl in transit_logs:
-		transit_log = frappe.get_doc("Transit Log", tl.name)
-		all_fulfilled = True
-
-		for item in transit_log.transit_item_details:
-			received_qty = received_map.get(item.item_code, 0)
-			if received_qty < item.quantity:
-				all_fulfilled = False
-				break
-
-		if all_fulfilled:
-			frappe.db.set_value("Transit Log", tl.name, "status", "Completed")
-			frappe.db.set_value("Transit Log", tl.name, "transit_status", "Delivered")
-
-
-def _get_received_quantities(reference_doctype: str, reference_name: str) -> dict:
-	"""Returns a dict of {item_code: total_received_qty} for the given
-	reference document.
-	"""
-	received_map = {}
-
-	if reference_doctype == "Purchase Order":
-		# Sum quantities from all submitted Purchase Receipts for this PO
-		from frappe.query_builder import DocType
-		from frappe.query_builder.functions import Sum
-
-		PRItem = DocType("Purchase Receipt Item")
-		PR = DocType("Purchase Receipt")
-
-		result = (
-			frappe.qb.from_(PRItem)
-			.join(PR).on(PRItem.parent == PR.name)
-			.select(
-				PRItem.item_code,
-				Sum(PRItem.qty).as_("total_qty")
-			)
-			.where(PRItem.purchase_order == reference_name)
-			.where(PR.docstatus == 1)
-			.groupby(PRItem.item_code)
-		).run(as_dict=True)
-
-		for row in result:
-			received_map[row.item_code] = row.total_qty
-
-	elif reference_doctype == "Request for Material":
-		# Sum quantities from all submitted Stock Entries of type
-		# 'Sample Stock Receipt' linked to this RFM
-		from frappe.query_builder import DocType
-		from frappe.query_builder.functions import Sum
-
-		SEDetail = DocType("Stock Entry Detail")
-		SE = DocType("Stock Entry")
-
-		result = (
-			frappe.qb.from_(SEDetail)
-			.join(SE).on(SEDetail.parent == SE.name)
-			.select(
-				SEDetail.item_code,
-				Sum(SEDetail.qty).as_("total_qty")
-			)
-			.where(SE.one_fm_request_for_material == reference_name)
-			.where(SE.stock_entry_type == "Sample Stock Receipt")
-			.where(SE.docstatus == 1)
-			.groupby(SEDetail.item_code)
-		).run(as_dict=True)
-
-		for row in result:
-			received_map[row.item_code] = row.total_qty
-
-	return received_map
-
-
-# ---------------------------------------------------------------------------
-# Courier API Sync — 12-hour Cron Job (Story 2)
-# ---------------------------------------------------------------------------
-
-def sync_transit_log_status():
-	"""Scheduled job (every 12 hours): sync transit statuses from courier
-	APIs for all Pending Transit Logs that have a tracking number and a
-	courier with a configured API provider.
-	"""
-	transit_logs = frappe.get_list(
-		"Transit Log",
-		filters={
-			"status": "Pending",
-			"tracking_number": ["is", "set"],
-			"courier": ["is", "set"]
-		},
-		fields=["name", "tracking_number", "courier"]
-	)
-
-	for tl in transit_logs:
-		frappe.enqueue(
-			"one_fm.one_fm.doctype.transit_log.transit_log_utils.process_single_transit_log_sync",
-			queue="short",
-			timeout=300,
-			tl=tl
-		)
-
-
-def process_single_transit_log_sync(tl):
-	"""Background job wrapper to sync a single Transit Log."""
-	if isinstance(tl, dict):
-		tl = frappe._dict(tl)
-
-	try:
-		_sync_single_transit_log(tl)
-	except Exception:
-		frappe.log_error(
-			title=_("Transit Log API Sync Failed: {0}").format(tl.name),
-			message=frappe.get_traceback()
-		)
-		frappe.db.set_value("Transit Log", tl.name, {
-			"api_sync_status": "Failed",
-			"last_api_sync": now_datetime()
-		})
-
-
-def _sync_single_transit_log(tl):
-	"""Sync a single Transit Log with the courier's tracking API."""
-	supplier = frappe.get_cached_doc("Supplier", tl.courier)
-
-	# Skip if supplier is not a courier or has no API provider
-	if not supplier.custom_is_courier:
-		return
-	if not supplier.custom_courier_api_provider:
-		return
-
-	provider = supplier.custom_courier_api_provider
-	tracking_number = tl.tracking_number
-
-	# Get decrypted credentials (strip whitespace from copy-paste artifacts)
-	api_key = (supplier.get_password("custom_api_key") or "").strip() if supplier.custom_api_key else ""
-	api_secret = (supplier.get_password("custom_api_secret") or "").strip() if supplier.custom_api_secret else ""
-	account_number = (supplier.custom_api_account_number or "").strip()
-
-	# Call the appropriate API
-	result = None
-	if provider == "DHL":
-		result = _track_dhl(tracking_number, api_key)
-	elif provider == "FedEx":
-		result = _track_fedex(tracking_number, api_key, api_secret, account_number)
-	elif provider == "UPS":
-		result = _track_ups(tracking_number, api_key, api_secret)
-
-	if result:
-		update_values = {
-			"api_sync_status": "Success",
-			"last_api_sync": now_datetime()
-		}
-
-		if result.get("transit_status"):
-			update_values["transit_status"] = result["transit_status"]
-		if result.get("expected_delivery_date"):
-			update_values["expected_delivery_date"] = getdate(result["expected_delivery_date"])
-
-		frappe.db.set_value("Transit Log", tl.name, update_values)
-	else:
-		frappe.db.set_value("Transit Log", tl.name, {
-			"api_sync_status": "Failed",
-			"last_api_sync": now_datetime()
-		})
 
 
 # ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ from frappe.utils import add_days, today
 from one_fm.api.api import push_notification_to_employee
 from one_fm.api.v2 import attendance_request as api
 from one_fm.overrides import attendance_request as override
+from one_fm.utils import cancel_assignment
 
 REQUESTER = "ar-api-requester@example.com"
 APPROVER = "ar-api-approver@example.com"
@@ -40,13 +41,44 @@ def _make_user(email, roles):
 	return email
 
 
-def _pushes(enqueue):
-	"""The push jobs queued through a mocked frappe.enqueue, as (employee, title) pairs."""
-	return [
-		(c.kwargs["employee"], c.kwargs["title"])
-		for c in enqueue.call_args_list
-		if c.args and c.args[0] is override.send_attendance_request_push
-	]
+class RequestMap:
+	"""Stands in for the Attendance Request Lifecycle map, which lives on the site."""
+
+	def __init__(self, approver):
+		self.approver = approver
+		self.active = True
+		self.refusal = None  # message of a map check that refuses the next step
+		self.halts = False  # the engine stops on a fault and commits
+
+	def on_doc_event(self, doc, method):
+		if doc.doctype == api.DOCTYPE and method == "after_insert" and self.active:
+			self.step(doc.name, workflow_state="Draft", approver=self.approver.name,
+				approver_name=self.approver.employee_name, approver_user=APPROVER)
+			doc.reload()
+
+	def step(self, name, **values):
+		frappe.db.set_value(api.DOCTYPE, name, values)
+		if self.halts:
+			frappe.db.release_savepoint(api.SAVEPOINT)
+		if self.refusal:
+			frappe.throw(self.refusal)
+
+	def get_waiting_task(self, doctype, name, action):
+		doc = frappe.db.get_value(doctype, name, ["workflow_state", "owner", "approver_user"], as_dict=True)
+		user, actions = {
+			"Draft": (doc.owner, (api.SUBMIT_ACTION,)),
+			api.PENDING: (doc.approver_user, (api.APPROVE_ACTION, api.REJECT_ACTION)),
+		}.get(doc.workflow_state, (None, ()))
+		if self.active and user == frappe.session.user and action in actions:
+			return {"name": name}
+
+	def complete_waiting_task(self, task, action):
+		state, docstatus = {
+			api.SUBMIT_ACTION: (api.PENDING, 0),
+			api.APPROVE_ACTION: ("Approved", 1),
+			api.REJECT_ACTION: ("Rejected", 0),
+		}[action]
+		self.step(task["name"], workflow_state=state, docstatus=docstatus)
 
 
 class TestAttendanceRequestAPI(FrappeTestCase):
@@ -92,9 +124,15 @@ class TestAttendanceRequestAPI(FrappeTestCase):
 		)
 
 	def setUp(self):
-		enqueue = patch("frappe.enqueue")
-		self.enqueue = enqueue.start()
-		self.addCleanup(enqueue.stop)
+		self.map = RequestMap(self.approver)
+		for patcher in (
+			patch("frappe.enqueue"),
+			patch("processa.processa_engine.triggers.on_doc_event", self.map.on_doc_event),
+			patch.object(api, "get_waiting_task", self.map.get_waiting_task),
+			patch.object(api, "complete_waiting_task", self.map.complete_waiting_task),
+		):
+			patcher.start()
+			self.addCleanup(patcher.stop)
 
 	def _create(self, **overrides):
 		payload = {"reason": "On Duty", "from_date": today(), "to_date": today(), "explanation": "Client site visit"}
@@ -126,7 +164,7 @@ class TestAttendanceRequestAPI(FrappeTestCase):
 		self.assertFalse(frappe.db.get_value("Attendance Request", result.data["name"], "shift"))
 
 	# AC-3
-	def test_create_sends_for_approval_and_pushes_the_approver(self):
+	def test_create_sends_for_approval_in_one_call(self):
 		result = self._create()
 		self.assertEqual(result.status_code, 201, result.get("error"))
 		self.assertEqual(result.data["workflow_state"], "Pending Approval")
@@ -134,36 +172,53 @@ class TestAttendanceRequestAPI(FrappeTestCase):
 		self.assertEqual(
 			frappe.db.get_value("Attendance Request", result.data["name"], "approver_user"), APPROVER
 		)
-		self.assertIn(self.approver.name, [employee for employee, _ in _pushes(self.enqueue)])
+		self.assertEqual(result.data["approver_name"], self.approver.employee_name)
 
-	def test_submit_works_on_frappe_without_remove_ignore_permissions(self):
+	def test_cancel_assignment_works_on_frappe_without_remove_ignore_permissions(self):
 		# Frappe v15.111+: the whitelisted remove() takes no ignore_permissions; _remove() does.
 		from frappe.desk.form import assign_to
 
-		def new_remove(doctype, name, assign_to_user):
-			return None
+		with patch.object(assign_to, "_remove", create=True) as private_remove:
+			cancel_assignment("Attendance Request", "AR-0001", REQUESTER)
+		private_remove.assert_called_once_with("Attendance Request", "AR-0001", REQUESTER, ignore_permissions=False)
 
-		with (
-			patch.object(assign_to, "remove", side_effect=new_remove),
-			patch.object(assign_to, "_remove", create=True) as private_remove,
-		):
-			result = self._create()
-		self.assertEqual(result.status_code, 201, result.get("error"))
-		private_remove.assert_called_once_with(
-			"Attendance Request", result.data["name"], REQUESTER, ignore_permissions=False
-		)
-
-	def test_desk_rules_still_apply(self):
+	def test_doctype_refuses_a_bad_reason_and_no_explanation(self):
 		before = self._count()
-		cases = {
-			"past date": {"from_date": add_days(today(), -1)},
-			"to before from": {"to_date": add_days(today(), -1), "from_date": today()},
-			"bad reason": {"reason": "Holiday"},
-			"no explanation": {"explanation": "  "},
-		}
-		for label, overrides in cases.items():
-			self.assertEqual(self._create(**overrides).status_code, 400, label)
+		for overrides in ({"reason": "Holiday"}, {"explanation": "  "}, {"explanation": None}):
+			self.assertEqual(self._create(**overrides).status_code, 400, overrides)
 		self.assertEqual(self._count(), before, "a refused request must not be saved")
+
+	def test_create_refused_by_the_map_leaves_nothing_behind(self):
+		before = self._count()
+		self.map.refusal = "past date"
+		result = self._create()
+		self.assertEqual(result.status_code, 400)
+		self.assertIn("past date", result.error)
+		self.assertEqual(self._count(), before)
+
+	def test_create_without_a_running_map_leaves_nothing_behind(self):
+		before = self._count()
+		self.map.active = False
+		self.assertEqual(self._create().status_code, 400)
+		self.assertEqual(self._count(), before)
+
+	def test_first_error_is_returned_when_the_savepoint_is_gone(self):
+		self.map.refusal = "Reference ID"
+		self.map.halts = True
+		result = self._create()
+		self.assertEqual(result.status_code, 400)
+		self.assertIn("Reference ID", result.error)
+
+	def test_refused_approval_changes_nothing(self):
+		name = self._create().data["name"]
+		self.map.refusal = "inactive"
+		with self.set_user(APPROVER):
+			result = _call(api.approve_attendance_request, name)
+		self.assertEqual(result.status_code, 400)
+		self.assertIn("inactive", result.error)
+		self.assertEqual(
+			frappe.db.get_value("Attendance Request", name, ["workflow_state", "docstatus"]), ("Pending Approval", 0)
+		)
 
 	# Half Day is hidden on the desk and approval marks whole days, so the app never sets it.
 	def test_half_day_is_never_set(self):
@@ -188,22 +243,19 @@ class TestAttendanceRequestAPI(FrappeTestCase):
 		self.assertFalse(half_day_date)
 
 	# AC-5
-	def test_approver_approves_and_the_employee_is_pushed(self):
+	def test_approver_approves(self):
 		name = self._create().data["name"]
 
 		with self.set_user(APPROVER):
 			waiting = _call(api.list_attendance_requests, view="to_approve")
 			self.assertIn(name, [row["name"] for row in waiting.data])
 			self.assertTrue(_call(api.get_attendance_request, name).data["can_approve"])
-
-			self.enqueue.reset_mock()
 			result = _call(api.approve_attendance_request, name)
 
 		self.assertEqual(result.status_code, 200, result.get("error"))
 		doc = frappe.get_doc("Attendance Request", name)
 		self.assertEqual((doc.workflow_state, doc.docstatus), ("Approved", 1))
-		self.assertTrue(frappe.db.exists("Attendance", {"attendance_request": name, "attendance_date": today()}))
-		self.assertEqual([employee for employee, _ in _pushes(self.enqueue)], [self.requester.name])
+		self.assertEqual(result.data, {"name": name, "workflow_state": "Approved"})
 
 	def test_approver_rejects_and_cannot_act_twice(self):
 		name = self._create().data["name"]

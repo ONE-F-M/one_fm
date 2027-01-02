@@ -6,9 +6,10 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from one_fm.overrides.attendance import RELIEF_FLAG_FIELDS
+from one_fm.tests.test_attendance_processa_scripts import load, use_test_scripts
 
-DAY_OFF, WEEKEND, ANNUAL = RELIEF_FLAG_FIELDS
+RELIEF_FLAGS = load("After Insert Set Day Off OT Relief")["RELIEF_FLAGS"]
+DAY_OFF, WEEKEND, ANNUAL = RELIEF_FLAGS
 TEST_DATE = "2099-02-03"
 
 
@@ -43,10 +44,15 @@ def make_attendance(name, employee, shift_assignment=None, roster_type="Basic", 
 
 
 def get_flags(attendance_name):
-	return frappe.db.get_value("Attendance", attendance_name, list(RELIEF_FLAG_FIELDS), as_dict=True)
+	return frappe.db.get_value("Attendance", attendance_name, list(RELIEF_FLAGS), as_dict=True)
 
 
 class TestAttendanceAfterInsert(FrappeTestCase):
+	def setUp(self):
+		scripts = use_test_scripts()
+		scripts.start()
+		self.addCleanup(scripts.stop)
+
 	def test_present_on_flagged_shift_assignment_sets_flag(self):
 		sa = make_shift_assignment("_T-RLF-SA-P", "_T-RLF-P", **{ANNUAL: 1})
 		make_attendance("_T-RLF-ATT-P", "_T-RLF-P", sa).after_insert()
@@ -77,5 +83,5 @@ class TestAttendanceAfterInsert(FrappeTestCase):
 		sa = make_shift_assignment("_T-RLF-SA-N", "_T-RLF-N")
 		attendance = make_attendance("_T-RLF-ATT-N", "_T-RLF-N", sa)
 		with patch.object(attendance, "db_set") as db_set:
-			attendance.set_relief_flags()
+			attendance.after_insert()
 		db_set.assert_not_called()

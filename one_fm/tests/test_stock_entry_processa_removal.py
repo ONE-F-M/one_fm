@@ -34,7 +34,7 @@ class TestStockEntryProcessaRemoval(FrappeTestCase):
 	def test_transit_log_utils_drops_stock_entry_hook_only(self):
 		module = importlib.import_module("one_fm.one_fm.doctype.transit_log.transit_log_utils")
 		self.assertFalse(hasattr(module, "update_transit_log_from_stock_entry"))
-		self.assertTrue(callable(getattr(module, "_check_and_complete_transit_log", None)))
+		self.assertFalse(hasattr(module, "_check_and_complete_transit_log"))
 
 	def test_stock_entry_js_alerts_on_duplicate_items(self):
 		js_path = Path(frappe.get_app_path("one_fm", "public", "js", "doctype_js", "stock_entry.js"))

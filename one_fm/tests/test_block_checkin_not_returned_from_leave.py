@@ -6,12 +6,14 @@ import unittest
 from frappe.utils import today, add_days, now_datetime
 
 from one_fm.overrides.employee import NOT_RETURNED_FROM_LEAVE
+from one_fm.tests.test_check_in_processa_scripts import save_rules
 
 
 class TestBlockCheckinNotReturnedFromLeave(unittest.TestCase):
 	"""Tests for blocking Employee Checkin when an employee has not returned from leave."""
 
 	def setUp(self):
+		self.enterContext(save_rules())
 		frappe.flags.in_test = 1
 		frappe.set_user("Administrator")
 		frappe.flags.in_import = True
@@ -35,6 +37,8 @@ class TestBlockCheckinNotReturnedFromLeave(unittest.TestCase):
 		employee = frappe.get_doc({
 			"doctype": "Employee",
 			"first_name": "Checkin Block Test",
+			"last_name": "Employee",
+			"department": frappe.db.get_value("Department", {"is_group": 0}),
 			"employee_name": "Checkin Block Test",
 			"one_fm_first_name_in_arabic": "اختبار",
 			"one_fm_last_name_in_arabic": "حظر",
