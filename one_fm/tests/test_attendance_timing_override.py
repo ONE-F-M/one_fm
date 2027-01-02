@@ -8,17 +8,17 @@ periods - comes off the Shift Assignment, which WI-001833 already made day-resol
 was missing was proof that the chain holds end to end, and a guard against a later change
 quietly re-benchmarking an override day against the default hours again.
 
-The arithmetic under test is one_fm.overrides.employee_checkin.after_insert_background:
+The arithmetic under test is set_late_and_early in the Server Script "Employee Checkin - Save Rules":
 
-    late_entry  <- (checkin_time - late_entry_grace_period)  > assignment.start_datetime
-    early_exit  <- (checkin_time + early_exit_grace_period)  < assignment.end_datetime
+    late_entry  <- checkin_time > assignment.start_datetime + late_entry_grace_period
+    early_exit  <- checkin_time < assignment.end_datetime - early_exit_grace_period
 """
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, get_datetime, getdate, today
 
-from one_fm.overrides.employee_checkin import after_insert_background
+from one_fm.tests.test_check_in_processa_scripts import save_rules
 
 # Dated relative to today, not pinned: a Shift Assignment cannot be created for a date
 # later than today ("Shift cannot be created for date greater than today"), so the
@@ -129,7 +129,7 @@ class TestAttendanceTimingOverride(FrappeTestCase):
 		return frappe.db.get_value(
 			"Shift Type",
 			shift_type,
-			["enable_entry_grace_period", "late_entry_grace_period", "early_exit_grace_period"],
+			["late_entry_grace_period", "early_exit_grace_period"],
 			as_dict=True,
 		)
 
@@ -145,9 +145,8 @@ class TestAttendanceTimingOverride(FrappeTestCase):
 		})
 		checkin.flags.ignore_permissions = True
 		checkin.flags.ignore_validate = True
-		checkin.insert(ignore_permissions=True)
-
-		after_insert_background(checkin.name, assignment.name)
+		with save_rules():
+			checkin.insert(ignore_permissions=True)
 		checkin.reload()
 		return checkin
 
@@ -185,8 +184,6 @@ class TestAttendanceTimingOverride(FrappeTestCase):
 	def test_arriving_late_for_the_override_is_late(self):
 		assignment = self._assignment(self.override_date)
 		grace = self._grace(self.override_type)
-		if not grace.enable_entry_grace_period:
-			self.skipTest(f"{self.override_type} has no entry grace period configured")
 		late_by = frappe.utils.add_to_date(
 			assignment.start_datetime, minutes=(grace.late_entry_grace_period or 0) + 5
 		)
@@ -232,8 +229,6 @@ class TestAttendanceTimingOverride(FrappeTestCase):
 	def test_arriving_late_on_a_default_day_is_still_late(self):
 		assignment = self._assignment(self.default_date)
 		grace = self._grace(self.default_type)
-		if not grace.enable_entry_grace_period:
-			self.skipTest(f"{self.default_type} has no entry grace period configured")
 		late_by = frappe.utils.add_to_date(
 			assignment.start_datetime, minutes=(grace.late_entry_grace_period or 0) + 5
 		)

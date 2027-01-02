@@ -2,7 +2,6 @@ from decimal import Decimal
 
 import frappe
 from frappe import _
-from one_fm.api.notification import create_notification_log
 from one_fm.api.v1.utils import response, validate_date, validate_time
 from one_fm.operations.doctype.employee_checkin_issue.employee_checkin_issue import fetch_approver
 from frappe.utils import getdate
@@ -127,20 +126,6 @@ def create_employee_checkin_issue(employee_id: str = None, log_type: str = None,
 	except Exception as error:
 		return response("Internal Server Error", 500, None, error)
 
-def get_shift_details(employee):
-	shift = shift_type = shift_assignment = shift_supervisor = None
-
-	shift_details = fetch_approver(employee=employee)
-	shift_assignment = shift_details.get("assigned_shift")
-	shift_supervisor = shift_details.get("shift_supervisor"),
-	shift = shift_details.get("shift")
-	shift_type = shift_details.get("shift_type")
-
-	if not shift_assignment:
-		return frappe._dict({'found':False})
-
-	return frappe._dict({'found':True, 'data':[shift, shift_type, shift_assignment, shift_supervisor]})
-
 @frappe.whitelist()
 def list_employee_checkin_issue(employee_id: str = None):
 	if not employee_id:
@@ -180,11 +165,6 @@ def employee_checkin_issue_details(employee_checkin_issue_id: str = None):
 	else:
 		return response("Resource Not Found", 404, None, "Employee Checkin Issue {employee_checkin_issue_id} not found"
 			.format(employee_checkin_issue_id=employee_checkin_issue_id))
-
-def notify_for_employee_checkin_issue_status(subject, message, user, employee_checkin_issue_doc, mobile_notification):
-	create_notification_log(subject, message, [user], employee_checkin_issue_doc, mobile_notification)
-
-
 
 
 @frappe.whitelist(methods=["GET"])

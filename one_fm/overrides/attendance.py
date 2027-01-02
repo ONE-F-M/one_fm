@@ -3,136 +3,38 @@ import frappe, erpnext
 from frappe import _
 from frappe.utils import (
     nowtime, cstr, getdate, get_datetime, cint, add_to_date,
-    datetime, today, add_days, now, get_fullname
+    datetime, get_fullname
 )
 from datetime import date as p_date
 from hrms.hr.doctype.attendance.attendance import *
-from hrms.hr.utils import  validate_active_employee, get_holidays_for_employee
+from one_fm.one_fm.processa_rules import require_rule
 from one_fm.utils import get_holiday_today
 from frappe.model import table_fields
 
-def get_duplicate_attendance_record(employee, attendance_date, shift, roster_type, name=None):
-    overlapping_attendance = frappe.db.get_list("Attendance", filters={
-        'employee':employee,
-        'attendance_date':attendance_date,
-        'shift':shift,
-        'roster_type': roster_type,
-        'docstatus': 1
-    }, fields="*")
-
-    return overlapping_attendance
-
-
-def get_overlapping_shift_attendance(employee, attendance_date, shift, roster_type, name=None):
-	if not shift:
-		return {}
-
-	attendance = frappe.qb.DocType("Attendance")
-	query = (
-		frappe.qb.from_(attendance)
-		.select(attendance.name, attendance.shift)
-		.where(
-			(attendance.employee == employee)
-			& (attendance.docstatus < 2)
-			& (attendance.attendance_date == attendance_date)
-			& (attendance.shift != shift)
-            & (attendance.roster_type == roster_type)
-		)
-	)
-
-	if name:
-		query = query.where(attendance.name != name)
-
-	overlapping_attendance = query.run(as_dict=True)
-
-	if overlapping_attendance and has_overlapping_timings(shift, overlapping_attendance[0].shift):
-		return overlapping_attendance[0]
-	return {}
-
-
-RELIEF_FLAG_FIELDS = (
-    "custom_is_day_off_reliever",
-    "custom_is_weekend_reliever",
-    "custom_is_annual_leave_reliever",
-)
-
-
 class AttendanceOverride(Attendance):
+    def onload(self):
+        self.set_onload("can_correct", not correction_refusal(self))
+
     def validate(self):
-        from erpnext.controllers.status_updater import validate_status
-
-        validate_status(self.status, ["Present", "Absent", "On Leave", "Half Day", "Work From Home", "Day Off", "Holiday", "On Hold", "Client Day Off", "Medical Appointment", "Fingerprint Appointment", "Client Interview"])
-        validate_active_employee(self.employee)
-        self.validate_attendance_date()
-        self.validate_duplicate_record()
-        self.validate_overlapping_shift_attendance()
-        self.validate_employee_status()
-        self.check_leave_record()
-        self.validate_working_hours()
-        if self.status=='Work From Home':
-            self.roster_type='Basic'
-
-    def validate_working_hours(self):
-        if self.status in ["Present", "Work From Home"]:
-            if not self.working_hours:frappe.throw("Working hours is required.")
-            if self.working_hours <= 0:frappe.throw("Working hours must be greater than 0 if status is Present or Work From Home.")
-
-    def after_insert(self):
-        self.set_day_off_ot()
-        self.set_relief_flags()
-
-    def set_relief_flags(self):
-        """Inherit relief flags from this attendance's own Shift Assignment (per roster type)."""
-        shift_assignment = self.shift_assignment or frappe.db.get_value("Shift Assignment", {
-            "employee": self.employee,
-            "start_date": self.attendance_date,
-            "roster_type": self.roster_type or "Basic",
-            "docstatus": 1
-        })
-        if not shift_assignment:
-            return
-        values = frappe.db.get_value("Shift Assignment", shift_assignment, list(RELIEF_FLAG_FIELDS), as_dict=True) or {}
-        flags = {field: 1 for field in RELIEF_FLAG_FIELDS if values.get(field)}
-        if flags:
-            self.db_set(flags)
-
-    def set_day_off_ot(self):
-        if self.shift_assignment:
-            day_off_ot = frappe.db.get_value("Employee Schedule", {
-                'employee':self.employee,
-                'date':self.attendance_date,
-                'roster_type':self.roster_type
-            }, 'day_off_ot')
-            if day_off_ot:
-                self.db_set("day_off_ot", day_off_ot)
+        require_rule("Validate Check Status Rules", "check_status_rules", self)
+        require_rule("Validate Block Duplicates", "check_duplicates", self)
+        require_rule("Validate Check Leave And Hours", "check_leave_and_hours", self)
 
     def before_save(self):
-        if not self.shift_assignment and self.status=='Present':
-            shift_assignment = frappe.db.get_value("Shift Assignment", {
-                'employee':self.employee,
-                'start_date':self.attendance_date,
-                'status':'Active',
-                'roster_type':'Basic',
-                'docstatus':1
-            }, ['*'], as_dict=1)
-            if shift_assignment:
-                self.shift_assignment = shift_assignment.name
-                self.shift = shift_assignment.shift_type
-                self.operations_shift = shift_assignment.shift
-                self.site = shift_assignment.site
-        if self.attendance_request and not self.working_hours and not self.status in [
-            'Holiday', 'Day Off', 'Absent'
-            ]:
-            self.working_hours = frappe.db.get_value("Shift Type", self.shift_type, 'duration')
+        require_rule("Before Save Fill Shift Details", "fill_shift_details", self)
+
+    def after_insert(self):
+        require_rule("After Insert Set Day Off OT Relief", "set_day_off_ot_and_relief", self)
 
     def validate_update_after_submit(self):
         db_values = frappe.get_doc(self.doctype, self.name).as_dict()
+        editable = require_rule("Validate Check Leave And Hours", "editable_after_submit", frappe.get_roles())
 
         for key in self.as_dict():
             df = self.meta.get_field(key)
             db_value = db_values.get(key)
-            if key in ["status","working_hours"] and "Payroll Operator" in frappe.get_roles():
-                df.allow_on_submit = 1
+            if key in editable:
+                continue
 
             if df and not df.allow_on_submit and (self.get(key) or db_value):
                 if df.fieldtype in table_fields:
@@ -164,53 +66,29 @@ class AttendanceOverride(Attendance):
                     )
 
     def on_submit(self):
-        self.update_shift_details_in_attendance()
+        self.start_holiday_map()
 
-    def validate_duplicate_record(self):
-        duplicate = get_duplicate_attendance_record(
-			self.employee, self.attendance_date, self.shift, self.roster_type, self.name
-		)
-        for d in duplicate:
-            if d.roster_type==self.roster_type:
-                frappe.throw(
-                    _("Attendance for employee {0} is already marked for the date {1}: {2} : {3}").format(
-                        frappe.bold(self.employee),
-                        frappe.bold(self.attendance_date),
-                        get_link_to_form("Attendance", d.name),
-                        self.roster_type
-                    ),
-                    title=_("Duplicate Attendance"),
-                    exc=DuplicateAttendanceError,
-                )
+    def on_cancel(self):
+        super().on_cancel()
+        # Frappe refuses the cancel while the Additional Salary of this row is submitted, so this is never queued.
+        self.start_holiday_map()
 
-    def validate_overlapping_shift_attendance(self):
-        attendance = get_overlapping_shift_attendance(
-			self.employee, self.attendance_date, self.shift, self.roster_type, self.name
-		)
+    def start_holiday_map(self):
+        from processa.processa_engine.instances.starting import start_process
 
-        if attendance:
-            frappe.throw(
-				_("Attendance for employee {0} is already marked for an overlapping shift {1}: {2}").format(
-					frappe.bold(self.employee),
-					frappe.bold(attendance.shift),
-					get_link_to_form("Attendance", attendance.name),
-				),
-				title=_("Overlapping Shift Attendance"),
-				exc=OverlappingShiftAttendanceError,
-			)
+        if require_rule("On Submit Manage Holiday Pay", "holiday_pay_applies", self):
+            start_process("Attendance Lifecycle - v1", self.doctype, self.name)
 
     def on_trash(self):
-        if frappe.db.exists("Additional Salary", {
-            'ref_doctype':self.doctype,
-            'ref_docname':self.name
-            }):
-            frappe.get_doc("Additional Salary", {
-                'ref_doctype':self.doctype,
-                'ref_docname':self.name}).delete()
+        salaries = frappe.get_all(
+            "Additional Salary", filters={"ref_doctype": self.doctype, "ref_docname": self.name}, pluck="name"
+        )
+        for name in salaries:
+            frappe.delete_doc("Additional Salary", name, ignore_permissions=True)
 
-    def update_shift_details_in_attendance(doc):
-        return
 
+def correction_refusal(doc):
+    return require_rule("After Insert Set Day Off OT Relief", "correction_refusal", doc, frappe.get_roles())
 
 
 def mark_single_attendance(emp, att_date, roster_type="Basic"):
@@ -471,244 +349,20 @@ def mark_bulk_attendance(employee: str, from_date: str | p_date, to_date: str | 
 
 
 
-def remark_absent_for_employees(employees, date):
-    # mark attendance
-    for emp in employees:
-        mark_single_attendance(emp, date)
-
-def mark_overtime_attendance(from_date, to_date):
-    shift_assignments = frappe.db.get_list("Shift Assignment", filters={
-        'start_date':from_date,
-        'end_date':to_date,
-        'roster_type': 'Over-Time',
-        'docstatus':1
-    }, fields=["employee"])
-    for employee in frappe.db.get_list("Employee", {
-        'name': ["IN", [i.employee for i in shift_assignments]],
-        'status':'Active'
-        }, "name"):
-        mark_for_shift_assignment(employee.name, from_date, roster_type='Over-Time')
-
-
-def remark_attendance(start_date, end_date):
-    try:
-        shift_assignments = frappe.db.get_list("Shift Assignment", filters={
-            'start_date':start_date, 'end_date':end_date},
-            fields='name, employee'
-        )
-        attendances = frappe.db.get_list("Attendance", filters={
-            'attendance_date':start_date, 'shift_assignment':['IN', [i.name for i in shift_assignments]],
-            'docstatus':1},
-            fields='name, employee'
-        )
-        missing_attendances = [i.employee for i in shift_assignments if not i.employee in [x.employee for x in attendances]]
-        for employee in missing_attendances:
-            mark_bulk_attendance(employee, start_date, start_date)
-    except:
-        frappe.log_error(message=frappe.get_traceback(), title='Remark Attendance')
-
-
-def update_employee_checkin_with_attendance(attendance_dict):
-    for k, v in attendance_dict.items():
-        for i in v:
-            frappe.db.set_value("Employee Checkin", i, 'attendance', k)
-
-def update_day_off_ot(attendances):
-    for i in attendances:
-        att = frappe.get_doc("Attendance", i)
-        if att.shift_assignment:
-            try:
-                day_off_ot = frappe.db.get_value("Employee Schedule", {
-                    'employee':att.employee,
-                    'date':att.attendance_date,
-                    'roster_type':att.roster_type
-                }, 'day_off_ot')
-                if day_off_ot:
-                    att.db_set("day_off_ot", day_off_ot)
-            except:
-                frappe.log_error(message=frappe.get_traceback(), title="Attendance Marking OT")
-
-
-def mark_leave_attendance():
-    try:
-        date = add_days(getdate(), -1)
-        creation = now()
-
-        owner = frappe.session.user
-        naming_series = 'HR-ATT-.YYYY.-'
-        e_list = []
-        query = """
-            INSERT INTO `tabAttendance` (`name`, `naming_series`,`employee`, `employee_name`, `status`, `leave_type`, `leave_application`,
-            `attendance_date`, `company`, `department`, `roster_type`, `docstatus`, `modified_by`, `owner`,
-            `creation`, `modified`, `comment`)
-            VALUES
-
-        """
-        query_body = """"""
-
-        employees = frappe.db.get_list("Employee", filters={"attendance_by_timesheet": 1, "status":"Active"}, fields="*")
-        employee_list = [i.name for i in employees]
-        employees_dict = {}
-        for i in employees:
-            employees_dict[i.employee] = i
-
-        basic_attendances = frappe.db.get_all("Attendance", filters={
-            'attendance_date':date,
-        }, fields="*")
-
-        basic_attendance_employees = [i.employee for i in basic_attendances if i.employee in employee_list]
-
-        on_leave_employees = frappe.db.sql(f""" SELECT l.* from `tabLeave Application` l
-                                WHERE '{date}' BETWEEN l.from_date and l.to_date
-                                AND l.status = 'Approved'
-                                """, as_dict=1)
-        on_leave_employees = [i for i in on_leave_employees if not i.employee in basic_attendance_employees]
-
-        # create On Hold Attendance
-        if on_leave_employees:
-            for i in on_leave_employees:
-                name = f"HR-ATT_{date}_{i.employee}_Basic"
-                emp = employees_dict.get(i.employee)
-                query_body+= f"""
-                    (
-                        "{name}", "{naming_series}","{i.employee}", "{i.employee_name}", "On Leave", '{i.leave_type}', '{i.name}',
-                        "{date}", "{i.company}", "{i.department}","Basic", {1}, "{owner}",
-                        "{owner}", "{creation}", "{creation}", "{i.leave_type}"
-                    ),"""
-                basic_attendance_employees.append(i.employee)
-
-        if query_body:
-                query += query_body[:-1]
-                query += f"""
-                    ON DUPLICATE KEY UPDATE
-                    naming_series = VALUES(naming_series),
-                    employee = VALUES(employee),
-                    employee_name = VALUES(employee_name),
-                    status = VALUES(status),
-                    leave_type = VALUES(leave_type),
-                    leave_application = VALUES(leave_application),
-                    attendance_date = VALUES(attendance_date),
-                    company = VALUES(company),
-                    department = VALUES(department),
-                    roster_type = VALUES(roster_type),
-                    docstatus = VALUES(docstatus),
-                    modified_by = VALUES(modified_by),
-                    modified = VALUES(modified)
-                """
-                frappe.db.sql(query, values=[], as_dict=1)
-                frappe.db.commit()
-    except:
-        frappe.log_error(message=frappe.get_traceback(), title ='Leave Attendance')
-
-def mark_timesheet_daily_attendance(timesheet_employees,start_date):
-    """
-        Mark all the employees included in the daily attendance schedule
-    """
-    try:
-
-        query = """
-            INSERT INTO
-                `tabAttendance`
-                (
-                    `name`, `naming_series`,`employee`, `employee_name`, `employment_type`, `working_hours`, `status`,
-                    `shift`, `in_time`, `out_time`, `shift_assignment`, `operations_shift`, `site`, `project`,
-                    `attendance_date`, `company`, `department`, `late_entry`, `early_exit`, `operations_role`,
-                    `post_abbrv`, `roster_type`, `docstatus`, `modified_by`, `owner`, `creation`, `modified`, `comment`
-                )
-            VALUES
-        """
-        employees = frappe.get_all("Employee",filters={"name":["IN",timesheet_employees]},fields="*")
-        employees_dict = frappe._dict()
-
-        for i in employees:
-            employees_dict[i.name] = i
-        owner = frappe.session.user
-        creation = now()
-        naming_series = 'HR-ATT-.YYYY.-'
-        query_body = """"""
-        for i in timesheet_employees:
-            emp = employees_dict.get(i)
-            name = f"HR-ATT_{start_date}_{i}_Basic"
-            query_body+= f"""
-            (
-                "{name}", "{naming_series}", "{i}", "{emp.employee_name}", "{emp.employment_type}", 0, "Absent", '{emp.shift}', NULL,
-                NULL, "NULL", "NULL", "{emp.site}", "{emp.project}", "{start_date}", "{emp.company}",
-                "{emp.department}", 0, 0, "NULL", "NULL", "Basic", {1}, "{owner}",
-                "{owner}", "{creation}", "{creation}", "No Timesheet record found"
-            ),"""
-        if query_body:
-            query += query_body[:-1]
-            query += f"""
-                ON DUPLICATE KEY UPDATE
-                naming_series = VALUES(naming_series),
-                employee = VALUES(employee),
-                employee_name = VALUES(employee_name),
-                employment_type = VALUES(employment_type),
-                working_hours = VALUES(working_hours),
-                status = VALUES(status),
-                shift = VALUES(shift),
-                in_time = VALUES(in_time),
-                out_time = VALUES(out_time),
-                shift_assignment = VALUES(shift_assignment),
-                operations_shift = VALUES(operations_shift),
-                site = VALUES(site),
-                project = VALUES(project),
-                attendance_date = VALUES(attendance_date),
-                company = VALUES(company),
-                department = VALUES(department),
-                late_entry = VALUES(late_entry),
-                early_exit = VALUES(early_exit),
-                operations_role = VALUES(operations_role),
-                roster_type = VALUES(roster_type),
-                docstatus = VALUES(docstatus),
-                modified_by = VALUES(modified_by),
-                modified = VALUES(modified)
-            """
-            frappe.db.sql(query, values=[], as_dict=1)
-            frappe.db.commit()
-    except:
-        frappe.log_error(message=frappe.get_traceback(), title ='Timesheet Attendance')
-
-
-def is_within_correction_window(attendance_date) -> bool:
-    """Attendance Correction is allowed through the last day of the month
-    following the attendance month (inclusive)."""
-    from frappe.utils import add_months, get_last_day
-
-    if not attendance_date:
-        return False
-
-    deadline = get_last_day(add_months(getdate(attendance_date), 1))
-    return getdate(today()) <= getdate(deadline)
-
-
 @frappe.whitelist(methods=["POST"])
-def apply_attendance_correction(attendance: str, day_off_ot, reason: str):
+def apply_attendance_correction(attendance: str, day_off_ot: int, reason: str):
     """Payroll Operator correction for the Day Off OT setting on a submitted,
     Basic-roster Attendance record.
 
     Keeps the linked Employee Schedule in sync because the payroll report reads
     day_off_ot from Employee Schedule, not from Attendance.
     """
-    # Layer 1: Role restriction
-    frappe.only_for("Payroll Operator")
-
-    # Layer 2: Document-level permission
     doc = frappe.get_doc("Attendance", attendance)
     doc.check_permission("write")
 
-    # Layer 3: Business rule guards (defense-in-depth against the client checks)
-    if doc.docstatus != 1:
-        frappe.throw(_("Attendance Correction is only allowed on submitted Attendance records."))
-
-    if doc.roster_type != "Basic":
-        frappe.throw(_("Attendance Correction is only allowed for the Basic roster type."))
-
-    if doc.custom_correction_reason:
-        frappe.throw(_("This Attendance has already been corrected."))
-
-    if not is_within_correction_window(doc.attendance_date):
-        frappe.throw(_("The correction window for this Attendance has closed."))
+    refusal = correction_refusal(doc)
+    if refusal:
+        frappe.throw(refusal)
 
     reason = cstr(reason).strip()
     if not reason:

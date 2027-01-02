@@ -3,7 +3,8 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-MODULE = "one_fm.overrides.employee_checkin"
+from one_fm.tests.test_check_in_processa_scripts import save_rules
+
 RELIEVING_DATE = "2026-10-10"
 
 
@@ -18,8 +19,8 @@ def make_checkin(time, log_type="IN"):
 class TestCheckinAfterRelievingDate(FrappeTestCase):
 	def check(self, time, relieving_date=RELIEVING_DATE, log_type="IN"):
 		checkin = make_checkin(time, log_type)
-		with patch(f"{MODULE}.frappe.db.get_value", return_value=relieving_date):
-			checkin.validate_not_after_relieving_date()
+		with save_rules() as rules, patch("frappe.db.get_value", return_value=relieving_date):
+			rules["block_after_relieving_date"](checkin)
 
 	def test_allows_checkout_the_morning_after_an_overnight_last_shift(self):
 		self.check("2026-10-11 06:00:00", log_type="OUT")
@@ -41,8 +42,9 @@ class TestCheckinAfterRelievingDate(FrappeTestCase):
 	def test_validate_shows_the_message_not_a_traceback(self):
 		checkin = make_checkin("2026-10-11 07:55:00")
 		with (
-			patch(f"{MODULE}.frappe.db.get_value", return_value=RELIEVING_DATE),
-			patch(f"{MODULE}.frappe.get_cached_value", return_value="Active"),
+			save_rules(),
+			patch("frappe.db.get_value", return_value=RELIEVING_DATE),
+			patch("frappe.get_cached_value", return_value="Active"),
 		):
 			with self.assertRaises(frappe.ValidationError) as context:
 				checkin.validate()

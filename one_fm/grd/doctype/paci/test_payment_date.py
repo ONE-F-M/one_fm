@@ -3,17 +3,11 @@
 """Payment Date on Work Permit, Medical Insurance, Residency and PACI, and the
 legacy "Upload Payment Invoice On" stamps it replaces."""
 
-from unittest.mock import patch
-
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, now_datetime, nowdate
 
-from one_fm.grd.doctype.paci.paci import (
-	notify_operator_to_take_hawiyati_renewal,
-	notify_operator_to_take_hawiyati_transfer,
-	reapply_paci,
-)
+from one_fm.grd.doctype.paci.paci import reapply_paci
 from one_fm.grd.doctype.preparation.test_preparation_processa_scripts import open_row_documents
 from one_fm.grd.doctype.work_permit.work_permit import reapply_work_permit
 
@@ -65,18 +59,6 @@ class TestPaymentDateMeta(FrappeTestCase):
 		for doctype in DOCTYPES:
 			with self.subTest(doctype=doctype):
 				self.assertIsNone(frappe.get_meta(doctype).get_field("payment_reference_number"))
-
-
-class TestHawiyatiRemindersReadPaymentDate(FrappeTestCase):
-	"""The 05:40 cron selects the column by name, so it fails if the old one is gone."""
-
-	def test_renewal_reminder_does_not_raise(self):
-		with patch("one_fm.grd.doctype.paci.paci.is_scheduler_emails_enabled", return_value=False):
-			notify_operator_to_take_hawiyati_renewal()
-
-	def test_transfer_reminder_does_not_raise(self):
-		with patch("one_fm.grd.doctype.paci.paci.is_scheduler_emails_enabled", return_value=False):
-			notify_operator_to_take_hawiyati_transfer()
 
 
 class TestReapplyClearsPaymentDate(FrappeTestCase):

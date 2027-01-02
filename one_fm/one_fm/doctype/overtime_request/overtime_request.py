@@ -272,9 +272,8 @@ class OvertimeRequest(Document):
 
 		To avoid a duplicate / double leave credit, an existing Compensatory
 		Leave Request for the same employee and overtime (worked) date is reused
-		— such a request is normally already created by the holiday attendance
-		hook (see one_fm.one_fm.utils.manage_attendance_on_holiday) when the
-		Over-Time attendance is submitted at the "Pending Payroll Officer" stage.
+		— such a request is normally already created by the Attendance
+		Lifecycle map when the Over-Time attendance is submitted at the "Pending Payroll Officer" stage.
 		If none exists, a new one is created and submitted so the leave balance
 		is credited. Either way the request is back-linked to this document.
 

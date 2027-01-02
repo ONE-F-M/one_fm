@@ -1,6 +1,6 @@
 # Copyright (c) 2026, ONE FM and Contributors
 # See license.txt
-"""The Server Scripts the Work Permit Lifecycle process runs as script tasks.
+"""The Server Scripts the Work Permit Lifecycle and Work Permit Reminders processes run as script tasks.
 
 The scripts live on the site and move between sites with the process export, so their
 bodies are mirrored here. test_site_scripts_match_this_file catches a site copy that has
@@ -215,6 +215,93 @@ if doc.work_permit_type == "Local Transfer" and doc.transfer_paper:
 			"work_permit_reference": doc.name, "reason_of_rejection": doc.reason_of_rejection,
 		}).db_insert()
 """,
+	"Work Permit Reminders - Check Scheduler Emails": """# Scheduler emails are switched on or off in ONEFM General Setting.
+result["is_scheduler_emails_enabled"] = bool(
+    frappe.db.get_single_value("ONEFM General Setting", "enable_scheduler_event_emails")
+)
+""",
+	"Work Permit Reminders - Query Pending Permits": """# Pick the Work Permits waiting to be applied for and the one reminder this run sends for them.
+# Shared by "Query Pending Renewal Permits" and "Query Pending Transfer Permits".
+WAITING_STATES = ("Draft", "Apply Online by GR Operator")
+BRANCHES = {
+    "query_renewal": ("renewal_tier", "Renewal", ("Renewal Expat", "Renewal Kuwaiti"), "default_grd_operator"),
+    "query_transfer": ("transfer_tier", "Transfer", ("Local Transfer",), "default_grd_operator_transfer"),
+}
+tier_variable, label, permit_types, operator_field = BRANCHES[bpmn_id]
+
+records = frappe.get_all(
+    "Work Permit",
+    filters={
+        "date_of_application": ["<=", frappe.utils.today()],
+        "workflow_state": ["in", WAITING_STATES],
+        "work_permit_type": ["in", permit_types],
+    },
+    fields=["name", "civil_id", "reminded_grd_operator", "reminded_grd_operator_again"],
+    order_by="name asc",
+)
+
+# One reminder per run: the highest one that has records.
+tiers = {"third": [], "second": [], "first": []}
+for record in records:
+    if record.reminded_grd_operator_again:
+        tiers["third"].append(record)
+    elif record.reminded_grd_operator:
+        tiers["second"].append(record)
+    else:
+        tiers["first"].append(record)
+tier = next((name for name in ("third", "second", "first") if tiers[name]), "none")
+
+result[tier_variable] = tier
+result["reminder"] = {
+    "tier": tier,
+    "label": label,
+    "operator": frappe.db.get_single_value("HR Settings", operator_field),
+    "supervisor": frappe.db.get_single_value("HR Settings", "default_grd_supervisor"),
+    "records": [{"name": record.name, "civil_id": record.civil_id} for record in tiers.get(tier, [])],
+}
+""",
+	"Work Permit Reminders - Send Reminder": """# Email the GRD operator the Work Permits of this branch's reminder. Shared by the six Send steps.
+# The third reminder copies the GRD supervisor.
+WORDING = {
+    "first": ("First Reminder: Pending {0} Work Permits", "The following {0} Work Permits are pending application."),
+    "second": ("Second Reminder: Pending {0} Work Permits", "The following {0} Work Permits are still pending application."),
+    "third": ("Third Reminder: Pending {0} Work Permits", "The following {0} Work Permits are still pending application."),
+}
+subject, intro = [text.format(reminder["label"]) for text in WORDING[reminder["tier"]]]
+sent = False
+try:
+    if not reminder["operator"]:
+        frappe.throw(f"No GRD operator is set in HR Settings for {reminder['label']} Work Permits.")
+    links = "".join(
+        "<li><a href='{0}'>{1}</a></li>".format(
+            frappe.utils.get_url_to_form("Work Permit", record["name"]),
+            frappe.utils.escape_html(record["civil_id"] or record["name"]),
+        )
+        for record in reminder["records"]
+    )
+    frappe.sendmail(
+        recipients=[reminder["operator"]],
+        cc=[reminder["supervisor"]] if reminder["tier"] == "third" and reminder["supervisor"] else None,
+        subject=subject,
+        message=f"<p>{intro}</p><ol>{links}</ol>",
+    )
+    sent = True
+except Exception:
+    # The other branch still runs, and these permits get the same reminder on the next run.
+    frappe.log_error(title=f"Work Permit Reminders: {subject} not sent"[:140], message=frappe.get_traceback())
+
+result["reminder_sent"] = sent
+""",
+	"Work Permit Reminders - Set Reminded Flag": """# Mark the Work Permits the first or second reminder covered, so the next run sends the next one.
+# Shared by the four Set Flag steps.
+FLAGS = {"first": "reminded_grd_operator", "second": "reminded_grd_operator_again"}
+if reminder_sent:
+    WorkPermit = frappe.qb.DocType("Work Permit")
+    names = [record["name"] for record in reminder["records"]]
+    frappe.qb.update(WorkPermit).set(WorkPermit[FLAGS[reminder["tier"]]], 1).where(WorkPermit.name.isin(names)).run()
+    for name in names:
+        frappe.clear_document_cache("Work Permit", name)
+""",
 }
 
 
@@ -356,3 +443,123 @@ class TestCountWorkPermitAmendment(FrappeTestCase):
 		frappe.db.set_value("Work Permit", name, "amendment_no", 1)
 		run("Count Work Permit Amendment", frappe.get_doc("Work Permit", name))
 		self.assertEqual(frappe.db.get_value("Work Permit", name, "amendment_no"), 2)
+
+
+OPERATOR, TRANSFER_OPERATOR, SUPERVISOR = "grd.op@example.com", "grd.transfer@example.com", "grd.sup@example.com"
+
+
+def run_reminder(script_name, **task_data):
+	"""Run a timer script: no document, and the task data are plain names."""
+	result = {}
+	exec(SCRIPTS[script_name], {"frappe": frappe, "task_data": task_data, "result": result, **task_data})
+	return result
+
+
+class ReminderTestCase(FrappeTestCase):
+	def setUp(self):
+		self.prefix = frappe.generate_hash(length=10)
+		for field, value in (
+			("default_grd_operator", OPERATOR),
+			("default_grd_operator_transfer", TRANSFER_OPERATOR),
+			("default_grd_supervisor", SUPERVISOR),
+		):
+			frappe.db.set_single_value("HR Settings", field, value)
+		frappe.db.set_single_value("ONEFM General Setting", "enable_scheduler_event_emails", 1)
+		# Only the records of the test are due.
+		frappe.db.set_value("Work Permit", {"workflow_state": ["in", ("Draft", "Apply Online by GR Operator")]}, "workflow_state", "Completed", update_modified=False)
+
+	def record(self, suffix, **values):
+		name = f"{self.prefix}-{suffix}"
+		frappe.get_doc({"doctype": "Work Permit", "name": name, "civil_id": "2" + suffix.zfill(11), "docstatus": 0, "work_permit_type": "Renewal Expat", "workflow_state": "Draft", "date_of_application": today(), **values}).db_insert()
+		return name
+
+	def flags(self, name):
+		return tuple(frappe.db.get_value("Work Permit", name, ["reminded_grd_operator", "reminded_grd_operator_again"]))
+
+
+class TestWorkPermitReminderScripts(ReminderTestCase):
+	def query(self, bpmn_id="query_renewal"):
+		return run_reminder("Work Permit Reminders - Query Pending Permits", bpmn_id=bpmn_id)
+
+	def send(self, reminder):
+		return run_reminder("Work Permit Reminders - Send Reminder", reminder=reminder)["reminder_sent"]
+
+	def test_the_email_switch_is_read(self):
+		script = "Work Permit Reminders - Check Scheduler Emails"
+		self.assertTrue(run_reminder(script)["is_scheduler_emails_enabled"])
+		frappe.db.set_single_value("ONEFM General Setting", "enable_scheduler_event_emails", 0)
+		self.assertFalse(run_reminder(script)["is_scheduler_emails_enabled"])
+
+	def test_only_waiting_permits_that_are_due_are_listed(self):
+		due = [self.record("1"), self.record("2", workflow_state="Apply Online by GR Operator", work_permit_type="Renewal Kuwaiti")]
+		self.record("3", date_of_application=add_days(today(), 1))
+		self.record("4", workflow_state="Pending By PAM")
+		self.record("5", work_permit_type="Overseas")
+		transfer = self.record("6", work_permit_type="Local Transfer")
+		result = self.query()
+		self.assertEqual(result["renewal_tier"], "first")
+		self.assertEqual([r["name"] for r in result["reminder"]["records"]], due)
+		self.assertEqual(result["reminder"]["operator"], OPERATOR)
+		result = self.query("query_transfer")
+		self.assertEqual([r["name"] for r in result["reminder"]["records"]], [transfer])
+		self.assertEqual(result["reminder"]["operator"], TRANSFER_OPERATOR)
+
+	def test_the_highest_reminder_goes_first(self):
+		self.assertEqual(self.query()["renewal_tier"], "none")
+		self.record("1")
+		self.assertEqual(self.query()["renewal_tier"], "first")
+		self.record("2", reminded_grd_operator=1)
+		self.assertEqual(self.query()["renewal_tier"], "second")
+		third = self.record("3", reminded_grd_operator=1, reminded_grd_operator_again=1)
+		result = self.query()
+		self.assertEqual(result["renewal_tier"], "third")
+		self.assertEqual([r["name"] for r in result["reminder"]["records"]], [third])
+
+	def test_only_the_third_reminder_copies_the_supervisor(self):
+		reminder = {"label": "Renewal", "operator": OPERATOR, "supervisor": SUPERVISOR, "records": [{"name": "WP-1", "civil_id": "<b>1</b>"}]}
+		for tier, cc in (("first", None), ("second", None), ("third", [SUPERVISOR])):
+			with patch("frappe.sendmail") as sendmail:
+				self.assertTrue(self.send({**reminder, "tier": tier}))
+			self.assertEqual(sendmail.call_args.kwargs["recipients"], [OPERATOR])
+			self.assertEqual(sendmail.call_args.kwargs["cc"], cc)
+			self.assertIn("&lt;b&gt;1", sendmail.call_args.kwargs["message"])
+
+	def test_an_email_that_cannot_go_out_is_logged(self):
+		reminder = {"tier": "first", "label": "Renewal", "operator": None, "supervisor": None, "records": [{"name": "WP-1", "civil_id": "1"}]}
+		with patch("frappe.sendmail") as sendmail, patch("frappe.log_error") as log_error:
+			self.assertFalse(self.send(reminder))
+		sendmail.assert_not_called()
+		log_error.assert_called_once()
+
+	def test_only_listed_permits_of_a_sent_reminder_are_marked(self):
+		listed, other = self.record("1"), self.record("2")
+		script = "Work Permit Reminders - Set Reminded Flag"
+		reminder = {"tier": "first", "records": [{"name": listed}]}
+		run_reminder(script, reminder=reminder, reminder_sent=False)
+		self.assertEqual(self.flags(listed), (0, 0))
+		run_reminder(script, reminder=reminder, reminder_sent=True)
+		self.assertEqual(self.flags(listed), (1, 0))
+		run_reminder(script, reminder={**reminder, "tier": "second"}, reminder_sent=True)
+		self.assertEqual(self.flags(listed), (1, 1))
+		self.assertEqual(self.flags(other), (0, 0))
+
+
+class TestWorkPermitReminderJobsRemoved(FrappeTestCase):
+	REMOVED = (
+		"system_remind_renewal_operator_to_apply",
+		"system_remind_transfer_operator_to_apply",
+		"notification_reminder",
+		"email_notification_reminder",
+	)
+
+	def test_only_the_reminder_jobs_are_off_the_schedule(self):
+		from one_fm import hooks
+
+		scheduled = [method for methods in hooks.scheduler_events["cron"].values() for method in methods]
+		self.assertFalse([m for m in scheduled if "work_permit.work_permit.system_remind" in m])
+		self.assertIn("one_fm.grd.doctype.work_permit.work_permit.auto_reject_unanswered_previous_company", scheduled)
+
+	def test_the_reminder_functions_are_gone(self):
+		from one_fm.grd.doctype.work_permit import work_permit
+
+		self.assertFalse([name for name in self.REMOVED if hasattr(work_permit, name)])

@@ -15,6 +15,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, get_datetime, getdate
 
 from one_fm.patches.v15_0 import retire_shift_permission_workflow
+from one_fm.tests.test_check_in_processa_scripts import save_rules
 
 DOCTYPE = "Shift Permission"
 DAY, NIGHT = "_Test Shift Permission Day", "_Test Shift Permission Night"
@@ -380,6 +381,10 @@ class TestChecks(ShiftPermissionScriptCase):
 
 
 class TestAdjustShiftTimes(ShiftPermissionScriptCase):
+	def setUp(self):
+		super().setUp()
+		self.enterContext(save_rules())
+
 	def added(self, doc):
 		return frappe.get_all(
 			"Employee Checkin", {"shift_permission": doc.name}, ["log_type", "time", "actual_time", "creation", "shift_assignment"]

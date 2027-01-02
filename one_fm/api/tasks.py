@@ -571,39 +571,6 @@ def mark_deadline_attendance(shifts_list, now_time):
 
 			frappe.db.commit()
 
-def automatic_checkout():
-	now_time = now_datetime().strftime("%Y-%m-%d %H:%M")
-	shifts_list = get_active_shifts(now_time)
-	for shift in shifts_list:
-		# shift_end is equal to now time - notification reminder in mins
-		if strfdelta(shift.end_time, '%H:%M:%S') == cstr((get_datetime(now_time) - timedelta(minutes=cint(shift.allow_check_out_after_shift_end_time))).time()):
-			date = getdate() if shift.start_time < shift.end_time else (getdate() - timedelta(days=1))
-			recipients = frappe.db.sql("""
-				SELECT DISTINCT emp.name FROM `tabShift Assignment` tSA, `tabEmployee` emp
-				WHERE
-					tSA.employee = emp.name
-				AND tSA.start_date='{date}'
-				AND tSA.shift_type='{shift_type}'
-				AND tSA.docstatus=1
-				AND tSA.employee
-				NOT IN(SELECT employee FROM `tabEmployee Checkin` empChkin
-				WHERE
-					empChkin.log_type="OUT"
-				AND empChkin.skip_auto_attendance=0
-				AND date(empChkin.time)='{date}'
-				AND empChkin.shift_type='{shift_type}')
-			""".format(date=cstr(date), shift_type=shift.name), as_list=1)
-			if len(recipients) > 0:
-				recipients = [recipient[0] for recipient in recipients if recipient[0]]
-				for recipient in recipients:
-					checkin = frappe.new_doc("Employee Checkin")
-					checkin.employee = recipient
-					checkin.log_type = "OUT"
-					checkin.skip_auto_attendance = 0
-					checkin.save()
-
-			frappe.db.commit()
-
 @frappe.whitelist()
 def issue_penalty(employee, date, penalty_code, shift, issuing_user, penalty_location):
 	"""Check-in notification button: the issuer is the session user, whatever the request says."""

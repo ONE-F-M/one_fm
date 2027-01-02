@@ -44249,47 +44249,6 @@ paths:
           description: ''
       security:
       - bearerAuth: []
-  /api/method/one_fm.operations.doctype.employee_checkin_issue.employee_checkin_issue.create_checkin_issue:
-    get:
-      summary: create Employee Checkin Issue Record.
-      description: employee_checkin_issue.create_checkin_issue
-      operationId: createCheckinIssue
-      parameters:
-      - name: employee
-        in: query
-        schema:
-          type: string
-          example: HR-EMP-02717
-      - name: issue_type
-        in: query
-        schema:
-            type: string
-            example: App Showing Outside Location
-      - name: log_type
-        in: query
-        schema:
-            type: string
-            example: IN
-      - name: longitude
-        in: query
-        schema:
-            type: string
-            example: '29.32222'
-      - name: latitide
-        in: query
-        schema:
-            type: string
-            example: '47.94333'
-      - name: reason
-        in: query
-        schema:
-          type: string
-          example: 'Unknown Error'
-      responses:
-        '200':
-          description: ''
-      security:
-      - bearerAuth: []
 components:
   securitySchemes:
     bearerAuth:
