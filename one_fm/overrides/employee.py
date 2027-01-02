@@ -16,7 +16,7 @@ from one_fm.hiring.utils import (
     is_subcontract_employee
 )
 from one_fm.processor import sendemail,send_whatsapp
-from one_fm.utils import call_to_get_assurance_level, get_domain, get_standard_notification_template, get_approver_user, update_active_employees_assurance_level, send_push_notification, return_bpmn_tasks_from_reliever
+from one_fm.utils import get_domain, get_standard_notification_template, get_approver_user, send_push_notification, return_bpmn_tasks_from_reliever
 from six import string_types
 from frappe import _
 from one_fm.operations.doctype.operations_shift.operations_shift import get_supervisor_operations_shifts
@@ -154,7 +154,6 @@ class EmployeeOverride(EmployeeMaster):
     def before_save(self):
         self.assign_role_profile_based_on_designation()
         update_employee_phone_number(self)
-        # get_assurance_level_of_employee(self)
 
     def after_insert(self):
         employee_after_insert(self, method=None)
@@ -1001,19 +1000,6 @@ def fetch_accomodation_name(name: str):
     except Exception as e:
         frappe.log_error(title=f"Error while fetching accommodation name", message=frappe.get_traceback())
         return response(message=str(e), status_code=400)
-
-
-@frappe.whitelist()
-def get_assurance_level_of_employee(doc, method):
-    try:
-        if doc.one_fm_civil_id:
-            verification_level = call_to_get_assurance_level(doc.one_fm_civil_id)
-            if verification_level:
-                verification_level = verification_level.get("verificationLevel")
-                doc.custom_civil_id_assurance_level = verification_level
-            return True
-    except Exception as e:
-            frappe.log_error(message=frappe.get_traceback(), title=f"DSS returned NONE values,No API key")
 
 
 def latest_resumption_date(employee):
