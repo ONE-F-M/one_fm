@@ -13,6 +13,7 @@ from one_fm.api.v1 import configuration
 from one_fm.api.v2 import shift_permission as api
 from one_fm.operations.doctype.shift_permission import shift_permission as controller
 from one_fm.patches.v15_0 import add_shift_permission_app_service
+from one_fm.tests.test_check_in_processa_scripts import save_rules
 
 REQUESTER = "sp-api-requester@example.com"
 APPROVER = "sp-api-approver@example.com"
@@ -127,6 +128,7 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		enqueue = patch("frappe.enqueue")
 		self.enqueue = enqueue.start()
 		self.addCleanup(enqueue.stop)
+		self.enterContext(save_rules())
 
 	def _create(self, **overrides):
 		payload = {"date": self.date, "log_type": "IN", "reason": "Traffic", "arrival_time": "10:30:00"}
@@ -267,9 +269,7 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		self.assertEqual([employee for employee, _ in _pushes(self.enqueue)], [self.fx.employee])
 
 	def test_approve_backdates_the_checkin_without_writing_it_again(self):
-		# after_insert commits the check-in and queues a worker that updates the same row, so a
-		# db_set after the insert re-reads it FOR UPDATE and fails with MariaDB 1020 when the
-		# worker wins. The back-dated creation and actual_time must go in with the insert.
+		# The back-dated creation and actual_time must go in with the insert, not with a later write.
 		from one_fm.overrides.employee_checkin import EmployeeCheckinOverride
 
 		frappe.db.delete("Employee Checkin", {"shift_assignment": self.fx.shift_assignment})
