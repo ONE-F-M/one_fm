@@ -783,5 +783,6 @@ one_fm.patches.v15_0.remove_employee_image #2026-12-26 WI-006051 Employee Image 
 one_fm.patches.v15_0.remove_employee_annual_leave_balance #2026-12-26 WI-006051 Employee Annual Leave Balance is never read or updated; the leave ledger holds the real balance
 one_fm.patches.v15_0.remove_employee_signature_field #2026-12-26 WI-006051 Employee Signature is only written by the retired Electronic Signature Declaration and never read
 one_fm.patches.v15_0.remove_employee_role_from_reports
+one_fm.patches.v15_0.move_attendance_request_lifecycle_to_processa
 one_fm.patches.v15_0.retire_shift_permission_workflow #2027-01-01 Shift Permission Lifecycle map drives the record; Workflow and assignment rule off
 one_fm.patches.v15_0.retire_helpdesk_leave_assignment_process_task #2026-12-31
