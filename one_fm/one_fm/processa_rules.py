@@ -7,6 +7,7 @@ defines, so the rule lives only in the script that the process owner maintains.
 """
 
 import frappe
+from frappe import _
 from frappe.query_builder import DocType
 
 
@@ -57,3 +58,11 @@ def run_rule(script_name, function, *args, **kwargs):
 	rules = site_rules(script_name)
 	if rules:
 		return rules[function](*args, **kwargs)
+
+
+def require_rule(script_name, function, *args):
+	"""Call a rule function. Refuse the save when the site has no such script."""
+	rules = site_rules(script_name)
+	if rules is None:
+		frappe.throw(_("Server Script {0} is missing. Import its process configuration.").format(script_name))
+	return rules[function](*args)

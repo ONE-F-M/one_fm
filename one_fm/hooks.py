@@ -417,12 +417,6 @@ doc_events = {
 		"on_update": "one_fm.accommodation.doctype.accommodation.accommodation.accommodation_contact_update",
         "validate": "one_fm.accommodation.doctype.accommodation.accommodation.validate_contact",
 	},
-	"Attendance": {
-		"on_submit": [
-			"one_fm.one_fm.utils.manage_attendance_on_holiday"
-		],
-		"on_cancel": "one_fm.one_fm.utils.manage_attendance_on_holiday"
-	},
 	"Asset":{
 		"after_insert" : "one_fm.one_fm.asset_custom.after_insert_asset",
 		"on_submit": "one_fm.one_fm.asset_custom.on_asset_submit"

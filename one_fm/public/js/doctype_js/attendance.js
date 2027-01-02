@@ -16,36 +16,13 @@ frappe.ui.form.on('Attendance', {
         }
     },
     setup_attendance_correction: function(frm){
-        // Only Payroll Operators may correct a submitted, Basic-roster Attendance,
-        // only until the end of the month following the attendance month, and only
-        // once (a stored correction reason hides the button permanently).
-        if (
-            frm.doc.docstatus === 1 &&
-            frm.doc.roster_type === 'Basic' &&
-            !frm.doc.custom_correction_reason &&
-            frappe.user_roles.includes('Payroll Operator') &&
-            is_within_correction_window(frm.doc.attendance_date)
-        ){
+        if (frm.doc.__onload?.can_correct){
             frm.add_custom_button(__('Attendance Correction'), function(){
                 show_attendance_correction_dialog(frm);
             });
         }
     }
 });
-
-function is_within_correction_window(attendance_date){
-    // Allowed through the last day of the month following the attendance month (inclusive).
-    if (!attendance_date){
-        return false;
-    }
-    let att = frappe.datetime.str_to_obj(attendance_date);
-    // new Date(year, monthIndex, 0) => last day of (monthIndex - 1);
-    // last day of (attendance month + 1) => monthIndex = att_month + 2.
-    let deadline = new Date(att.getFullYear(), att.getMonth() + 2, 0);
-    deadline.setHours(23, 59, 59, 999);
-    let today = frappe.datetime.str_to_obj(frappe.datetime.get_today());
-    return today <= deadline;
-}
 
 function show_attendance_correction_dialog(frm){
     let d = new frappe.ui.Dialog({
