@@ -1,6 +1,6 @@
 # Copyright (c) 2026, ONE FM and contributors
 # See license.txt
-"""Leave and shift request events are saved as mobile-flagged Notification Logs."""
+"""Leave events are saved as mobile-flagged Notification Logs."""
 
 from unittest.mock import patch
 
@@ -11,7 +11,6 @@ from frappe.utils import nowdate
 
 from one_fm.api import api
 from one_fm.api.notification import create_mobile_notification_log
-from one_fm.overrides import shift_request as shift_request_override
 
 
 class TestMobileNotificationLog(FrappeTestCase):
@@ -32,14 +31,6 @@ class TestMobileNotificationLog(FrappeTestCase):
 			"from_date": nowdate(),
 			"to_date": nowdate(),
 			"status": "Open",
-		})
-		self.shift_request = self._insert_bare("Shift Request", f"SR-TEST-{frappe.generate_hash(length=8)}", {
-			"employee": self.employee.name,
-			"company": self.employee.company,
-			"from_date": nowdate(),
-			"to_date": nowdate(),
-			"status": "Draft",
-			"workflow_state": "Approved",
 		})
 
 	def _insert_bare(self, doctype, name, values):
@@ -70,28 +61,14 @@ class TestMobileNotificationLog(FrappeTestCase):
 		self.assertEqual(len(logs), 1)
 		self.assertEqual(logs[0].one_fm_mobile_app, 1)
 
-	def test_approved_shift_request_saves_linked_mobile_log(self):
-		with patch.object(shift_request_override, "workflow_approve_reject"):
-			shift_request_override.on_update(self.shift_request, "on_update")
-		logs = self._logs(self.shift_request, self.employee.user_id)
-		self.assertEqual(len(logs), 1)
-		self.assertEqual(logs[0].one_fm_mobile_app, 1)
-
 	def test_employee_without_user_saves_nothing_and_raises_nothing(self):
 		create_mobile_notification_log("Subject", "Message", None, self.leave)
 		create_mobile_notification_log("Subject", "Message", "", self.leave)
-		with patch.object(shift_request_override, "workflow_approve_reject"), patch.object(
-			shift_request_override, "get_employee_user_id", return_value=None
-		):
-			shift_request_override.on_update(self.shift_request, "on_update")
 		self.assertEqual(self._logs(self.leave), [])
-		self.assertEqual(self._logs(self.shift_request), [])
 
-	def test_failing_insert_is_logged_and_shift_request_update_goes_through(self):
+	def test_failing_insert_is_logged_and_raises_nothing(self):
 		errors_before = self._error_count()
-		with patch.object(shift_request_override, "workflow_approve_reject"), patch.object(
-			NotificationLog, "insert", side_effect=Exception("insert failed")
-		):
-			shift_request_override.on_update(self.shift_request, "on_update")
+		with patch.object(NotificationLog, "insert", side_effect=Exception("insert failed")):
+			create_mobile_notification_log("Subject", "Message", self.employee.user_id, self.leave)
 		self.assertEqual(self._error_count(), errors_before + 1)
-		self.assertEqual(self._logs(self.shift_request), [])
+		self.assertEqual(self._logs(self.leave), [])

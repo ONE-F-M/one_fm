@@ -1,27 +1,15 @@
-frappe.listview_settings['Shift Request'] = {
-    onload: function(listview) {
-        function removeWorkflowButtons(actions_menu) {
-            if (actions_menu) {
-                actions_menu.find('.dropdown-item').each(function() {
-                    const text = $(this).text().trim();
-                    if (['Approve', 'Reject', 'Return To Draft'].includes(text)) {
-                        $(this).remove();
-                    }
-                });
-            }
-        }
-        if (!frappe.user_roles.includes('System Manager') && !frappe.user_roles.includes('Attendance Manager')) {
-            setTimeout(() => {
-                const actions_menu = listview.page.actions_btn_group;
-                removeWorkflowButtons(actions_menu);
-            }, 200);
-
-            listview.$result.on('change', '.list-check-all, .list-row-check', function() {
-                setTimeout(() => {
-                    const actions_menu = listview.page.actions_btn_group;
-                    removeWorkflowButtons(actions_menu);
-                }, 200);
-            });
-        }
-    }
+frappe.listview_settings["Shift Request"] = {
+	add_fields: ["workflow_state"],
+	get_indicator: function (doc) {
+		const colours = {
+			"Draft": "red",
+			"Pending Approval": "orange",
+			"Approved": "green",
+			"Rejected": "gray",
+			"Cancelled": "red",
+		};
+		if (doc.workflow_state) {
+			return [__(doc.workflow_state), colours[doc.workflow_state] || "gray", "workflow_state,=," + doc.workflow_state];
+		}
+	},
 };

@@ -6,14 +6,20 @@ import pathlib
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days
+from frappe.utils import add_days, getdate
 
-from one_fm.overrides.shift_request import build_shift_preview, shift_type_on
+from one_fm.tests.test_shift_request_processa_scripts import run
 
-# 2027-01-01 is a Friday; the week after it contains exactly one more Friday.
-A_FRIDAY = "2027-01-01"
-A_MONDAY = "2027-01-04"
-A_TUESDAY = "2027-01-05"
+# A Friday at least a week ahead, and the Monday and Tuesday after it.
+A_FRIDAY = add_days(getdate(), 7 + (4 - getdate().weekday()) % 7)
+A_MONDAY = add_days(A_FRIDAY, 3)
+A_TUESDAY = add_days(A_FRIDAY, 4)
+
+
+def build_shift_preview(request):
+	"""Fill the preview the way the map does when the request is sent for review."""
+	request.save = lambda: None
+	run("Check Shift Request", request, action="Submit for Review")
 
 
 def _an_operations_shift():
@@ -75,7 +81,7 @@ class TestShiftRequestPreview(FrappeTestCase):
 		frappe.clear_document_cache("Operations Shift", self.shift_name)
 
 	def _request(self, from_date, to_date):
-		"""An in-memory Shift Request. build_shift_preview reads only these four fields."""
+		"""An in-memory Shift Request. The preview reads only these four fields."""
 		return frappe.get_doc({
 			"doctype": "Shift Request",
 			"operations_shift": self.shift_name,
@@ -153,16 +159,6 @@ class TestShiftRequestPreview(FrappeTestCase):
 
 		self.assertEqual(len(request.custom_shift_preview), 5)
 
-	def test_an_incomplete_request_is_left_alone(self):
-		for kwargs in (
-			{"from_date": None, "to_date": A_TUESDAY},
-			{"from_date": A_FRIDAY, "to_date": None},
-		):
-			request = self._request(**kwargs)
-			request.operations_shift = self.shift_name
-			build_shift_preview(request)
-			self.assertEqual(len(request.custom_shift_preview), 0)
-
 	def test_the_grid_is_read_only(self):
 		field = frappe.get_meta("Shift Request").get_field("custom_shift_preview")
 		self.assertTrue(field.read_only)
@@ -179,30 +175,25 @@ class TestShiftRequestPreview(FrappeTestCase):
 	# ----------------------------------------------------------------------- AC 2
 
 	def test_what_gets_created_reads_the_previewed_date(self):
+		employee = frappe.db.get_value("Employee", {"status": "Active", "shift_working": 1}, ["name", "company"], as_dict=True)
+		if not employee:
+			self.skipTest("No active shift worker on this site")
+		dates = ["between", [A_FRIDAY, A_TUESDAY]]
+		frappe.db.delete("Employee Schedule", {"employee": employee.name, "date": dates})
 		request = self._request(A_FRIDAY, A_TUESDAY)
 		build_shift_preview(request)
+		request.update({
+			"name": "_T-SR-PREVIEW", "employee": employee.name, "company": employee.company,
+			"purpose": "Assign Unrostered Employee", "roster_type": "Basic",
+			"operations_role": frappe.db.get_value("Operations Role", {"shift": self.shift_name}) or frappe.db.get_value("Operations Role", {}),
+		})
+		request.db_insert()
 
-		self.assertEqual(shift_type_on(request, A_FRIDAY), self.override_type)
-		self.assertEqual(shift_type_on(request, A_MONDAY), self.default_type)
+		run("Apply Approved Shift Request", request)
 
-	def test_an_unpreviewed_request_falls_back_to_its_own_shift_type(self):
-		# A default-only range behaves exactly as it did before this story.
-		request = self._request(A_MONDAY, A_TUESDAY)
-		build_shift_preview(request)
-
-		self.assertEqual(shift_type_on(request, A_MONDAY), self.default_type)
-
-	def test_a_date_outside_the_preview_falls_back(self):
-		request = self._request(A_FRIDAY, A_FRIDAY)
-		build_shift_preview(request)
-
-		self.assertEqual(shift_type_on(request, add_days(A_FRIDAY, 40)), self.default_type)
-
-	def test_a_plain_dict_request_falls_back_without_error(self):
-		# One branch builds a frappe._dict rather than a document to hand on.
-		request = frappe._dict({"shift_type": self.default_type})
-
-		self.assertEqual(shift_type_on(request, A_FRIDAY), self.default_type)
+		created = dict(frappe.get_all("Employee Schedule", {"employee": employee.name, "date": dates}, ["date", "shift_type"], as_list=True))
+		self.assertEqual(created[A_FRIDAY], self.override_type)
+		self.assertEqual(created[A_MONDAY], self.default_type)
 
 
 class TestThePatchIsActuallyRegistered(FrappeTestCase):
