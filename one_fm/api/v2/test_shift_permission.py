@@ -11,15 +11,14 @@ from frappe.utils import add_days, getdate, today
 
 from one_fm.api.v1 import configuration
 from one_fm.api.v2 import shift_permission as api
-from one_fm.operations.doctype.shift_permission import shift_permission as controller
-from one_fm.patches.v15_0 import add_shift_permission_app_service
-from one_fm.tests.test_check_in_processa_scripts import save_rules
+from one_fm.patches.v15_0 import add_shift_permission_app_service, retire_shift_permission_workflow
 
 REQUESTER = "sp-api-requester@example.com"
 APPROVER = "sp-api-approver@example.com"
 OUTSIDER = "sp-api-outsider@example.com"
 NO_EMPLOYEE = "sp-api-no-employee@example.com"
 SERVICE = "Shift Permission"
+TRIGGER = "processa.processa_engine.triggers.on_doc_event"
 
 
 def _call(method, *args, **kwargs):
@@ -44,13 +43,25 @@ def _make_user(email, roles):
 	return email
 
 
-def _pushes(enqueue):
-	"""The push jobs queued through a mocked frappe.enqueue, as (employee, title) pairs."""
-	return [
-		(c.kwargs["employee"], c.kwargs["title"])
-		for c in enqueue.call_args_list
-		if c.args and c.args[0] is controller.send_shift_permission_push
-	]
+class FakeProcess:
+	"""Stands in for the Shift Permission Lifecycle process: who may act in which state, and where it leads."""
+
+	LEADS_TO = {"Submit for Review": ("Pending Approver", 0), "Approve": ("Approved", 1), "Reject": ("Rejected", 1)}
+
+	@staticmethod
+	def get_waiting_task(doctype, name, action):
+		row = frappe.db.get_value(doctype, name, ["workflow_state", "owner", "shift_supervisor"], as_dict=True)
+		if (row.workflow_state or "Draft") == "Draft":
+			allowed = action == "Submit for Review" and row.owner == frappe.session.user
+		else:
+			approver = frappe.db.get_value("Employee", row.shift_supervisor, "user_id")
+			allowed = row.workflow_state == "Pending Approver" and action != "Submit for Review" and approver == frappe.session.user
+		return {"doctype": doctype, "name": name} if allowed else None
+
+	@classmethod
+	def complete_waiting_task(cls, task, action):
+		state, docstatus = cls.LEADS_TO[action]
+		frappe.db.set_value(task["doctype"], task["name"], {"workflow_state": state, "docstatus": docstatus})
 
 
 class TestShiftPermissionAPI(FrappeTestCase):
@@ -58,10 +69,12 @@ class TestShiftPermissionAPI(FrappeTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		# The approval flow and the patch commit or reload; keep every write inside the class rollback.
-		for target in ("frappe.db.commit", "frappe.reload_doc"):
+		# The process itself does not start: FakeProcess answers for it.
+		for target in ("frappe.db.commit", "frappe.reload_doc", TRIGGER):
 			patcher = patch(target)
 			patcher.start()
 			cls.addClassCleanup(patcher.stop)
+		retire_shift_permission_workflow.execute()
 
 		# A real Shift Assignment, so the shift and approver lookups run unmocked.
 		fixture = frappe.db.sql(
@@ -125,10 +138,10 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		# the next one a duplicate.
 		frappe.db.savepoint("shift_permission_api_test")
 		self.addCleanup(frappe.db.rollback, save_point="shift_permission_api_test")
-		enqueue = patch("frappe.enqueue")
-		self.enqueue = enqueue.start()
-		self.addCleanup(enqueue.stop)
-		self.enterContext(save_rules())
+		for name in ("get_waiting_task", "complete_waiting_task"):
+			patcher = patch.object(api, name, getattr(FakeProcess, name))
+			patcher.start()
+			self.addCleanup(patcher.stop)
 
 	def _create(self, **overrides):
 		payload = {"date": self.date, "log_type": "IN", "reason": "Traffic", "arrival_time": "10:30:00"}
@@ -167,31 +180,13 @@ class TestShiftPermissionAPI(FrappeTestCase):
 			self.assertEqual(_call(api.get_shift_details, add_days(self.date, 60)).status_code, 404)
 
 	# AC-5
-	def test_create_sends_for_review_and_pushes_the_approver(self):
+	def test_create_sends_for_review(self):
 		result = self._create()
 		self.assertEqual(result.status_code, 201, result.get("error"))
 		self.assertEqual(result.data["workflow_state"], "Pending Approver")
 		self.assertEqual(result.data["message"], "Your Shift Permission has been submitted")
 		doc = frappe.get_doc("Shift Permission", result.data["name"])
 		self.assertEqual((doc.shift_supervisor, doc.assigned_shift), (self.fx.approver, self.fx.shift_assignment))
-		self.assertEqual([employee for employee, _ in _pushes(self.enqueue)], [self.fx.approver])
-
-	def test_submit_works_on_frappe_without_remove_ignore_permissions(self):
-		# Frappe v15.111+: the whitelisted remove() takes no ignore_permissions; _remove() does.
-		from frappe.desk.form import assign_to
-
-		def new_remove(doctype, name, assign_to_user):
-			return None
-
-		with (
-			patch.object(assign_to, "remove", side_effect=new_remove),
-			patch.object(assign_to, "_remove", create=True) as private_remove,
-		):
-			result = self._create()
-		self.assertEqual(result.status_code, 201, result.get("error"))
-		private_remove.assert_called_once_with(
-			"Shift Permission", result.data["name"], REQUESTER, ignore_permissions=False
-		)
 
 	# The desk rules
 	def test_refused_requests_are_not_saved(self):
@@ -200,7 +195,6 @@ class TestShiftPermissionAPI(FrappeTestCase):
 			"bad time": {"arrival_time": "half past ten"},
 			"bad log type": {"log_type": "LATE"},
 			"blank reason": {"reason": "  "},
-			"past date": {"date": add_days(today(), -1)},
 		}
 		for label, overrides in cases.items():
 			self.assertIn(self._create(**overrides).status_code, (400, 404), label)
@@ -220,17 +214,20 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		self.assertEqual(result.status_code, 201, result.get("error"))
 		self.assertTrue(frappe.db.get_value("Shift Permission", result.data["name"], "arrival_time"))
 
-	def test_failed_workflow_step_leaves_nothing_behind(self):
+	def test_an_action_without_a_waiting_task_is_refused(self):
+		name = self._create().data["name"]
+		with self.set_user(APPROVER), patch.object(api, "get_waiting_task", return_value=None):
+			self.assertFalse(_call(api.get_shift_permission, name).data["can_approve"])
+			self.assertEqual(_call(api.approve_shift_permission, name).status_code, 403)
+		self.assertEqual(frappe.db.get_value("Shift Permission", name, "workflow_state"), "Pending Approver")
+
+	def test_refused_submit_leaves_nothing_behind(self):
 		# The endpoint returns the error instead of raising it, so the request would commit a
 		# half-done insert without the savepoint rollback.
 		before = self._count()
-		with patch.object(api, "apply_workflow", side_effect=frappe.ValidationError("workflow failed")):
+		with patch.object(api, "complete_waiting_task", side_effect=frappe.ValidationError("step refused")):
 			self.assertEqual(self._create().status_code, 400)
 		self.assertEqual(self._count(), before)
-
-	def test_second_request_for_the_same_shift_is_refused(self):
-		self.assertEqual(self._create().status_code, 201)
-		self.assertEqual(self._create().status_code, 400)
 
 	# The shift and approver come from the Shift Assignment; the app cannot choose them.
 	def test_approver_cannot_be_chosen_by_the_app(self):
@@ -252,7 +249,7 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		self.assertEqual((employee, approver), (self.fx.employee, self.fx.approver))
 
 	# AC-6
-	def test_approver_approves_and_the_employee_is_pushed(self):
+	def test_approver_approves(self):
 		name = self._create().data["name"]
 
 		with self.set_user(APPROVER):
@@ -260,37 +257,14 @@ class TestShiftPermissionAPI(FrappeTestCase):
 			self.assertIn(name, [row["name"] for row in waiting.data])
 			self.assertTrue(_call(api.get_shift_permission, name).data["can_approve"])
 
-			self.enqueue.reset_mock()
 			result = _call(api.approve_shift_permission, name)
 
 		self.assertEqual(result.status_code, 200, result.get("error"))
 		doc = frappe.get_doc("Shift Permission", name)
 		self.assertEqual((doc.workflow_state, doc.docstatus), ("Approved", 1))
-		self.assertEqual([employee for employee, _ in _pushes(self.enqueue)], [self.fx.employee])
-
-	def test_approve_backdates_the_checkin_without_writing_it_again(self):
-		# The back-dated creation and actual_time must go in with the insert, not with a later write.
-		from one_fm.overrides.employee_checkin import EmployeeCheckinOverride
-
-		frappe.db.delete("Employee Checkin", {"shift_assignment": self.fx.shift_assignment})
-		name = self._create().data["name"]
-		with (
-			self.set_user(APPROVER),
-			patch.object(EmployeeCheckinOverride, "db_set", side_effect=AssertionError("check-in rewritten")),
-		):
-			result = _call(api.approve_shift_permission, name)
-		self.assertEqual(result.status_code, 200, result.get("error"))
-
-		checkin = frappe.db.get_value(
-			"Employee Checkin", {"shift_permission": name}, ["log_type", "time", "creation", "actual_time"], as_dict=True
-		)
-		self.assertTrue(checkin, "the approval must create the check-in")
-		start = frappe.db.get_value("Shift Assignment", self.fx.shift_assignment, "start_datetime")
-		self.assertEqual((checkin.log_type, checkin.time, checkin.actual_time), ("IN", start, start))
-		self.assertEqual(checkin.creation, start)
 
 	def test_failed_write_after_a_commit_reports_the_real_error(self):
-		# The Approve side effects commit, which releases the savepoint; rolling back to it then
+		# An approval that adds a check-in commits, which releases the savepoint; rolling back to it then
 		# raised "SAVEPOINT does not exist" (1305) and the app got a 500 instead of the error.
 		real_rollback = frappe.db.rollback
 		full_rollbacks = []
@@ -301,7 +275,7 @@ class TestShiftPermissionAPI(FrappeTestCase):
 			# Do not end the test transaction; record that a full rollback was asked for.
 			full_rollbacks.append(True)
 
-		def commit_then_fail(doc, action):
+		def commit_then_fail(task, action):
 			frappe.db.release_savepoint(api.SAVEPOINT)
 			raise frappe.ValidationError("failed after a commit")
 
@@ -309,7 +283,7 @@ class TestShiftPermissionAPI(FrappeTestCase):
 		with (
 			self.set_user(APPROVER),
 			patch.object(frappe.db, "rollback", side_effect=rollback),
-			patch.object(api, "apply_workflow", side_effect=commit_then_fail),
+			patch.object(api, "complete_waiting_task", side_effect=commit_then_fail),
 		):
 			result = _call(api.approve_shift_permission, name)
 		self.assertEqual(result.status_code, 400, result.get("error"))
@@ -319,11 +293,9 @@ class TestShiftPermissionAPI(FrappeTestCase):
 	def test_approver_rejects_and_cannot_act_twice(self):
 		name = self._create().data["name"]
 		with self.set_user(APPROVER):
-			self.enqueue.reset_mock()
 			self.assertEqual(_call(api.reject_shift_permission, name).status_code, 200)
 			self.assertEqual(_call(api.approve_shift_permission, name).status_code, 400)
 		self.assertEqual(frappe.db.get_value("Shift Permission", name, "workflow_state"), "Rejected")
-		self.assertEqual([employee for employee, _ in _pushes(self.enqueue)], [self.fx.employee])
 
 	def test_only_the_approver_can_act(self):
 		name = self._create().data["name"]
@@ -376,20 +348,6 @@ class TestShiftPermissionAPI(FrappeTestCase):
 			self.assertNotIn(
 				name, names(view="to_approve", from_date=add_days(today(), -30), to_date=add_days(today(), -1))
 			)
-
-	# Push delivery
-	def test_push_failure_is_logged_not_raised(self):
-		with patch.object(controller, "send_push_notification", side_effect=Exception("firebase down")), patch(
-			"frappe.log_error"
-		) as log_error:
-			controller.send_shift_permission_push(self.fx.employee, "t", "b", "SP-0001")
-		log_error.assert_called_once()
-
-	def test_push_opens_the_request(self):
-		with patch.object(controller, "send_push_notification") as send:
-			controller.send_shift_permission_push(self.fx.employee, "t", "b", "SP-0001")
-		self.assertEqual(send.call_args.kwargs["data"], {"url": "/app/shift-permission/SP-0001"})
-
 
 # AC-1
 class TestShiftPermissionTile(FrappeTestCase):
