@@ -38,7 +38,6 @@
   "column_break_17",
   "remind_supervisor_checkin_checkout",
   "attendance_settings_section",
-  "validate_shift_permission_on_employee_checkin",
   "checkin_deadline",
   "column_break_23",
   "issue_penalty",
@@ -214,12 +213,6 @@
   },
   {
    "default": "0",
-   "fieldname": "validate_shift_permission_on_employee_checkin",
-   "fieldtype": "Check",
-   "label": "Validate Shift Permission on Employee Checkin"
-  },
-  {
-   "default": "0",
    "description": "If checked, Total no. of Working Days will include day off, and this will reduce the value of Salary Per Day",
    "fieldname": "include_day_off_in_total_working_days",
    "fieldtype": "Check",
@@ -321,7 +314,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2025-05-12 09:29:20.212314",
+ "modified": "2027-01-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "One Fm",
  "name": "HR and Payroll Additional Settings",

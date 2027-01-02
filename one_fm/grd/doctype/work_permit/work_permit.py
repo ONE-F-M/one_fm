@@ -4,7 +4,7 @@
 from __future__ import unicode_literals
 import frappe
 from frappe.model.document import Document
-from frappe.utils import today, add_days, get_url, date_diff
+from frappe.utils import today, add_days, date_diff
 from frappe import _
 from one_fm.api.notification import create_notification_log
 from frappe.permissions import has_permission
@@ -17,10 +17,9 @@ from frappe.utils import cint, get_datetime, add_to_date, getdate, get_link_to_f
 from email import policy
 from one_fm.grd.doctype.fingerprint_appointment import fingerprint_appointment
 from one_fm.grd.doctype.medical_insurance import medical_insurance
-from frappe.core.doctype.communication.email import make
 from one_fm.processor import sendemail
 from one_fm.grd.document_title import set_document_title
-from one_fm.utils import send_workflow_action_email, is_scheduler_emails_enabled
+from one_fm.utils import send_workflow_action_email
 from one_fm.grd.processa import cancel_processes
 
 # from PyPDF2 import PdfFileReader
@@ -231,82 +230,6 @@ def create_wp_kuwaiti(employee,status,name):
         work_permit.ref_name = name
         work_permit.transfer_paper = None
         work_permit.save()
-
-#===================================================> Reminder Notification
-def system_remind_renewal_operator_to_apply():
-    """
-    This is a cron method runs every day at 8am. It gets Draft `renewal` work permit list and reminds operator to apply on pam website
-    """
-    supervisor = frappe.db.get_single_value("HR Settings", "default_grd_supervisor")
-    renewal_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator")
-    work_permit_list = frappe.db.get_list('Work Permit',
-    {'date_of_application':['<=',today()],'workflow_state':['in',('Draft','Apply Online by PRO')],'work_permit_type':['in',('Renewal Expat','Renewal Kuwaiti')]},['civil_id','name','reminded_grd_operator','reminded_grd_operator_again'])
-
-    if is_scheduler_emails_enabled():
-        notification_reminder(work_permit_list,supervisor,renewal_operator,"Renewal")
-
-def system_remind_transfer_operator_to_apply():
-    """
-    This is a cron method runs every day at 8am. It gets Draft `transfer` work permit list and reminds operator to apply on pam website
-    """
-    supervisor = frappe.db.get_single_value("HR Settings", "default_grd_supervisor")
-    transfer_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator_transfer")
-    work_permit_list = frappe.db.get_list('Work Permit',
-    {'date_of_application':['<=',today()],'workflow_state':['in',('Draft','Apply Online by PRO')],'work_permit_type':['=',('Local Transfer')]},['civil_id','name','reminded_grd_operator','reminded_grd_operator_again'])
-
-    if is_scheduler_emails_enabled():
-        notification_reminder(work_permit_list,supervisor,transfer_operator,"Local Transfer")
-
-
-def notification_reminder(work_permit_list,supervisor,operator,type):
-    """
-    This method sends first, second, reminders and then send third one and cc supervisor in the email
-    """
-    first_reminder_list=[]
-    second_reminder_list=[]
-    penality_reminder_list=[]
-    if work_permit_list and len(work_permit_list) > 0:
-        for wp in work_permit_list:
-            if wp.reminded_grd_operator_again:
-                penality_reminder_list.append(wp)
-            elif wp.reminded_grd_operator and not wp.reminded_grd_operator_again:
-                second_reminder_list.append(wp)
-            elif not wp.reminded_grd_operator:
-                first_reminder_list.append(wp)
-
-    if penality_reminder_list and len(penality_reminder_list)>0:
-        email_notification_reminder(operator,penality_reminder_list,"Third Reminder","Apply for",type,supervisor)
-    elif second_reminder_list and len(second_reminder_list)>0:
-        email_notification_reminder(operator,second_reminder_list,"Second Reminder","Apply for",type)
-        for wp in second_reminder_list:
-            frappe.db.set_value('Work Permit',wp.name,'reminded_grd_operator_again',1)
-    elif first_reminder_list and len(first_reminder_list)>0:
-        email_notification_reminder(operator,first_reminder_list,"First Reminder","Apply for",type)
-        for wp in first_reminder_list:
-            frappe.db.set_value('Work Permit',wp.name,'reminded_grd_operator',1)
-
-def email_notification_reminder(grd_user,work_permit_list,reminder_number, action,type, cc=[]):
-    """
-    This method send email to the required operator with the list of work permit that their date of application is today or passed already
-    """
-    message_list=[]
-    for work_permit in work_permit_list:
-        page_link = get_url(frappe.get_doc("Work Permit", work_permit.name).get_url())
-        message = "<a href='{0}'>{1}</a>".format(page_link, work_permit.civil_id)
-        message_list.append(message)
-
-    if message_list:
-        message = "<p>{0}: Please {1} {2} Work Permit listed below</p><ol>".format(reminder_number,action,type)
-        for msg in message_list:
-            message += "<li>"+msg+"</li>"
-        message += "<ol>"
-        make(
-            subject=_('{0}: {1} {2} Work Permit'.format(reminder_number,action,type)),
-            content=message,
-            recipients=[grd_user],
-            cc=cc,
-            send_email=True,
-        )
 
 def send_email(doc, recipients, message, subject):
 	sendemail(

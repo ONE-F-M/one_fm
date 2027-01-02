@@ -3,7 +3,6 @@ from one_fm.custom.assignment_rule.assignment_rule import (
 )
 
 def create_assignment_rules():
-	create_assignment_rule(get_assignment_rule_json_file("shift_permission_approver.json"))
 	create_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval.json"))
 	create_assignment_rule(get_assignment_rule_json_file("action_hd_ticket_development_process_owner.json"))
 	create_assignment_rule(get_assignment_rule_json_file("shift_request_draft.json"))
@@ -49,7 +48,6 @@ def create_assignment_rules():
 	create_assignment_rule(get_assignment_rule_json_file("grd_manager_visa_request.json"))
 
 def delete_assignment_rules():
-	delete_assignment_rule(get_assignment_rule_json_file("shift_permission_approver.json"))
 	delete_assignment_rule(get_assignment_rule_json_file("shift_request_pending_approval.json"))
 	delete_assignment_rule(get_assignment_rule_json_file("shift_request_draft.json"))
 	delete_assignment_rule(get_assignment_rule_json_file("remove_blocker_assigned_to.json"))

@@ -5,14 +5,9 @@ from __future__ import unicode_literals
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from datetime import date
-from one_fm.api.notification import create_notification_log
-from frappe.utils import today, get_url, date_diff, get_year_start, flt
+from frappe.utils import today, get_year_start, flt
 from frappe.utils import get_datetime, add_to_date, getdate, get_link_to_form, now_datetime, nowdate, cstr
-from frappe.core.doctype.communication.email import make
-from one_fm.processor import sendemail
 from one_fm.grd.document_title import set_document_title
-from one_fm.utils import is_scheduler_emails_enabled
 from one_fm.grd.processa import cancel_processes
 
 
@@ -167,117 +162,6 @@ class PACI(Document):
                 message += '<li>' + mandatory_field +'</li>'
             message += '</ul>'
             frappe.throw(message)
-
-#==============================================================================> Reminder Notification
-def notify_operator_to_take_hawiyati_renewal():# cron job at 8am in working days
-    renewal_list=[]
-    supervisor = frappe.db.get_single_value("HR Settings", "default_grd_supervisor")
-    renewal_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator")
-    paci_list_renewal = frappe.db.get_list('PACI',{'category':'Renewal','workflow_state':"Under Process",'upload_hawiyati':['=','']},['civil_id','name','payment_date'])
-    for paci in paci_list_renewal:
-        if date_diff(date.today(),getdate(paci.payment_date))>=2:
-            renewal_list.append(paci)
-
-    if is_scheduler_emails_enabled():
-        email_notification_reminder(renewal_operator,paci_list_renewal,"Reminder","Upload Hawiyati for","Renewal", supervisor)
-
-def notify_operator_to_take_hawiyati_transfer(): # cron job at 8am in working days
-    transfer_list=[]
-    supervisor = frappe.db.get_single_value("HR Settings", "default_grd_supervisor")
-    transfer_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator_transfer")
-    paci_list_transfer = frappe.db.get_list('PACI',{'category':'Transfer','workflow_state':"Under Process",'upload_hawiyati':['=','']},['civil_id','name','payment_date'])
-    for paci in paci_list_transfer:
-        if date_diff(date.today(),getdate(paci.payment_date))>=2:
-            transfer_list.append(paci)
-
-    if is_scheduler_emails_enabled():
-        email_notification_reminder(transfer_operator,paci_list_transfer,"Reminder","Upload Hawiyati for","Transfer", supervisor)
-
-def system_remind_renewal_operator_to_apply():# cron job at 8am in working days
-    """
-    This is a cron method runs every day at 8am. It gets Draft renewal PACI list and reminds operator to apply on pam website
-    """
-    supervisor = frappe.db.get_single_value("HR Settings", "default_grd_supervisor")
-    renewal_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator")
-    paci_list = frappe.db.get_list('PACI',
-    {'date_of_application':['<=',date.today()],'workflow_state':['=',('Apply Online by PRO')],'category':['=',('Renewal')]},['civil_id','name','reminder_grd_operator','reminder_grd_operator_again'])
-
-    if is_scheduler_emails_enabled():
-        notification_reminder(paci_list,supervisor,renewal_operator,"Renewal")
-
-
-def system_remind_transfer_operator_to_apply():# cron job at 8am in working days
-    """
-    This is a cron method runs every day at 8am. It gets Draft transfer PACI list and reminds operator to apply on pam website
-    """
-    supervisor = frappe.db.get_single_value("HR Settings", "default_grd_supervisor")
-    transfer_operator = frappe.db.get_single_value("HR Settings", "default_grd_operator_transfer")
-    paci_list = frappe.db.get_list('PACI',
-    {'date_of_application':['<=',today()],'workflow_state':['=',('Apply Online by PRO')],'category':['=',('Transfer')]},['civil_id','name','reminder_grd_operator','reminder_grd_operator_again'])
-
-    if is_scheduler_emails_enabled():
-        notification_reminder(paci_list,supervisor,transfer_operator,"Transfer")
-
-
-def notification_reminder(paci_list,supervisor,operator,type):
-    """
-    This method sends first, second, reminders and then send third one and cc supervisor in the email
-    """
-    first_reminder_list=[]
-    second_reminder_list=[]
-    penality_reminder_list=[]
-    if paci_list and len(paci_list) > 0:
-        for paci in paci_list:
-            if paci.reminder_grd_operator_again:
-                penality_reminder_list.append(paci)
-            elif paci.reminder_grd_operator and not paci.reminder_grd_operator_again:
-                second_reminder_list.append(paci)
-            elif not paci.reminder_grd_operator:
-                first_reminder_list.append(paci)
-
-    if penality_reminder_list and len(penality_reminder_list)>0:
-        email_notification_reminder(operator,penality_reminder_list,"Third Reminder","Apply for",type,supervisor)
-    elif second_reminder_list and len(second_reminder_list)>0:
-        email_notification_reminder(operator,second_reminder_list,"Second Reminder","Apply for",type)
-        for paci in second_reminder_list:
-            frappe.db.set_value('PACI',paci.name,'reminder_grd_operator_again',1)
-    elif first_reminder_list and len(first_reminder_list)>0:
-        email_notification_reminder(operator,first_reminder_list,"First Reminder","Apply for",type)
-        for paci in first_reminder_list:
-            frappe.db.set_value('PACI',paci.name,'reminder_grd_operator',1)
-
-def email_notification_reminder(grd_user,paci_list,reminder_number, action,type, cc=[]):
-    """
-    This method send email to the required operator with the list of PACI that their date of application is today or passed already
-    """
-    message_list=[]
-    for paci in paci_list:
-        page_link = get_url(frappe.get_doc("PACI", paci.name).get_url())
-        message = "<a href='{0}'>{1}</a>".format(page_link, paci.civil_id)
-        message_list.append(message)
-
-    if message_list:
-        message = "<p>{0}: Please {1} {2} PACI listed below</p><ol>".format(reminder_number,action,type)
-        for msg in message_list:
-            message += "<li>"+msg+"</li>"
-        message += "<ol>"
-        make(
-            subject=_('{0}: {1} {2} PACI'.format(reminder_number,action,type)),
-            content=message,
-            recipients=[grd_user],
-            cc=cc,
-            send_email=True,
-        )
-
-def send_email(doc, recipients, message, subject):
-	sendemail(
-		recipients= recipients,
-		subject=subject,
-		message=message,
-		reference_doctype=doc.doctype,
-		reference_name=doc.name
-	)
-
 
 # ── Reapplying after a PACI rejection (WI-001830 AC4) ─────────────────────────
 #

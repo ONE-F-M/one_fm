@@ -15,7 +15,8 @@ from one_fm.one_fm.page.roster import roster
 from one_fm.operations.doctype.employee_schedule import employee_schedule
 from one_fm.operations.doctype.operations_role import operations_role
 from one_fm.operations.doctype.operations_site import operations_site
-from one_fm.overrides import attendance, employee_checkin, shift_request
+from one_fm.overrides import attendance, shift_request
+from one_fm.tests.test_check_in_processa_scripts import broken, save_rules
 
 INJECTION = 'x" OR 1=1 -- '
 LINK_ARGS = ("Operations Role", "", "name", 0, 20)
@@ -161,10 +162,11 @@ class TestRosterLookupAccess(FrappeTestCase):
 		second = frappe.get_doc({
 			"doctype": "Employee Checkin", "employee": employee, "shift_assignment": "SA-TEST", "time": "2030-01-01 08:00:00",
 		})
-		self.assertRaises(frappe.ValidationError, second.validate_duplicate_log)
-		second.shift_assignment = "SA' OR '1'='1"
-		second.validate_duplicate_log()
-		with patch.object(employee_checkin, "validate_active_employee", side_effect=KeyError("secret detail")):
+		with save_rules() as rules:
+			self.assertRaises(frappe.ValidationError, rules["block_duplicate_log"], second)
+			second.shift_assignment = "SA' OR '1'='1"
+			rules["block_duplicate_log"](second)
+		with save_rules(validate=broken):
 			with self.assertRaises(frappe.ValidationError) as error:
 				second.validate()
 		self.assertNotIn("secret detail", str(error.exception))

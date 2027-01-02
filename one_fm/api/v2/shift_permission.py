@@ -1,7 +1,7 @@
 """Mobile endpoints for Shift Permission.
 
 The form follows the desk Shift Permission: the same fields, and the same rules, which
-live in the ShiftPermission controller and are not repeated here. The employee is always
+live in the Shift Permission Lifecycle process and are not repeated here. The employee is always
 the logged-in user's own record, never one passed in by the app.
 
 The earlier endpoints in this module could not work against the current DocType (they
@@ -11,9 +11,9 @@ workflow never sets), so they were replaced rather than kept beside these.
 
 import frappe
 from frappe import _
-from frappe.model.workflow import apply_workflow, get_transitions
 from frappe.utils import add_months, get_datetime, getdate, today
 
+from one_fm.api.v1.resignation import complete_waiting_task, get_waiting_task
 from one_fm.api.v1.utils import response, validate_time
 from one_fm.operations.doctype.shift_permission.shift_permission import fetch_approver
 
@@ -70,9 +70,8 @@ def _undo_failed_write() -> None:
 	"""Roll back to SAVEPOINT after a failed write, so the caller's original error is the
 	one reported.
 
-	The savepoint can be gone by then: the Approve side effects commit on their own (the
-	check-in correction in the Shift Permission controller, and Employee Checkin after_insert),
-	and a deadlock rolls the whole transaction back. Either releases the savepoint, and
+	The savepoint can be gone by then: an approval may add an Employee Checkin, whose
+	after_insert commits, and a deadlock rolls the whole transaction back. Either releases the savepoint, and
 	rolling back to it then fails with "SAVEPOINT does not exist" (MariaDB 1305), hiding the
 	real error. In that case roll back what is left of the transaction instead; whatever was
 	committed before the failure cannot be undone from here either way."""
@@ -126,7 +125,16 @@ def _can_act(doc, employee: frappe._dict) -> bool:
 	"""True when this user is the approver and the desk would show them the Approve action."""
 	if doc.workflow_state != PENDING or not _is_approver(doc, employee):
 		return False
-	return any(t.action == APPROVE_ACTION for t in get_transitions(doc))
+	return get_waiting_task(DOCTYPE, doc.name, APPROVE_ACTION) is not None
+
+
+def _take_action(doc, action: str) -> None:
+	"""Complete the process task waiting on the request with the session user's action."""
+	task = get_waiting_task(DOCTYPE, doc.name, action)
+	if not task:
+		frappe.throw(_("You cannot {0} Shift Permission {1} now.").format(_(action), doc.name), frappe.PermissionError)
+	complete_waiting_task(task, action)
+	doc.reload()
 
 
 @frappe.whitelist(methods=["GET"])
@@ -216,7 +224,7 @@ def create_shift_permission(
 		frappe.db.savepoint(SAVEPOINT)
 		try:
 			doc.insert()
-			doc = apply_workflow(doc, SUBMIT_ACTION)
+			_take_action(doc, SUBMIT_ACTION)
 		except Exception:
 			_undo_failed_write()
 			raise
@@ -312,11 +320,10 @@ def _act(name: str, action: str) -> dict:
 		frappe.throw(_("This Shift Permission is {0}, not {1}.").format(_(doc.workflow_state), _(PENDING)))
 	if not _is_approver(doc, employee):
 		frappe.throw(_("Only the approver can act on this Shift Permission."), frappe.PermissionError)
-	# apply_workflow also checks that the user's roles allow the action, and runs the
-	# same side effects as the desk buttons (the check-in correction on Approve).
+	# The process task checks that the user may act, and runs the same steps as the desk buttons.
 	frappe.db.savepoint(SAVEPOINT)
 	try:
-		doc = apply_workflow(doc, action)
+		_take_action(doc, action)
 	except Exception:
 		_undo_failed_write()
 		raise

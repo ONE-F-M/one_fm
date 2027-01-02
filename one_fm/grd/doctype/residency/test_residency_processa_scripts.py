@@ -198,7 +198,6 @@ class TestResidencyReminderJobsRemoved(FrappeTestCase):
 
 		scheduled = [method for methods in hooks.scheduler_events["cron"].values() for method in methods]
 		self.assertFalse([m for m in scheduled if "residency.residency.system_remind" in m])
-		self.assertIn("one_fm.grd.doctype.paci.paci.system_remind_renewal_operator_to_apply", scheduled)
 
 	def test_the_reminder_functions_are_gone(self):
 		from one_fm.grd.doctype.residency import residency
