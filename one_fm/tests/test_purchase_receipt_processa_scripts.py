@@ -76,10 +76,10 @@ if rfm_name and frappe.db.exists("Request for Material", rfm_name):
 		result["rfm_notified"] = True
 """,
 	"Complete Receipt Transit Logs": """# Marks the Transit Logs of each Purchase Order on the receipt Completed once all their items are received.
-from one_fm.one_fm.doctype.transit_log.transit_log_utils import _check_and_complete_transit_log
+from one_fm.one_fm.processa_rules import run_rule
 
 for po_name in sorted({d.purchase_order for d in doc.items if d.purchase_order}):
-	_check_and_complete_transit_log(reference_doctype="Purchase Order", reference_name=po_name)
+	run_rule("Transit Log - Update Received Qty", "complete_received_logs", "Purchase Order", po_name)
 """,
 	"Register Purchase Receipt Assets": """# Creates a Customer Asset per unit of each customer-asset row, and hands the Assets ERPNext
 # created for refundable fixed-asset rows to the receipt's customer.
@@ -225,9 +225,15 @@ class TestCompleteReceiptTransitLogs(FrappeTestCase):
 		doc = pr()
 		for po_name in ("PO-2", "PO-1", "PO-2", None):
 			doc.append("items", {"purchase_order": po_name})
-		with patch("one_fm.one_fm.doctype.transit_log.transit_log_utils._check_and_complete_transit_log") as check_log:
+		with patch("one_fm.one_fm.processa_rules.run_rule") as rule:
 			run("Complete Receipt Transit Logs", doc)
-		self.assertEqual([c.kwargs["reference_name"] for c in check_log.call_args_list], ["PO-1", "PO-2"])
+		self.assertEqual(
+			[c.args for c in rule.call_args_list],
+			[
+				("Transit Log - Update Received Qty", "complete_received_logs", "Purchase Order", "PO-1"),
+				("Transit Log - Update Received Qty", "complete_received_logs", "Purchase Order", "PO-2"),
+			],
+		)
 
 
 class TestRegisterPurchaseReceiptAssets(FrappeTestCase):
